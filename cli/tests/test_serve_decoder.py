@@ -188,3 +188,34 @@ def test_locate_claude_windows_candidates(tmp_path):
     found = locate_claude(None, env={"PATH": "", "APPDATA": str(tmp_path / "AppData")}, platform="win32",
                           home=str(tmp_path / "nohome"))
     assert found == str(npm / "claude.cmd")
+
+
+def _winget(tmp_path, package=True, links=True):
+    root = tmp_path / "Local" / "Microsoft" / "WinGet"
+    made = {}
+    if package:
+        for tag, stamp in (("old", 1_000_000), ("new", 2_000_000)):
+            folder = root / "Packages" / f"Anthropic.ClaudeCode_{tag}"
+            folder.mkdir(parents=True)
+            (folder / "claude.exe").write_text("x")
+            os.utime(folder / "claude.exe", (stamp, stamp))
+            made[tag] = str(folder / "claude.exe")
+    if links:
+        (root / "Links").mkdir(parents=True)
+        (root / "Links" / "claude.exe").write_text("x")
+        made["links"] = str(root / "Links" / "claude.exe")
+    return made
+
+
+def test_locate_claude_windows_winget_links_then_newest_package(tmp_path):
+    made = _winget(tmp_path)
+    env = {"PATH": "", "LOCALAPPDATA": str(tmp_path / "Local")}
+    assert locate_claude(None, env=env, platform="win32", home=str(tmp_path / "nohome")) == made["links"]
+    os.remove(made["links"])
+    assert locate_claude(None, env=env, platform="win32", home=str(tmp_path / "nohome")) == made["new"]
+
+
+def test_locate_claude_windows_winget_falls_back_to_home_appdata_local(tmp_path):
+    home = tmp_path / "home"
+    made = _winget(home / "AppData", links=False)
+    assert locate_claude(None, env={"PATH": ""}, platform="win32", home=str(home)) == made["new"]

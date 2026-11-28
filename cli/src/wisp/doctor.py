@@ -42,11 +42,17 @@ def _npm_dir(paths: WispPaths):
 
 def _claude_candidates_windows(paths: WispPaths, cfg: WispConfig) -> list[Path]:
     found = shutil.which("claude.exe")
+    winget = Path(os.environ.get("LOCALAPPDATA") or str(paths.home / "AppData/Local")) / "Microsoft/WinGet"
+    from wisp.serve.claude_session import winget_claude_packages
+
+    packages = winget_claude_packages(str(winget))
     return [
         *([Path(cfg.claude_bin)] if cfg.claude_bin else []),
         paths.home / ".local/bin/claude.exe",
         Path(str(_npm_dir(paths) / NPM_CLAUDE)),
         *([Path(found)] if found else []),
+        winget / "Links/claude.exe",
+        *map(Path, packages),
     ]
 
 

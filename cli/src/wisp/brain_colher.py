@@ -239,6 +239,13 @@ def claude_bin(cfg: WispConfig) -> str:
     found = shutil.which("claude")
     if found:
         return found
+    if sys.platform == "win32":
+        from wisp.serve.claude_session import ClaudeNotFound, locate_claude
+
+        try:
+            return locate_claude()
+        except ClaudeNotFound:
+            return "claude"
     fallback = os.path.expanduser("~/.local/bin/claude")
     return fallback if os.path.isfile(fallback) else "claude"
 

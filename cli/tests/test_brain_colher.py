@@ -472,3 +472,35 @@ def test_harvest_keeps_rules_the_model_wrote_pending_until_confirmed(world):
     assert path.read_text().count("- ") == 1 and "Nova regra" not in path.read_text()
     pending = (brain / "wisp" / "aprendizados-pendentes.md").read_text()
     assert "- Nova regra · " in pending and "- Outra · " in pending and pending.count("· colheita") == 2
+
+
+def test_claude_bin_windows_uses_the_shared_lookup(tmp_path, monkeypatch):
+    from wisp.serve import claude_session
+
+    found = tmp_path / "claude.exe"
+    found.write_text("x")
+    cfg = WispConfig(wisp_dir=str(tmp_path), user_name="Ana", claude_bin=None)
+    monkeypatch.setattr(brain_colher.sys, "platform", "win32")
+    monkeypatch.setattr(brain_colher.shutil, "which", lambda name: None)
+    monkeypatch.setattr(claude_session, "locate_claude", lambda *a, **k: str(found))
+    assert brain_colher.claude_bin(cfg) == str(found)
+
+    def missing(*a, **k):
+        raise claude_session.ClaudeNotFound("x")
+
+    monkeypatch.setattr(claude_session, "locate_claude", missing)
+    assert brain_colher.claude_bin(cfg) == "claude"
+
+
+def test_claude_bin_other_platforms_keep_the_home_local_bin_fallback(tmp_path, monkeypatch):
+    from wisp.serve import claude_session
+
+    cfg = WispConfig(wisp_dir=str(tmp_path), user_name="Ana", claude_bin=None)
+    monkeypatch.setattr(brain_colher.sys, "platform", "linux")
+    monkeypatch.setattr(brain_colher.shutil, "which", lambda name: None)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(claude_session, "locate_claude", lambda *a, **k: pytest.fail("must not be called"))
+    assert brain_colher.claude_bin(cfg) == "claude"
+    (tmp_path / ".local" / "bin").mkdir(parents=True)
+    (tmp_path / ".local" / "bin" / "claude").write_text("x")
+    assert brain_colher.claude_bin(cfg) == str(tmp_path / ".local" / "bin" / "claude")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import glob
 import json
 import ntpath
 import os
@@ -130,12 +131,28 @@ def locate_claude(configured: str | None = None, env=None, platform: str | None 
             candidates.append(os.path.join(env["USERPROFILE"], ".local", "bin", "claude.exe"))
         if env.get("APPDATA"):
             candidates.append(os.path.join(env["APPDATA"], "npm", "claude.cmd"))
+        winget = os.path.join(env.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local"),
+                              "Microsoft", "WinGet")
+        candidates.append(os.path.join(winget, "Links", "claude.exe"))
+        candidates += winget_claude_packages(winget)
     elif platform == "darwin":
         candidates.append("/opt/homebrew/bin/claude")
     for path in candidates:
         if _usable(path, platform):
             return path
     raise ClaudeNotFound("Claude Code não encontrado")
+
+
+def _mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def winget_claude_packages(winget: str) -> list[str]:
+    pattern = os.path.join(glob.escape(winget), "Packages", "Anthropic.ClaudeCode_*", "claude.exe")
+    return sorted(glob.glob(pattern), key=lambda p: (-_mtime(p), p))
 
 
 CMD_REFUSAL = ("não consigo abrir o Claude Code pelo atalho .cmd com segurança; "
