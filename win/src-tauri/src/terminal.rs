@@ -149,6 +149,77 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&path).map(|dir| dir.join(name)).find(|candidate| candidate.is_file())
 }
 
+fn merge_path(machine: Option<String>, user: Option<String>, inherited: &str) -> String {
+    if machine.is_none() && user.is_none() {
+        return inherited.to_string();
+    }
+    let complete = machine.is_some() && user.is_some();
+    let mut parts: Vec<String> = Vec::new();
+    let mut sources = vec![machine.unwrap_or_default(), user.unwrap_or_default()];
+    if !complete {
+        sources.push(inherited.to_string());
+    }
+    for source in &sources {
+        for entry in source.split(';') {
+            let entry = entry.trim();
+            if entry.is_empty() || parts.iter().any(|seen| seen.eq_ignore_ascii_case(entry)) {
+                continue;
+            }
+            parts.push(entry.to_string());
+        }
+    }
+    parts.join(";")
+}
+
+#[cfg(windows)]
+fn registry_path(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str) -> Option<String> {
+    use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ};
+
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(std::iter::once(0)).collect() };
+    let key = wide(subkey);
+    let name = wide("Path");
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    let mut bytes: u32 = 0;
+    let status = unsafe { RegGetValueW(root, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), std::ptr::null_mut(), &mut bytes) };
+    if status != 0 || bytes == 0 {
+        return None;
+    }
+    let mut raw: Vec<u16> = vec![0; bytes as usize / 2 + 1];
+    let mut capacity = (raw.len() * 2) as u32;
+    let status = unsafe { RegGetValueW(root, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), raw.as_mut_ptr().cast(), &mut capacity) };
+    if status != 0 {
+        return None;
+    }
+    let len = raw.iter().position(|unit| *unit == 0).unwrap_or(raw.len());
+    let mut source: Vec<u16> = raw[..len].to_vec();
+    source.push(0);
+    let needed = unsafe { ExpandEnvironmentStringsW(source.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return None;
+    }
+    let mut out: Vec<u16> = vec![0; needed as usize];
+    let written = unsafe { ExpandEnvironmentStringsW(source.as_ptr(), out.as_mut_ptr(), needed) };
+    if written == 0 || written > needed {
+        return None;
+    }
+    let end = out.iter().position(|unit| *unit == 0).unwrap_or(out.len());
+    Some(String::from_utf16_lossy(&out[..end]))
+}
+
+#[cfg(windows)]
+fn fresh_path() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    let machine = registry_path(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
+    let user = registry_path(HKEY_CURRENT_USER, "Environment");
+    if machine.is_none() && user.is_none() {
+        return None;
+    }
+    let inherited = std::env::var("PATH").unwrap_or_default();
+    Some(merge_path(machine, user, &inherited))
+}
+
 #[derive(Serialize)]
 pub struct ShellInfo {
     id: &'static str,
@@ -250,6 +321,10 @@ pub fn terminal_spawn(
         if is_withheld(&key) {
             command.env_remove(&key);
         }
+    }
+    #[cfg(windows)]
+    if let Some(path) = fresh_path() {
+        command.env("PATH", path);
     }
     command.env("TERM_PROGRAM", "Wisp");
     command.env("COLORTERM", "truecolor");
@@ -499,6 +574,26 @@ pub fn terminal_read_history(path: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merge_path_joins_machine_then_user() {
+        assert_eq!(merge_path(Some("C:\\a;C:\\b".into()), Some("C:\\c".into()), "C:\\old"), "C:\\a;C:\\b;C:\\c");
+    }
+
+    #[test]
+    fn merge_path_drops_empty_and_duplicate_entries() {
+        assert_eq!(merge_path(Some("C:\\a;;C:\\B;".into()), Some("c:\\b;C:\\c".into()), ""), "C:\\a;C:\\B;C:\\c");
+    }
+
+    #[test]
+    fn merge_path_keeps_inherited_when_registry_unreadable() {
+        assert_eq!(merge_path(None, None, "C:\\old;C:\\x"), "C:\\old;C:\\x");
+    }
+
+    #[test]
+    fn merge_path_appends_inherited_when_one_half_is_missing() {
+        assert_eq!(merge_path(Some("C:\\a".into()), None, "C:\\old;C:\\a"), "C:\\a;C:\\old");
+    }
 
     #[test]
     fn base64_matches_the_rfc_vectors() {

@@ -1,6 +1,6 @@
 [package]
 name = "wisp-win"
-version = "0.2.0"
+version = "0.2.4"
 description = "Wisp for Windows: a pill that opens a chat panel, talking to the wisp-serve sidecar"
 edition = "2021"
 rust-version = "1.77"
@@ -22,7 +22,7 @@ getrandom = "0.2"
 portable-pty = "0.9"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Environment", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_Threading"] }
 
 [profile.release]
 panic = "abort"

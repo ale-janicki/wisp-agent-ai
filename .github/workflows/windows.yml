@@ -109,6 +109,10 @@ jobs:
           npm ci --ignore-scripts
           npx vite build --base ./
 
+      - name: Rust unit tests
+        working-directory: win/src-tauri
+        run: cargo test
+
       - name: Build the NSIS installer
         working-directory: win
         run: pnpm tauri build --bundles nsis
