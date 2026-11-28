@@ -66,7 +66,7 @@ def _dir_remoto() -> str:
     rel = str(PAR.get("state_rel") or "")
     if not rel:
         try:
-            rel = str(DIR.relative_to(HOME))
+            rel = DIR.relative_to(HOME).as_posix()
         except ValueError:
             rel = ".local/state/wisp/bot"
     if not config.rel_seguro(rel):

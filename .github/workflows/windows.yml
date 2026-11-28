@@ -163,7 +163,8 @@ jobs:
           foreach ($step in $steps) {
             $raw = (& $wisp @step 2>&1 | Out-String).Trim()
             Write-Output "wisp $($step -join ' ') -> $raw"
-            try { $status = ($raw | ConvertFrom-Json).status } catch { $status = 'unparsable' }
+            $json = ($raw -split "`r?`n" | Where-Object { $_.TrimStart().StartsWith('{') } | Select-Object -Last 1)
+            try { $status = ($json | ConvertFrom-Json).status } catch { $status = 'unparsable' }
             if ($status -in 'failed', 'unparsable') { $bad += ($step[0..1] -join ' ') }
           }
           Write-Output 'wisp doctor --json'
