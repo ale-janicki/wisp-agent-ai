@@ -1,3 +1,4 @@
+import { GearIcon } from "../../shell/icons";
 import type { Row, Tone } from "./types";
 import styles from "./Meetings.module.css";
 
@@ -30,7 +31,7 @@ export function MeetingList({ rows, selected, recordingId, onSelect, onSettings,
           aria-label="Ajustes das reuniões"
           aria-pressed={settingsOpen}
         >
-          ⚙
+          <GearIcon size={14} />
         </button>
       </div>
       <div className={styles.rows} role="list">

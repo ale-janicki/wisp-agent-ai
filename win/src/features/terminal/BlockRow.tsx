@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { CheckIcon, CloseIcon, InfoIcon, MoreIcon, SpinnerIcon } from "../../shell/icons";
 import { blockDuration, copyText, type CopyKind, type TerminalBlock } from "./blocks";
 import { plainText } from "./capture";
 import type { StyledLine } from "./styled";
@@ -22,11 +23,11 @@ type Props = {
   actions: BlockActions;
 };
 
-function glyph(block: TerminalBlock): { text: string; label: string; className: string } {
+function glyph(block: TerminalBlock): { icon: ReactNode; label: string; className: string } {
   switch (block.status.kind) {
-    case "running": return { text: "◐", label: "Em execução", className: styles.running! };
-    case "finished": return block.status.code === 0 ? { text: "✓", label: "Terminou", className: styles.ok! } : { text: "✕", label: `Falhou (código ${block.status.code})`, className: styles.fail! };
-    case "lost": return { text: "?", label: "Sem código de saída", className: styles.lost! };
+    case "running": return { icon: <SpinnerIcon size={13} />, label: "Em execução", className: styles.running! };
+    case "finished": return block.status.code === 0 ? { icon: <CheckIcon size={13} />, label: "Terminou", className: styles.ok! } : { icon: <CloseIcon size={13} />, label: `Falhou (código ${block.status.code})`, className: styles.fail! };
+    case "lost": return { icon: <InfoIcon size={13} />, label: "Sem código de saída", className: styles.lost! };
   }
 }
 
@@ -63,12 +64,12 @@ export const BlockRow = memo(function BlockRow({ block, selected, live, actions 
     <article className={styles.block} data-selected={selected} data-status={block.status.kind} data-block={block.id} onMouseDown={() => actions.select(block.id)}>
       <header className={styles.blockHead}>
         <span className={`${styles.glyph} ${g.className}`} title={g.label} aria-label={g.label}>
-          {g.text}
+          {g.icon}
         </span>
         <code className={styles.command}>{command || "(sem comando)"}</code>
         {cap && <span className={styles.caption}>{cap}</span>}
         <button type="button" className={styles.menuButton} aria-label="Ações do bloco" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
-          ⋯
+          <MoreIcon size={14} />
         </button>
         {menu && (
           <div className={styles.menu} role="menu" ref={menuRef}>

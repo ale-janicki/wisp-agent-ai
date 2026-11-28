@@ -1,3 +1,4 @@
+import { WispAvatar } from "../components/WispAvatar";
 import type { Feature } from "../features/types";
 import { WindowIcon } from "./icons";
 import styles from "./Sidebar.module.css";
@@ -36,7 +37,7 @@ export function Sidebar({ features, selected, onSelect, compact, windowed, onTog
   return (
     <nav className={styles.sidebar} aria-label="Abas" data-compact={compact}>
       <div className={styles.header}>
-        <span className={styles.avatar} aria-hidden />
+        <WispAvatar size={36} busy={status.tone === "busy"} />
         {!compact && (
           <div className={styles.who}>
             <span className={styles.name}>Wisp</span>

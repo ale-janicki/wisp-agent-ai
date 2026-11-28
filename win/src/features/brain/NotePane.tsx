@@ -1,5 +1,7 @@
 import { useCallback, useState } from "react";
 import { ApiError } from "../../api/client";
+import { SkeletonLines } from "../../components/Skeleton";
+import { MoreIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
 import { Backlinks } from "./Backlinks";
 import { Editor } from "./Editor";
@@ -50,7 +52,7 @@ export function NotePane(props: Props) {
     [api, path, doc],
   );
 
-  if (doc.loading) return <p className={styles.message}>Lendo notas…</p>;
+  if (doc.loading) return <SkeletonLines count={6} />;
   if (doc.error) return <p className={styles.message}>{doc.error}</p>;
 
   const title = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
@@ -70,7 +72,7 @@ export function NotePane(props: Props) {
           </button>
           <span className={styles.menuHost}>
             <button type="button" aria-label="Mais ações" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-              ⋯
+              <MoreIcon size={16} />
             </button>
             {menu && (
               <ul className={styles.menu} role="menu" onClick={() => setMenu(false)}>

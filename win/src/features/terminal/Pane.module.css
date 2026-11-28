@@ -106,10 +106,22 @@
   gap: var(--space-s);
 }
 .glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 14px;
+  height: 1.5em;
   flex: none;
-  text-align: center;
-  line-height: 1.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .running svg {
+    animation: spin 1s linear infinite;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .running {
   color: var(--accent);
@@ -142,6 +154,9 @@
   line-height: 1.6;
 }
 .menuButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   width: 20px;
   height: 20px;
@@ -220,6 +235,9 @@
   font-weight: 500;
   line-height: 20px;
   white-space: nowrap;
+}
+.chip svg {
+  vertical-align: -2px;
 }
 .chipBranch {
   background: var(--accent-fill);
@@ -305,9 +323,11 @@
   line-height: 24px;
 }
 .menuIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 14px;
   flex: none;
-  text-align: center;
   color: var(--text-tertiary);
 }
 .menuText {
@@ -353,6 +373,9 @@
   font-variant-numeric: tabular-nums;
 }
 .find button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 22px;
   height: 22px;
   border: 0;

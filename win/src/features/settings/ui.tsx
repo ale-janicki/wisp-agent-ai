@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { ChevronRightIcon } from "../../shell/icons";
 import styles from "./Settings.module.css";
 
 const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(" ");
@@ -100,7 +101,7 @@ export function Expander({ title, summary, open, onToggle, children }: {
         <span style={{ flex: 1 }} />
         {summary && <span className={styles.dim}>{summary}</span>}
         <span className={cx(styles.chevron, open && styles.chevronOpen)} aria-hidden>
-          ›
+          <ChevronRightIcon size={14} />
         </span>
       </button>
       {open && <div className={styles.expanded}>{children}</div>}

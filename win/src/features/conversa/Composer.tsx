@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
 import type { StagedFile } from "../../api/types";
+import { ArrowUpIcon, PaperclipIcon } from "../../shell/icons";
 import { PendingAttachments } from "./AttachmentViews";
 import styles from "./Composer.module.css";
 
@@ -78,7 +79,7 @@ export function Composer({
           title="Anexar foto ou arquivo"
           aria-label="Anexar foto ou arquivo"
         >
-          📎
+          <PaperclipIcon size={16} />
         </button>
         <input
           ref={picker}
@@ -109,7 +110,7 @@ export function Composer({
           </button>
         )}
         <button type="button" className={styles.send} onClick={submit} disabled={!canSend} title="Enviar (Enter)" aria-label="Enviar">
-          ↑
+          <ArrowUpIcon size={16} />
         </button>
       </div>
     </div>

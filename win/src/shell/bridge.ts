@@ -14,6 +14,14 @@ export async function setMode(mode: ShellMode, focus = false): Promise<void> {
   if (inTauri()) await invoke("set_mode", { mode, focus });
 }
 
+export async function movePill(grab: number): Promise<void> {
+  if (inTauri()) await invoke("shell_move_pill", { grab });
+}
+
+export async function dropPill(): Promise<void> {
+  if (inTauri()) await invoke("shell_drop_pill");
+}
+
 export async function quit(): Promise<void> {
   if (inTauri()) await invoke("quit_app");
 }

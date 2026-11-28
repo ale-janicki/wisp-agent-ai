@@ -7,11 +7,30 @@
   overflow: hidden;
   border-radius: var(--radius-panel);
   background: rgba(17, 18, 20, 0.94);
-  border: 1px solid var(--stroke);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
+}
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(180deg, var(--highlight), rgba(255, 255, 255, 0.02));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+  z-index: 3;
 }
 .panel[data-windowed="true"] {
   border-radius: 0;
   background: var(--bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.panel[data-windowed="true"]::before {
+  display: none;
 }
 .slot {
   position: relative;

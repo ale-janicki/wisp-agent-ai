@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { ArrowDownIcon, ArrowUpIcon, CloseIcon } from "../../shell/icons";
 import styles from "./Pane.module.css";
 
 type Props = {
@@ -36,13 +37,13 @@ export function FindBar({ query, onQuery, current, total, onPrevious, onNext, on
       />
       <span className={styles.findCount}>{query ? `${current ?? 0}/${total}` : ""}</span>
       <button type="button" aria-label="Anterior" title="Anterior" onClick={onPrevious}>
-        ↑
+        <ArrowUpIcon size={14} />
       </button>
       <button type="button" aria-label="Próxima" title="Próxima" onClick={onNext}>
-        ↓
+        <ArrowDownIcon size={14} />
       </button>
       <button type="button" aria-label="Fechar busca" title="Fechar busca" onClick={onClose}>
-        ✕
+        <CloseIcon size={14} />
       </button>
     </div>
   );

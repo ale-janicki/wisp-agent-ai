@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ComponentType } from "react";
 import { TabCard, TabMessage } from "../../shell/TabCard";
-import { GearIcon } from "../../shell/icons";
+import { BellIcon, BoltIcon, GearIcon, InfoIcon, PaletteIcon, SparkleIcon, type IconProps } from "../../shell/icons";
 import { AboutPane } from "./AboutPane";
 import { ProfileGroup } from "./AppearancePane";
 import { AutomationsPane } from "./AutomationsPane";
@@ -22,6 +22,14 @@ const SECTIONS = [
   ["general", "Geral"],
   ["about", "Sobre"],
 ] as const;
+const SECTION_ICON: Record<(typeof SECTIONS)[number][0], ComponentType<IconProps>> = {
+  appearance: PaletteIcon,
+  model: SparkleIcon,
+  notices: BellIcon,
+  integrations: BoltIcon,
+  general: GearIcon,
+  about: InfoIcon,
+};
 type Section = (typeof SECTIONS)[number][0];
 const READY_CHECKS = "git,claude,claude_login,brain,harness,profile";
 
@@ -98,11 +106,15 @@ export function SettingsTab({ loginItem }: { loginItem?: LoginItemApi }) {
     <TabCard title="Ajustes" icon={GearIcon}>
       <div className={styles.root}>
         <div className={styles.tabs} role="tablist" aria-label="Seções dos Ajustes">
-          {SECTIONS.map(([id, title]) => (
-            <button key={id} type="button" role="tab" aria-selected={section === id} className={`${styles.tab} ${section === id ? styles.tabOn : ""}`} onClick={() => choose(id)}>
-              {title}
-            </button>
-          ))}
+          {SECTIONS.map(([id, title]) => {
+            const Icon = SECTION_ICON[id];
+            return (
+              <button key={id} type="button" role="tab" aria-selected={section === id} className={`${styles.tab} ${section === id ? styles.tabOn : ""}`} onClick={() => choose(id)}>
+                <Icon size={14} />
+                {title}
+              </button>
+            );
+          })}
         </div>
         <div className={styles.scroll}>
           {section === "appearance" && <ProfileGroup key={`${state.profile.name}|${state.profile.user}|${state.profile.avatar}`} state={state} reload={reload} />}

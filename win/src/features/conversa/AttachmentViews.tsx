@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AlertIcon, CloseIcon, FileIcon, ImageIcon } from "../../shell/icons";
 import { displayName, formatBytes, isImage, type AttachmentItem, type ParsedAttachments } from "../../state/attachments";
 import type { StagedFile } from "../../api/types";
 import styles from "./AttachmentViews.module.css";
@@ -48,7 +49,7 @@ function Chip({ title, detail, warn = false }: { title: string; detail: string; 
   return (
     <div className={styles.chip}>
       <span className={`${styles.icon} ${warn ? styles.warn : ""}`} aria-hidden>
-        {warn ? "!" : "▤"}
+        {warn ? <AlertIcon size={14} /> : <FileIcon size={14} />}
       </span>
       <span className={styles.text}>
         <span className={styles.name}>{title}</span>
@@ -64,11 +65,11 @@ export function PendingAttachments({ files, onRemove }: { files: StagedFile[]; o
       {files.map((f) => (
         <div className={styles.tile} key={f.path}>
           <span className={styles.tileIcon} aria-hidden>
-            {f.image ? "▣" : "▤"}
+            {f.image ? <ImageIcon size={14} /> : <FileIcon size={14} />}
           </span>
           <span className={styles.tileName}>{displayName(f.name)}</span>
           <button type="button" className={styles.remove} onClick={() => onRemove(f.path)} title="Remover" aria-label={`Remover ${displayName(f.name)}`}>
-            ✕
+            <CloseIcon size={12} />
           </button>
         </div>
       ))}

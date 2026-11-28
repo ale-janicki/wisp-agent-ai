@@ -10,9 +10,14 @@
   border-radius: var(--radius-pill);
   background: #000;
   color: var(--text-primary);
-  font-size: 11px;
-  font-weight: 500;
+  font: var(--type-caption);
   overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.dragging {
+  cursor: grabbing;
 }
 
 .label {
@@ -29,12 +34,13 @@
   background: var(--text-tertiary);
 }
 
-.idle {
-  background: var(--ok);
-}
 .busy {
   background: var(--busy);
-  animation: pulse 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .busy {
+    animation: pulse 1.2s ease-in-out infinite;
+  }
 }
 .attention {
   background: var(--accent);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronLeftIcon, ChevronRightIcon, MenuIcon } from "../../shell/icons";
 import { useFeatureEvents } from "../../shell/context";
 import { useRichApi } from "../home/richApi";
 import { parseEvent, rangeFor, startOfDay, step, titleFor, weekStart, type CalEvent } from "./calendar";
@@ -93,16 +94,16 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
     <div className={styles.tab}>
       <div className={styles.toolbar}>
         <button type="button" className={`${styles.icon} ${sideOpen ? styles.on : ""}`} onClick={() => setSideOpen((o) => !o)} aria-label="Calendários, lembretes e fusos" title="Calendários, lembretes e fusos">
-          ☰
+          <MenuIcon size={16} />
         </button>
         <button type="button" className={styles.pill} onClick={() => setAnchor(startOfDay(now()))} title="Hoje (T)">
           Hoje
         </button>
         <button type="button" className={styles.icon} onClick={() => setAnchor(step(mode, anchor, -1))} aria-label="Anterior" title="Anterior (K)">
-          ‹
+          <ChevronLeftIcon size={16} />
         </button>
         <button type="button" className={styles.icon} onClick={() => setAnchor(step(mode, anchor, 1))} aria-label="Próximo" title="Próximo (J)">
-          ›
+          <ChevronRightIcon size={16} />
         </button>
         <h2 className={styles.title}>{titleFor(mode, anchor)}</h2>
         <span className={styles.spacer} />

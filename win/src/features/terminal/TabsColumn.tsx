@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ChevronRightIcon, CheckIcon, CloseIcon, MenuIcon, PlusIcon, SpinnerIcon } from "../../shell/icons";
 import { abbreviateDirectory } from "./directory";
 import { matchesQuery, tabTitle, type Tab } from "./layout";
 import { useWorkspace } from "./hooks";
@@ -6,11 +7,11 @@ import type { TerminalSession } from "./session";
 import type { TerminalStore } from "./store";
 import styles from "./TabsColumn.module.css";
 
-const GLYPH: Record<string, { text: string; className: string; label: string }> = {
-  idle: { text: "›", className: styles.idle!, label: "Parado" },
-  running: { text: "◐", className: styles.running!, label: "Em execução" },
-  succeeded: { text: "✓", className: styles.ok!, label: "Terminou" },
-  failed: { text: "✕", className: styles.fail!, label: "Falhou" },
+const GLYPH: Record<string, { icon: ReactNode; className: string; label: string }> = {
+  idle: { icon: <ChevronRightIcon size={13} />, className: styles.idle!, label: "Parado" },
+  running: { icon: <SpinnerIcon size={13} />, className: styles.running!, label: "Em execução" },
+  succeeded: { icon: <CheckIcon size={13} />, className: styles.ok!, label: "Terminou" },
+  failed: { icon: <CloseIcon size={13} />, className: styles.fail!, label: "Falhou" },
 };
 
 function shortcut(index: number, count: number): string | null {
@@ -56,10 +57,10 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
     return (
       <nav className={`${styles.column} ${styles.collapsed}`} aria-label="Abas do terminal">
         <button type="button" className={styles.iconButton} onClick={onToggle} title="Mostrar abas (Ctrl+Shift+B)" aria-label="Mostrar abas">
-          ☰
+          <MenuIcon size={14} />
         </button>
         <button type="button" className={styles.iconButton} onClick={() => workspace.openSession()} title="Nova aba (Ctrl+Shift+T)" aria-label="Nova aba">
-          +
+          <PlusIcon size={14} />
         </button>
       </nav>
     );
@@ -78,11 +79,13 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
           onChange={(event) => setQuery(event.target.value)}
         />
         <button type="button" className={styles.iconButton} onClick={onToggle} title="Esconder abas (Ctrl+Shift+B)" aria-label="Esconder abas">
-          ☰
+          <MenuIcon size={14} />
         </button>
       </div>
       <button type="button" className={styles.newRow} onClick={() => workspace.openSession()} title="Nova aba (Ctrl+Shift+T)">
-        <span className={styles.plus}>+</span>
+        <span className={styles.plus}>
+          <PlusIcon size={13} />
+        </span>
         <span className={styles.newLabel}>Nova aba</span>
       </button>
       <div className={styles.rows}>
@@ -101,7 +104,7 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
             >
               {renaming === tab.id ? (
                 <div className={styles.rowMain}>
-                  <span className={`${styles.glyph} ${g.className}`}>{g.text}</span>
+                  <span className={`${styles.glyph} ${g.className}`}>{g.icon}</span>
                   <input
                     className={styles.rename}
                     value={draft}
@@ -125,7 +128,7 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
                   onDoubleClick={() => startRenaming(tab, title)}
                 >
                   <span className={`${styles.glyph} ${g.className}`} title={g.label} aria-label={g.label}>
-                    {g.text}
+                    {g.icon}
                   </span>
                   <span className={styles.text}>
                     <span className={styles.title}>{title}</span>
@@ -134,7 +137,7 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
                 </button>
               )}
               <button type="button" className={styles.close} onClick={() => workspace.closeTab(tab.id)} title="Fechar aba" aria-label="Fechar aba">
-                ✕
+                <CloseIcon size={12} />
               </button>
             </div>
           );

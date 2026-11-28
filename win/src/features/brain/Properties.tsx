@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ChevronDownIcon, ChevronRightIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
 import type { Property } from "./types";
 import styles from "./Panels.module.css";
@@ -49,7 +50,7 @@ export function Properties({ api, path, disabled, version, beforeEdit, onText, o
     <section className={styles.panel} aria-label="Propriedades">
       <header className={styles.head}>
         <button type="button" className={styles.toggle} onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? "▾" : "▸"} Propriedades
+          {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />} Propriedades
         </button>
         {!disabled && (
           <button type="button" className={styles.small} onClick={() => setAdding(!adding)} aria-label="Adicionar propriedade">

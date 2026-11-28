@@ -1,11 +1,22 @@
 import { useMemo, useState } from "react";
-import { displayName, parentOf, treeRows } from "./treeRows";
+import { ChevronDownIcon, ChevronRightIcon, DrawingIcon, FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NoteIcon, PlusIcon, SidebarIcon, StarFilledIcon } from "../../shell/icons";
+import { displayName, kindOf, parentOf, treeRows } from "./treeRows";
 import type { TreeEntry } from "./types";
 import styles from "./Tree.module.css";
 
 type Create = { kind: "new-note"; folder: string } | { kind: "new-folder"; folder: string } | { kind: "new-drawing"; folder: string } | { kind: "new-canvas"; folder: string };
 type Item = { kind: "rename"; path: string; isFolder: boolean } | { kind: "delete"; path: string; isFolder: boolean } | { kind: "bookmark"; path: string; isFolder: boolean };
 export type TreeAction = Create | Item;
+
+function KindIcon({ path, isFolder, expanded }: { path: string; isFolder: boolean; expanded: boolean }) {
+  if (isFolder) return expanded ? <FolderOpenIcon size={14} /> : <FolderIcon size={14} />;
+  switch (kindOf(path)) {
+    case "note": return <NoteIcon size={14} />;
+    case "drawing": return <DrawingIcon size={14} />;
+    case "image": return <ImageIcon size={14} />;
+    default: return <FileIcon size={14} />;
+  }
+}
 
 type Props = {
   entries: TreeEntry[];
@@ -37,10 +48,10 @@ export function Tree({ entries, expanded, active, bookmarks, onToggle, onCollaps
         <span>Pastas e notas</span>
         <span className={styles.tools}>
           <button type="button" title="Nova nota" aria-label="Nova nota" onClick={() => onAction({ kind: "new-note", folder: "" })}>
-            +
+            <PlusIcon size={14} />
           </button>
           <button type="button" title="Recolher tudo" aria-label="Recolher tudo" onClick={onCollapseAll}>
-            ⊟
+            <SidebarIcon size={14} />
           </button>
         </span>
       </div>
@@ -50,7 +61,10 @@ export function Tree({ entries, expanded, active, bookmarks, onToggle, onCollaps
             <span className={styles.caption}>Favoritos</span>
             {bookmarks.map((path) => (
               <button key={path} type="button" className={`${styles.row} ${path === active ? styles.active : ""}`} onClick={(e) => onOpen(path, e.ctrlKey || e.metaKey)}>
-                ★ {displayName(path, false)}
+                <span className={styles.star}>
+                  <StarFilledIcon size={12} />
+                </span>
+                {displayName(path, false)}
               </button>
             ))}
           </div>
@@ -85,10 +99,17 @@ export function Tree({ entries, expanded, active, bookmarks, onToggle, onCollaps
               if (from && row.isFolder && from !== row.path && !row.path.startsWith(from + "/")) onMove(from, `${row.path}/${from.split("/").pop()}`);
             }}
           >
-            <span className={styles.glyph}>{row.isFolder ? (row.expanded ? "▾" : "▸") : "·"}</span>
+            <span className={styles.chevron}>{row.isFolder ? row.expanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} /> : null}</span>
+            <span className={styles.glyph}>
+              <KindIcon path={row.path} isFolder={row.isFolder} expanded={row.expanded} />
+            </span>
             <span className={styles.name}>{row.name}</span>
             {row.isFolder && <span className={styles.count}>{row.childCount}</span>}
-            {stars.has(row.path) && <span className={styles.star}>★</span>}
+            {stars.has(row.path) && (
+              <span className={styles.star}>
+                <StarFilledIcon size={11} />
+              </span>
+            )}
           </button>
         ))}
       </div>

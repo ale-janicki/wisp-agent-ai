@@ -34,5 +34,6 @@ export function useNowPlaying() {
     [api, refresh],
   );
   const artwork = key && art?.key === key ? art.url : null;
-  return { now, artwork, press };
+  const artworkLoading = Boolean(key) && art?.key !== key;
+  return { now, artwork, artworkLoading, press };
 }

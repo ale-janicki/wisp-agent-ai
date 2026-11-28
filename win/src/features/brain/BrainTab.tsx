@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
-import { BrainIcon } from "../../shell/icons";
+import { SkeletonLines } from "../../components/Skeleton";
+import { ArrowLeftIcon, ArrowRightIcon, BrainIcon, SidebarIcon } from "../../shell/icons";
 import { useFeatureApi, useFeatureEvents, useShell } from "../../shell/context";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { brainApi } from "./api";
@@ -410,7 +411,7 @@ export function BrainTab() {
       .catch((e) => setRenameState({ preview: null, error: e instanceof ApiError && e.status === 409 ? `Já existe ${target}.` : "Não consegui preparar a mudança." }));
   };
 
-  if (phase === "loading") return <TabCard title="Brain" icon={BrainIcon}><TabMessage text="Lendo notas…" /></TabCard>;
+  if (phase === "loading") return <TabCard title="Brain" icon={BrainIcon}><SkeletonLines count={6} /></TabCard>;
   if (phase === "unconfigured")
     return (
       <TabCard title="Brain" icon={BrainIcon}>
@@ -448,13 +449,13 @@ export function BrainTab() {
         <div className={styles.main}>
           <div className={styles.bar}>
             <button type="button" className={styles.icon} onClick={() => setShowTree(!showTree)} aria-label="Mostrar ou esconder a árvore" title="Mostrar ou esconder a árvore">
-              ☰
+              <SidebarIcon size={16} />
             </button>
             <button type="button" className={styles.icon} onClick={() => step(-1)} aria-label="Voltar" title="Voltar (Ctrl+[)">
-              ←
+              <ArrowLeftIcon size={16} />
             </button>
             <button type="button" className={styles.icon} onClick={() => step(1)} aria-label="Avançar" title="Avançar (Ctrl+])">
-              →
+              <ArrowRightIcon size={16} />
             </button>
             <input
               ref={search}

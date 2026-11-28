@@ -1,0 +1,41 @@
+.root {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: var(--surface-hi);
+}
+
+.root::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 60%;
+  background: linear-gradient(90deg, transparent, var(--highlight), transparent);
+  transform: translateX(-100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .root::after {
+    animation: shimmer 1.4s linear infinite;
+  }
+}
+
+@keyframes shimmer {
+  to {
+    transform: translateX(170%);
+  }
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+}
+
+.line {
+  width: 100%;
+}
+
+.last {
+  width: calc(100% - 80px);
+}

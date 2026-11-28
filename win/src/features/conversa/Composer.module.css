@@ -22,7 +22,10 @@
   border: 0;
   border-radius: 50%;
   background: none;
-  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
 }
 .clip:hover:not(:disabled) {
   background: var(--highlight);
@@ -54,10 +57,15 @@
   font-weight: 600;
 }
 .send {
-  width: var(--control);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin: 1px;
+  border-radius: 50%;
   background: var(--accent);
   color: var(--bg);
-  font-size: 15px;
 }
 .send:disabled {
   background: var(--accent-fill);

@@ -52,7 +52,7 @@ describe("My Mac tab on Windows", () => {
     expect(screen.getByText("6 GB")).toBeInTheDocument();
     expect(screen.getByText("de 16 GB")).toBeInTheDocument();
     expect(screen.getByText("Pressão normal")).toBeInTheDocument();
-    expect(screen.getByText("↓ 2,5 MB/s")).toBeInTheDocument();
+    expect(screen.getByText("2,5 MB/s")).toBeInTheDocument();
     expect(screen.getByText("IP 192.168.0.7")).toBeInTheDocument();
     expect(screen.getByText("200 GB")).toBeInTheDocument();
     expect(screen.getByText("livres de 500 GB")).toBeInTheDocument();

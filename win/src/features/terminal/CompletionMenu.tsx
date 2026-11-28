@@ -1,8 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { ChevronRightIcon, CommandIcon, FileIcon, FolderIcon } from "../../shell/icons";
 import type { Completion } from "./completion";
 import styles from "./Pane.module.css";
 
-const ICON: Record<Completion["kind"], string> = { dir: "▸", file: "·", exec: "›", builtin: "⌘" };
+const ICON: Record<Completion["kind"], ReactNode> = {
+  dir: <FolderIcon size={13} />,
+  file: <FileIcon size={13} />,
+  exec: <ChevronRightIcon size={13} />,
+  builtin: <CommandIcon size={13} />,
+};
 
 type Props = {
   items: Completion[];

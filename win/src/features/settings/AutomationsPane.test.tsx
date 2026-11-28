@@ -109,7 +109,7 @@ describe("Automações", () => {
     await open("Hooks");
     expect(await screen.findByText("Início da sessão")).toBeInTheDocument();
     expect(screen.getByText("Antes de cada ferramenta")).toBeInTheDocument();
-    expect(screen.getByText("🔒 trava")).toBeInTheDocument();
+    expect(screen.getByText("trava")).toBeInTheDocument();
     expect(screen.getByText("script ausente")).toBeInTheDocument();
     const guardRow = screen.getByText("guard.py").closest("div")!.parentElement!;
     expect(within(guardRow).queryByRole("button")).not.toBeInTheDocument();

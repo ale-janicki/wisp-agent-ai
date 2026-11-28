@@ -101,6 +101,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
         tone={failed ? "error" : "busy"}
         onMouseEnter={() => {}}
         onMouseLeave={() => {}}
+        onDragStart={clearTimers}
         onClick={() => {
           if (failed) void quit();
         }}
@@ -139,7 +140,14 @@ export function App({ deps }: { deps?: ChatDeps }) {
             onMouseLeave={panelLeave}
           />
         ) : (
-          <Pill label={label} tone={tone} onMouseEnter={pillEnter} onMouseLeave={pillLeave} onClick={() => show("panel", false)} />
+          <Pill
+            label={label}
+            tone={tone}
+            onMouseEnter={pillEnter}
+            onMouseLeave={pillLeave}
+            onDragStart={clearTimers}
+            onClick={() => show("panel", false)}
+          />
         )
       }
     </WispSession>

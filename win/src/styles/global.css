@@ -10,6 +10,8 @@
   --accent: #a3d65c;
   --accent-text: #c9f08a;
   --accent-fill: rgba(163, 214, 92, 0.18);
+  --accent-teal: #4fd1c5;
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
   --user-bubble: #3e4a2a;
   --ok: #5bd66e;
   --busy: #f5b83d;
@@ -32,6 +34,16 @@
 
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+
+  --type-greeting: 700 26px/1.2 var(--font);
+  --type-heading: 700 22px/1.2 var(--font);
+  --type-title: 600 15px/1.3 var(--font);
+  --type-body: 400 13px/1.45 var(--font);
+  --type-body-medium: 500 13px/1.45 var(--font);
+  --type-caption: 500 11px/1.35 var(--font);
+  --type-caption-mono: 500 11px/1.35 var(--font-mono);
+  --type-tool: 400 11px/1.4 var(--font-mono);
+  --type-figure-mono: 600 15px/1.3 var(--font-mono);
 }
 
 * {
@@ -64,10 +76,29 @@ input {
   color: inherit;
 }
 
-::-webkit-scrollbar {
-  width: 8px;
+input[type="checkbox"],
+input[type="radio"],
+progress {
+  accent-color: var(--accent);
 }
-::-webkit-scrollbar-thumb {
-  background: var(--surface-hi);
-  border-radius: 4px;
+
+:not(.xterm-viewport) {
+  scrollbar-width: none;
+}
+:not(.xterm-viewport)::-webkit-scrollbar {
+  display: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+.xterm-helper-textarea:focus-visible {
+  outline: none;
 }

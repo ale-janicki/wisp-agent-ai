@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SkeletonLines } from "../../components/Skeleton";
 import type { BrainApi } from "./api";
 import { GraphView } from "./GraphView";
 import type { GraphData, Hit } from "./types";
@@ -54,11 +55,11 @@ export function Home({ api, graph, query, version, onOpen }: Props) {
 
   if (failed) return <p className={styles.message}>{failed}</p>;
   if (graph) {
-    if (!data) return <p className={styles.message}>Lendo notas…</p>;
+    if (!data) return <SkeletonLines count={6} />;
     if (data.nodes.length === 0) return <p className={styles.message}>Nenhuma nota</p>;
     return <GraphView data={data} query={query} onOpen={onOpen} />;
   }
-  if (!hits) return <p className={styles.message}>Lendo notas…</p>;
+  if (!hits) return <SkeletonLines count={6} />;
   return (
     <div className={styles.list}>
       <span className={styles.caption}>{query.trim() ? "Notas" : "Recentes"}</span>

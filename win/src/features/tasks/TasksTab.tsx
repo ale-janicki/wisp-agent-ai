@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
-import { TasksIcon } from "../../shell/icons";
+import { SkeletonLines } from "../../components/Skeleton";
+import { CheckIcon, CircleIcon, TasksIcon, TrashIcon } from "../../shell/icons";
 import { useFeatureApi, useShell } from "../../shell/context";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { filterGroups, itemKey, urgentFirst, type TaskGroup, type TaskItem } from "./filter";
@@ -28,7 +29,7 @@ function ConfirmDelete({ onConfirm, busy }: { onConfirm: () => void; busy: boole
     );
   return (
     <button type="button" className={styles.trash} aria-label="Apagar tarefa" title="Apagar tarefa" onClick={() => setAsking(true)}>
-      🗑
+      <TrashIcon size={14} />
     </button>
   );
 }
@@ -53,7 +54,12 @@ function TaskRow({ item, busy, onDone, onOpen }: { item: TaskItem; busy: boolean
         <>
           <ConfirmDelete busy={busy} onConfirm={onDone} />
           <button type="button" className={styles.check} aria-label="Marcar como feita" title="Marcar como feita" onClick={onDone}>
-            ○
+            <span className={styles.off}>
+              <CircleIcon size={18} />
+            </span>
+            <span className={styles.on}>
+              <CheckIcon size={12} />
+            </span>
           </button>
         </>
       )}
@@ -120,7 +126,7 @@ export function TasksTab() {
   const count = state.kind === "loaded" && state.listing.configured ? `${state.listing.open_count} em aberto` : undefined;
 
   const content = () => {
-    if (state.kind === "loading") return <TabMessage text="Carregando…" />;
+    if (state.kind === "loading") return <SkeletonLines count={5} lineHeight={16} />;
     if (state.kind === "failed") return <TabMessage text={state.message} />;
     const { listing } = state;
     if (!listing.configured) return <TabMessage text={"Nenhum arquivo de tarefas configurado.\nDefina blocks.tasks.file no perfil do Wisp."} />;

@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useRichApi } from "./richApi";
+import { Skeleton } from "../../components/Skeleton";
+import { WispAvatar } from "../../components/WispAvatar";
 import { useShell } from "../../shell/context";
-import { ChatIcon, MusicIcon } from "../../shell/icons";
+import { ChatIcon, MusicIcon, PauseIcon, PlayIcon, SendIcon, SkipBackIcon, SkipForwardIcon, UsageIcon } from "../../shell/icons";
 import { Composer } from "../conversa/Composer";
 import { clock } from "../music/format";
 import { useNowPlaying } from "../music/useNowPlaying";
@@ -70,7 +72,7 @@ function Tile({ title, trailing, icon, children }: { title: string; trailing?: s
 }
 
 function MusicTile() {
-  const { now, artwork, press } = useNowPlaying();
+  const { now, artwork, artworkLoading, press } = useNowPlaying();
   const track = now?.track ?? null;
   const fraction = track && track.duration > 0 ? Math.min(1, track.position / track.duration) : 0;
   return (
@@ -78,7 +80,7 @@ function MusicTile() {
       {track ? (
         <div className={styles.music}>
           <div className={styles.musicTop}>
-            <span className={styles.art}>{artwork ? <img src={artwork} alt="Capa do álbum" /> : <span aria-hidden>♪</span>}</span>
+            <span className={styles.art}>{artwork ? <img src={artwork} alt="Capa do álbum" /> : artworkLoading ? <Skeleton width="100%" height="100%" radius={0} /> : <MusicIcon size={22} />}</span>
             <div className={styles.musicText}>
               <span className={styles.trackTitle}>{track.title}</span>
               <span className={styles.caption}>{track.artist}</span>
@@ -93,13 +95,13 @@ function MusicTile() {
           </div>
           <div className={styles.controls}>
             <button type="button" className={styles.round} onClick={() => press("previous")} aria-label="Anterior" title="Anterior">
-              ⏮
+              <SkipBackIcon size={13} />
             </button>
             <button type="button" className={`${styles.round} ${styles.main}`} onClick={() => press("playpause")} aria-label={track.is_playing ? "Pausar" : "Tocar"} title={track.is_playing ? "Pausar" : "Tocar"}>
-              {track.is_playing ? "⏸" : "▶"}
+              {track.is_playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
             </button>
             <button type="button" className={styles.round} onClick={() => press("next")} aria-label="Próxima" title="Próxima">
-              ⏭
+              <SkipForwardIcon size={13} />
             </button>
           </div>
         </div>
@@ -130,7 +132,7 @@ function UsageTile() {
 
   const limits = usage?.limits ?? null;
   return (
-    <Tile title="Uso do Claude" trailing={limits ? age(limits.captured_at) : null} icon={<span aria-hidden>▮</span>}>
+    <Tile title="Uso do Claude" trailing={limits ? age(limits.captured_at) : null} icon={<UsageIcon size={12} />}>
       <div className={styles.usage}>
         {limits ? limits.rows.map((row) => <LimitBar key={row.kind} row={row} />) : usage && <p className={styles.caption}>Abra o Claude Code para ler o limite</p>}
         {usage?.tokens && <p className={styles.tokens}>{`Hoje ${tokens(usage.tokens.today)} tokens · 7 dias ${tokens(usage.tokens.week)} tokens`}</p>}
@@ -197,9 +199,13 @@ function ConversationsTile() {
                   navigate("conversa");
                 }}
               >
-                <span className={styles.avatar} aria-hidden>
-                  {item.telegram ? "➤" : "◉"}
-                </span>
+                {item.telegram ? (
+                  <span className={styles.telegram} data-testid="telegram-marker" aria-hidden>
+                    <SendIcon size={12} />
+                  </span>
+                ) : (
+                  <WispAvatar size={24} animates={false} />
+                )}
                 <span className={styles.rowText}>
                   <span className={styles.rowHead}>
                     <span className={styles.rowTitle}>{item.title}</span>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { WispAvatar } from "../../components/WispAvatar";
 import { Button, Detail, Divider, Group, Row, TextInput, sentence } from "./ui";
 import { useAction, useSettingsApi } from "./hooks";
 import type { Report, SettingsState } from "./types";
@@ -35,6 +36,7 @@ export function ProfileGroup({ state, reload }: { state: SettingsState; reload: 
       </Row>
       <Divider />
       <Row title="Imagem" detail="Caminho de uma imagem PNG, JPEG, GIF ou WebP de até 5 MB.">
+        <WispAvatar size={36} animates={false} />
         <TextInput aria-label="Imagem" placeholder="C:\Imagens\wisp.png" value={avatar} onChange={(e) => setAvatar(e.target.value)} />
         {avatar && <Button onClick={() => setAvatar("")}>Usar a padrão</Button>}
       </Row>

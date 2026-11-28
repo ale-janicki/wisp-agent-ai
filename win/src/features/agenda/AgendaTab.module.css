@@ -42,6 +42,9 @@
   color: #fff;
 }
 .icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 26px;
   height: 26px;
   border: 0;
@@ -212,6 +215,7 @@
   border: 1px solid var(--stroke);
 }
 .spark {
+  display: flex;
   color: var(--accent);
 }
 .quickInput {
@@ -366,6 +370,9 @@
   text-overflow: ellipsis;
 }
 .blockTime {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   color: var(--text-secondary);
 }
 .month {

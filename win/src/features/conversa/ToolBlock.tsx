@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronRightIcon } from "../../shell/icons";
 import type { ToolEntry } from "../../state/chat";
 import { pretty } from "./format";
 import styles from "./ToolBlock.module.css";
@@ -15,7 +16,7 @@ export function ToolBlock({ entry }: { entry: ToolEntry }) {
         <span className={styles.name}>{use.name}</span>
         <span className={styles.state}>{state}</span>
         <span className={`${styles.chevron} ${open ? styles.open : ""}`} aria-hidden>
-          ›
+          <ChevronRightIcon size={12} />
         </span>
       </button>
       {open && (

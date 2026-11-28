@@ -11,6 +11,9 @@ Entries are in descending chronological order (newest first).
 
 ### Added
 
+- Windows 0.2.4: the Wisp mascot from the Mac, drawn as SVG with the same breathing, blinking and busy glance, in the sidebar, the pill, Início and Ajustes. Telegram conversations on Início keep their marker.
+- Windows: the pill slides along the top edge of the screen. Drag it left or right, also onto another monitor's top edge; the position is remembered in `pill.json` and the panel opens under it. The tray menu has "Centralizar a pílula".
+- Windows: a shimmer `Skeleton` replaces text loaders in Tarefas, Brain, Meu PC, music artwork and clipboard thumbnails.
 - Windows: first build of Wisp for Windows (`win/`, Tauri 2 + React). A pill at the top centre of the screen opens a chat with your own Claude Code on hover or Ctrl+Alt+Space, with a tray icon (Abrir / Sair). On first run it installs the Python runtime with the bundled `uv.exe`. Permission requests show the tool and its full input, and Permitir unlocks only after the details are expanded.
 - `wisp-serve`: a local HTTP and SSE server (127.0.0.1, per-run token, CORS only for the Tauri origins) that runs the Claude chat for the Windows app. It reads and writes the same `conversations.json` and transcripts as the Mac app. Claude starts with the same guard hooks, permission mode and instructions as on the Mac. If those cannot be set up, the turn is refused and Claude is not started.
 - CI: `.github/workflows/windows.yml` runs the Windows-safe tests and builds the NSIS installer as an artifact. It also runs the full suite, without blocking.
@@ -49,6 +52,11 @@ Entries are in descending chronological order (newest first).
 
 ### Fixed
 
+- Windows: icons are drawn SVGs instead of emoji and text glyphs in every tab; type sizes and weights follow the Mac theme; scrollbars are hidden like on the Mac; keyboard focus shows a visible ring; the idle pill shows only the mascot.
+- Windows: Claude Code installed with winget is found even when it is not on PATH, by the chat, meeting notes and brain harvest (`claude_bin` looks for `claude.exe` on Windows; Mac and Linux unchanged).
+- Windows: a new Terminal tab reads the current machine and user PATH from the registry, so a tool installed after Wisp started works without restarting Wisp.
+- Windows: the app version now goes up with every build (0.2.4), so "Verificar atualização" in Sobre can offer the next build. Every pre-release used to report 0.2.0.
+- CI: `cargo test` runs on the Windows runner before the installer build.
 - Windows: the first run no longer fails with "Não consegui preparar o Wisp" on a PC without Python. The bundled `uv` now installs its own Python 3.13 (`--python 3.13 --managed-python`) instead of the newest one, 3.15, for which `onnxruntime` has no Windows wheel. CI now installs the built setup silently on a clean runner, opens the app and fails unless the local server reports ready within 15 minutes.
 - Security, Windows app: the agent and every process wisp-serve starts inherited the sidecar's token through the environment. With it, the agent could call the local API and approve its own permission requests. wisp-serve now removes the token from its own environment at start, and child environments drop it too. This affected the first Windows test build, windows-v0.1.0-alpha.1.
 - Windows: a meeting no longer shows "reunião não encontrada" right after recording stops. Reading meta.json while the pipeline swapped it raised a sharing violation on Windows, which counted as a missing meeting. Reads now retry, and a file that is briefly locked still counts as present.

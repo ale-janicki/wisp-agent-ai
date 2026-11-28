@@ -13,8 +13,7 @@
 }
 .title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 700;
+  font: var(--type-heading);
 }
 .spacer {
   flex: 1;
@@ -38,14 +37,31 @@
   border-color: transparent;
   color: #fff;
 }
-.search {
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
   height: 36px;
   padding: 0 var(--space-l);
-  border: 0;
   border-radius: 18px;
   background: var(--surface-hi);
+  color: var(--text-tertiary);
+}
+.searchBox:focus-within {
+  box-shadow: var(--focus-ring);
+}
+.search {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
   outline: none;
   user-select: text;
+}
+.search:focus-visible {
+  outline: none;
 }
 .warn {
   display: flex;
@@ -128,7 +144,7 @@
   text-overflow: ellipsis;
 }
 .caption {
-  font-size: 11px;
+  font: var(--type-caption);
   color: var(--text-tertiary);
 }
 .copied {
@@ -146,6 +162,9 @@
   opacity: 1;
 }
 .icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: var(--control);
   height: 26px;
   border: 0;

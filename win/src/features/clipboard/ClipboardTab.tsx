@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Skeleton } from "../../components/Skeleton";
+import { LinkIcon, PinFilledIcon, PinIcon, SearchIcon, TextIcon, TrashIcon } from "../../shell/icons";
 import { useFeatureApi, useFeatureEvents } from "../../shell/context";
 import { relative } from "./relative";
 import type { ClipItem, ItemsResponse } from "./types";
@@ -77,14 +79,17 @@ export function ClipboardTab() {
           </button>
         )}
       </div>
-      <input
-        className={styles.search}
-        type="search"
-        placeholder="Buscar nos copiados"
-        aria-label="Buscar nos copiados"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
+      <div className={styles.searchBox}>
+        <SearchIcon size={15} />
+        <input
+          className={styles.search}
+          type="search"
+          placeholder="Buscar nos copiados"
+          aria-label="Buscar nos copiados"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
       {data && !data.capture && (
         <div className={styles.warn}>
           <span>A captura está desligada; ligue para guardar o que você copiar.</span>
@@ -160,7 +165,13 @@ function Row({ item, copied, onCopy, onPin, onRemove, thumbnail }: RowProps) {
     <li className={`${styles.row} ${item.pinned ? styles.pinned : ""}`} title={item.text ?? "Imagem"}>
       <button type="button" className={styles.main} onClick={onCopy}>
         <span className={styles.lead}>
-          {item.kind === "image" ? src ? <img src={src} alt="Imagem copiada" /> : null : item.kind === "url" ? "🔗" : "≡"}
+          {item.kind === "image" ? (
+            src ? <img src={src} alt="Imagem copiada" /> : <Skeleton width="100%" height="100%" radius={8} />
+          ) : item.kind === "url" ? (
+            <LinkIcon size={15} />
+          ) : (
+            <TextIcon size={15} />
+          )}
         </span>
         <span className={styles.text}>
           <span className={styles.preview}>{previewOf(item)}</span>
@@ -169,10 +180,10 @@ function Row({ item, copied, onCopy, onPin, onRemove, thumbnail }: RowProps) {
       </button>
       <span className={styles.actions}>
         <button type="button" className={`${styles.icon} ${item.pinned ? styles.on : ""}`} onClick={onPin} title={item.pinned ? "Desafixar" : "Fixar"} aria-label={item.pinned ? "Desafixar" : "Fixar"}>
-          {item.pinned ? "●" : "○"}
+          {item.pinned ? <PinFilledIcon size={14} /> : <PinIcon size={14} />}
         </button>
         <button type="button" className={styles.icon} onClick={onRemove} title="Remover" aria-label="Remover">
-          ✕
+          <TrashIcon size={14} />
         </button>
       </span>
     </li>

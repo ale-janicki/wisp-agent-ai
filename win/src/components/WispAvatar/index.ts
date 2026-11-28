@@ -1,0 +1,1 @@
+export { WispAvatar } from "./WispAvatar";

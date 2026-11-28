@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CloseIcon } from "../../shell/icons";
 import { useOpenExternal } from "../home/external";
 import { useRichApi } from "../home/richApi";
 import { whenLabel, type CalEvent } from "./calendar";
@@ -50,7 +51,7 @@ export function EventDetail({ event, onClose, onChanged }: { event: CalEvent; on
       <header className={styles.detailHead}>
         <span className={styles.caption}>Evento</span>
         <button type="button" className={styles.icon} onClick={onClose} title="Fechar" aria-label="Fechar">
-          ✕
+          <CloseIcon size={14} />
         </button>
       </header>
       <h3 className={styles.detailTitle}>{name}</h3>

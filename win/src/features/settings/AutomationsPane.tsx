@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronLeftIcon, LockIcon, RefreshIcon } from "../../shell/icons";
 import { useShell } from "../../shell/context";
 import { Button, ConfirmAction, Detail, Divider, Dot, Empty, Expander, Group, InlineError, Row } from "./ui";
 import { useAction, useLoad, useSettingsApi } from "./hooks";
@@ -141,10 +142,10 @@ function RoutineLog({ row, close }: { row: RoutineRow; close: () => void }) {
   return (
     <div>
       <div className={styles.controls}>
-        <Button aria-label="Voltar às rotinas" onClick={close}>‹</Button>
+        <Button aria-label="Voltar às rotinas" onClick={close}><ChevronLeftIcon size={14} /></Button>
         {row.logs.length > 1 && row.logs.map((path, i) => <Button key={path} kind={i === index ? "accent" : undefined} onClick={() => setIndex(i)}>{name(path)}</Button>)}
         <Detail text={log?.path ?? row.logs[index] ?? ""} />
-        <Button aria-label="Ler de novo" onClick={() => setTick(tick + 1)}>↻</Button>
+        <Button aria-label="Ler de novo" onClick={() => setTick(tick + 1)}><RefreshIcon size={14} /></Button>
       </div>
       {!log && <Empty text="Lendo o log…" />}
       {log && !log.ok && <Empty text={log.error ?? "Não consegui ler o log."} />}
@@ -183,7 +184,9 @@ function Hooks({ data, failed, reload }: { data: HooksData | null; failed: boole
                   </div>
                   <div className={styles.controls}>
                     {hook.locked ? (
-                      <span className={styles.detail}>🔒 trava</span>
+                      <span className={styles.detail}>
+                        <LockIcon size={11} /> trava
+                      </span>
                     ) : (
                       can && <ConfirmAction label={hook.enabled ? "Desligar" : "Ligar"} question={`${hook.enabled ? "Desligar" : "Ligar"} ${hook.title}?`} busy={action.busy === hook.id} onConfirm={() => void toggle(hook)} />
                     )}

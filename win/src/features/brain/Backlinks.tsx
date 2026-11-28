@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronDownIcon, ChevronRightIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
 import type { Backlink } from "./types";
 import styles from "./Panels.module.css";
@@ -22,7 +23,7 @@ export function Backlinks({ api, path, version, onOpen }: Props) {
     <section className={styles.panel} aria-label="Backlinks">
       <header className={styles.head}>
         <button type="button" className={styles.toggle} onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? "▾" : "▸"} Backlinks{items ? ` (${items.length})` : ""}
+          {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />} Backlinks{items ? ` (${items.length})` : ""}
         </button>
       </header>
       {open && (

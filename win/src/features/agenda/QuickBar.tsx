@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SparkleIcon } from "../../shell/icons";
 import { useRichApi } from "../home/richApi";
 import type { Quick } from "./types";
 import styles from "./AgendaTab.module.css";
@@ -57,7 +58,7 @@ export function QuickBar({ now, onCreated }: { now: () => Date; onCreated: () =>
     <div className={styles.quick}>
       <div className={styles.quickField}>
         <span className={styles.spark} aria-hidden>
-          ✦
+          <SparkleIcon size={14} />
         </span>
         <input
           className={styles.quickInput}

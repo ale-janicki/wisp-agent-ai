@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { VideoIcon } from "../../shell/icons";
 import { addDays, clockLabel, eventsOnDay, place, sameDay, segmentOn, startOfDay, type CalEvent } from "./calendar";
 import styles from "./AgendaTab.module.css";
 
@@ -88,7 +89,10 @@ export function TimeGrid({ days, events, now, selectedId, onSelect, onOpenDay }:
                       title={`${e.title}\n${clockLabel(e.start)}–${clockLabel(e.end)}`}
                     >
                       <span className={styles.blockTitle}>{e.title || "Sem título"}</span>
-                      <span className={styles.blockTime}>{clockLabel(e.start)}</span>
+                      <span className={styles.blockTime}>
+                        {clockLabel(e.start)}
+                        {e.meeting && <VideoIcon size={11} />}
+                      </span>
                     </button>
                   );
                 })}

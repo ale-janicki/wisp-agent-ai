@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CloseIcon } from "../../shell/icons";
 import type { ConversationSummary, ThinkingState } from "../../api/types";
 import styles from "./ConversationList.module.css";
 
@@ -54,7 +55,7 @@ export function ConversationList({ items, currentId, status, attention, onOpen, 
         />
         {query && (
           <button type="button" className={styles.clear} onClick={() => setQuery("")} title="Limpar busca" aria-label="Limpar busca">
-            ✕
+            <CloseIcon size={12} />
           </button>
         )}
       </div>
@@ -107,7 +108,7 @@ export function ConversationList({ items, currentId, status, attention, onOpen, 
                 title="Apagar conversa"
                 aria-label={`Apagar conversa ${c.title || "Nova conversa"}`}
               >
-                ✕
+                <CloseIcon size={12} />
               </button>
             )}
           </div>

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { TabCard } from "../../shell/TabCard";
-import { GearIcon } from "../../shell/icons";
+import { AlertIcon, CheckIcon, CircleIcon, CloseIcon, GearIcon, SpinnerIcon } from "../../shell/icons";
 import { Button, Detail, Divider, Group, InlineError, Row, TextInput, sentence } from "./ui";
 import { useSettingsApi } from "./hooks";
 import { TelegramGroup } from "./GeneralPane";
@@ -30,7 +30,14 @@ const RUNNING: Record<StepId, string> = {
   profile: "Montando o seu perfil",
 };
 const DOCTOR_CHECKS: Record<StepId, string[]> = { system: ["git", "claude"], login: ["claude_login"], brain: ["brain"], harness: ["harness"], profile: ["profile"] };
-const ICON: Record<Phase, string> = { idle: "○", running: "…", done: "✓", skipped: "✓", needs_user: "!", failed: "✕" };
+const ICON: Record<Phase, ReactNode> = {
+  idle: <CircleIcon size={14} />,
+  running: <SpinnerIcon size={14} />,
+  done: <CheckIcon size={14} />,
+  skipped: <CheckIcon size={14} />,
+  needs_user: <AlertIcon size={14} />,
+  failed: <CloseIcon size={14} />,
+};
 const TONE: Record<Phase, string | undefined> = { idle: styles.dim, running: styles.wait, done: styles.ok, skipped: styles.ok, needs_user: styles.wait, failed: styles.bad };
 
 const idle = (): Step => ({ phase: "idle", summary: "", details: [] });

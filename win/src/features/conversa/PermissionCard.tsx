@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AlertIcon, ChevronDownIcon, ChevronRightIcon } from "../../shell/icons";
 import type { PendingPermission } from "../../state/chat";
 import { pretty } from "./format";
 import styles from "./PermissionCard.module.css";
@@ -37,7 +38,8 @@ export function PermissionCard({ request, queued, onAnswer }: Props) {
         O {asker} quer <span className={styles.tool}>{summary}</span>
       </div>
       <button type="button" className={locked ? styles.lockedToggle : styles.toggle} onClick={toggle} aria-expanded={expanded}>
-        {locked ? `⚠ ${lockedLabel}` : "detalhes"} {expanded ? "⌄" : "›"}
+        {locked && <AlertIcon size={12} />}
+        {locked ? lockedLabel : "detalhes"} {expanded ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
       </button>
       {expanded && <pre className={styles.detail}>{request.detail ?? pretty(request.input)}</pre>}
       {request.canPersist === true && rules.length > 0 && (

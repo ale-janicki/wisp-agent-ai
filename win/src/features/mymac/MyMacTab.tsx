@@ -1,5 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { Skeleton } from "../../components/Skeleton";
 import { useFeatureApi } from "../../shell/context";
+import { ArrowDownIcon, ArrowUpIcon, BatteryIcon, CpuIcon, DriveIcon, FlameIcon, MemoryIcon, NetworkIcon, StackIcon, ThermometerIcon, type IconProps } from "../../shell/icons";
 import { bytes, celsius, duration, percent, processCpu, rate } from "./format";
 import type { Battery, Machine, Memory, ProcessRow, Sample, Volume } from "./types";
 import styles from "./MyMacTab.module.css";
@@ -76,15 +78,21 @@ export function MyMacTab() {
         {(sample === null || sample.battery !== null) && <BatteryTile battery={sample?.battery ?? null} />}
       </div>
       <div className={styles.row}>
-        <ProcessTile title="Mais CPU" rows={sample ? sample.top_cpu : undefined} value={(p) => processCpu(p.cpu)} />
-        <ProcessTile title="Mais memória" rows={sample ? sample.top_memory : undefined} value={(p) => bytes(p.rss, true)} />
+        <ProcessTile title="Mais CPU" icon={FlameIcon} rows={sample ? sample.top_cpu : undefined} value={(p) => processCpu(p.cpu)} />
+        <ProcessTile title="Mais memória" icon={StackIcon} rows={sample ? sample.top_memory : undefined} value={(p) => bytes(p.rss, true)} />
       </div>
     </div>
   );
 }
 
 function Header({ machine, now }: { machine: Machine | null; now: number }) {
-  if (!machine) return <div className={styles.head} aria-busy />;
+  if (!machine)
+    return (
+      <div className={styles.head} aria-busy>
+        <Skeleton width={180} height={22} radius={6} />
+        <Skeleton width={280} height={13} radius={4} />
+      </div>
+    );
   const parts = [
     machine.cpu,
     machine.build ? `${machine.os} (${machine.build})` : machine.os,
@@ -98,10 +106,13 @@ function Header({ machine, now }: { machine: Machine | null; now: number }) {
   );
 }
 
-function Tile({ title, trailing, dot, children }: { title: string; trailing?: string; dot?: "ok" | "warning" | "critical"; children: ReactNode }) {
+function Tile({ title, icon: Icon, trailing, dot, children }: { title: string; icon: ComponentType<IconProps>; trailing?: string; dot?: "ok" | "warning" | "critical"; children: ReactNode }) {
   return (
     <section className={styles.tile} aria-label={title}>
       <header className={styles.tileHead}>
+        <span className={styles.tileIcon}>
+          <Icon size={14} />
+        </span>
         <h3 className={styles.tileTitle}>{title}</h3>
         {trailing && (
           <span className={styles.trailing}>
@@ -125,7 +136,7 @@ function Figure({ value, detail }: { value: string; detail?: string }) {
 }
 
 const Detail = ({ text }: { text: string }) => <div className={styles.detail}>{text}</div>;
-const Loading = () => <div className={styles.skeleton} aria-busy />;
+const Loading = () => <Skeleton width={90} height={24} radius={6} />;
 
 function Sparkline({ series, colors = ["var(--accent)"] }: { series: number[][]; colors?: string[] }) {
   return (
@@ -154,7 +165,7 @@ const normalize = (values: number[], floor = 0) => {
 function CpuTile({ sample, machine, series }: { sample: Sample | null; machine: Machine | null; series: number[] }) {
   const cpu = sample?.cpu;
   return (
-    <Tile title="CPU">
+    <Tile title="CPU" icon={CpuIcon}>
       {cpu ? (
         <>
           <Figure value={percent(cpu.total)} detail="em uso" />
@@ -175,7 +186,7 @@ function MemoryTile({ sample, series }: { sample: Sample | null; series: number[
   const dot = memory ? (memory.pressure === "normal" ? "ok" : memory.pressure === "warning" ? "warning" : "critical") : undefined;
   const color = memory?.pressure === "critical" ? "var(--error)" : memory?.pressure === "warning" ? "var(--busy)" : "var(--accent)";
   return (
-    <Tile title="Memória" trailing={memory ? `Pressão ${PRESSURE[memory.pressure]}` : undefined} dot={dot}>
+    <Tile title="Memória" icon={MemoryIcon} trailing={memory ? `Pressão ${PRESSURE[memory.pressure]}` : undefined} dot={dot}>
       {memory ? (
         <>
           <Figure value={bytes(memory.used, true)} detail={`de ${bytes(memory.total, true)}`} />
@@ -194,15 +205,21 @@ function NetworkTile({ sample, down, up }: { sample: Sample | null; down: number
   const network = sample?.network;
   const peak = Math.max(NETWORK_FLOOR, ...down, ...up);
   return (
-    <Tile title="Rede" trailing={network?.interface}>
+    <Tile title="Rede" icon={NetworkIcon} trailing={network?.interface}>
       {sample && !network ? (
         <p className={styles.message}>Sem conexão de rede</p>
       ) : network?.rate ? (
         <>
-          <div className={styles.rateLine}>↓ {rate(network.rate.down)}</div>
-          <div className={styles.rateLine}>↑ {rate(network.rate.up)}</div>
+          <div className={styles.rateLine}>
+            <ArrowDownIcon size={13} />
+            <span>{rate(network.rate.down)}</span>
+          </div>
+          <div className={styles.rateLine}>
+            <ArrowUpIcon size={13} />
+            <span>{rate(network.rate.up)}</span>
+          </div>
           <Detail text={network.address ? `IP ${network.address}` : "Sem endereço IPv4"} />
-          <Sparkline series={[down.map((v) => v / peak), up.map((v) => v / peak)]} colors={["var(--accent)", "#5cc9d6"]} />
+          <Sparkline series={[down.map((v) => v / peak), up.map((v) => v / peak)]} colors={["var(--accent)", "var(--accent-teal)"]} />
         </>
       ) : (
         <Loading />
@@ -216,7 +233,7 @@ function DiskTile({ sample }: { sample: Sample | null }) {
   const boot = volumes.find((v) => v.is_boot) ?? volumes[0];
   const fraction = boot && boot.total > 0 ? 1 - boot.available / boot.total : 0;
   return (
-    <Tile title="Disco" trailing={boot?.name}>
+    <Tile title="Disco" icon={DriveIcon} trailing={boot?.name}>
       {boot ? (
         <>
           <Figure value={bytes(boot.available)} detail={`livres de ${bytes(boot.total)}`} />
@@ -241,7 +258,7 @@ function DiskTile({ sample }: { sample: Sample | null }) {
 function TemperatureTile({ sample }: { sample: Sample | null }) {
   const temperature = sample?.temperature;
   return (
-    <Tile title="Temperatura">
+    <Tile title="Temperatura" icon={ThermometerIcon}>
       {!sample ? (
         <Loading />
       ) : temperature ? (
@@ -265,7 +282,7 @@ const BATTERY_LABEL: Record<Battery["state"], string> = {
 
 function BatteryTile({ battery }: { battery: Battery | null }) {
   return (
-    <Tile title="Bateria" trailing={battery ? BATTERY_LABEL[battery.state] : undefined}>
+    <Tile title="Bateria" icon={BatteryIcon} trailing={battery ? BATTERY_LABEL[battery.state] : undefined}>
       {battery ? (
         <Figure
           value={`${battery.percent}%`}
@@ -282,22 +299,26 @@ function BatteryTile({ battery }: { battery: Battery | null }) {
   );
 }
 
-function ProcessTile({ title, rows, value }: { title: string; rows: ProcessRow[] | null | undefined; value: (p: ProcessRow) => string }) {
+function ProcessTile({ title, icon, rows, value }: { title: string; icon: ComponentType<IconProps>; rows: ProcessRow[] | null | undefined; value: (p: ProcessRow) => string }) {
   return (
-    <Tile title={title}>
+    <Tile title={title} icon={icon}>
       {rows && rows.length > 0 ? (
         <div className={styles.processes}>
           {rows.map((p) => (
             <div key={p.pid} className={styles.process} title={`${p.name} · PID ${p.pid}`}>
               <span className={styles.processName}>{p.name}</span>
-              <span>{value(p)}</span>
+              <span className={styles.processValue}>{value(p)}</span>
             </div>
           ))}
         </div>
       ) : rows !== undefined ? (
         <p className={styles.message}>Não consegui listar os processos</p>
       ) : (
-        <Loading />
+        <div className={styles.processes} aria-busy>
+          {Array.from({ length: 5 }, (_, i) => (
+            <Skeleton key={i} height={14} radius={4} />
+          ))}
+        </div>
       )}
     </Tile>
   );

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFeatureEvents } from "../../shell/context";
 import { TabCard } from "../../shell/TabCard";
-import { MusicIcon } from "../../shell/icons";
+import { ChevronLeftIcon, LinkIcon, MusicIcon, PlayIcon } from "../../shell/icons";
 import { copyText, useOpenExternal } from "../home/external";
 import { useRichApi } from "../home/richApi";
 import { count, duration } from "./format";
@@ -166,7 +166,7 @@ function ConnectSection({ status, reload }: { status: Status; reload: () => Prom
       <div className={styles.connectRow}>
         <button type="button" className={styles.connectButton} onClick={() => void connect()} disabled={signing}>
           <span className={styles.link} aria-hidden>
-            ⛓
+            <LinkIcon size={16} />
           </span>
           <span className={styles.connectText}>
             <span className={styles.connectTitle}>{signing ? "Conectando ao Spotify…" : "Conectar Spotify"}</span>
@@ -240,7 +240,7 @@ type Actions = {
 
 function Art({ url, round = false }: { url: string | null; round?: boolean }) {
   return <span className={`${styles.thumb} ${round ? styles.round2 : ""}`} aria-hidden>
-      {url ? <img src={url} alt="" /> : "♪"}
+      {url ? <img src={url} alt="" /> : <MusicIcon size={16} />}
     </span>;
 }
 
@@ -271,7 +271,7 @@ function PlaylistGrid({ playlists, reload, open, play }: { playlists: Load<Playl
               <span className={styles.caption}>{count(p.track_count)}</span>
             </button>
             <button type="button" className={styles.tilePlay} onClick={() => play(p)} aria-label={`Tocar a playlist ${p.name}`} title="Tocar playlist">
-              ▶
+              <PlayIcon size={12} />
             </button>
           </div>
         ))}
@@ -304,7 +304,7 @@ function PlaylistDetail({ playlist, tracks, back, ...actions }: { playlist: Play
     <div className={styles.column}>
       <div className={styles.detailHead}>
         <button type="button" className={styles.icon} onClick={back} aria-label="Voltar às playlists" title="Voltar às playlists">
-          ‹
+          <ChevronLeftIcon size={16} />
         </button>
         <Art url={playlist.image} />
         <span className={styles.itemText}>

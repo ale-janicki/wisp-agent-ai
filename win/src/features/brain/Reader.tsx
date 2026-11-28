@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ChevronDownIcon, ChevronRightIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
 import { headingSection, parseHref, prepare } from "./markdown";
 import type { Outgoing } from "./types";
@@ -67,7 +68,7 @@ function Embed({ api, target, from, depth, props }: { api: BrainApi; target: str
   return (
     <span className={styles.embed}>
       <button type="button" className={styles.embedHead} onClick={() => setOpen(!open)} aria-expanded={open}>
-        {open ? "▾" : "▸"} {target}
+        {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />} {target}
       </button>
       {open && state === "missing" && <span className={styles.missing}>Não encontrei {name}</span>}
       {open && state && state !== "missing" && (

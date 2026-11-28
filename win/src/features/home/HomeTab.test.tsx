@@ -137,7 +137,14 @@ describe("Início: Conversas tile", () => {
     expect(within(tile).getByText("hoje, 09:30")).toBeInTheDocument();
     expect(within(tile).getByText("ontem, 18:05")).toBeInTheDocument();
     expect(within(tile).getByText("Segunda: revisar")).toBeInTheDocument();
-    await userEvent.click(within(tile).getByRole("button", { name: /Plano da semana/ }));
+    const normal = within(tile).getByRole("button", { name: /Plano da semana/ });
+    const telegram = within(tile).getByRole("button", { name: /Ideias/ });
+    expect(normal.querySelector("svg")).not.toBeNull();
+    expect(within(normal).queryByTestId("telegram-marker")).toBeNull();
+    expect(within(telegram).getByTestId("telegram-marker")).toBeInTheDocument();
+    expect(within(telegram).getByTestId("telegram-marker").querySelector("svg")).not.toBeNull();
+    expect(telegram.querySelectorAll("svg")).toHaveLength(1);
+    await userEvent.click(normal);
     expect(open).toHaveBeenCalledWith("c1");
     expect(navigate).toHaveBeenCalledWith("conversa");
   });

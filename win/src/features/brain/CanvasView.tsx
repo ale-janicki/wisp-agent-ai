@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { MinusIcon, PlusIcon } from "../../shell/icons";
 import type { CanvasData, CanvasEdge, CanvasNode } from "./types";
 import styles from "./Drawing.module.css";
 
@@ -73,10 +74,10 @@ export function CanvasView({ data, onOpenNote }: { data: CanvasData; onOpenNote:
     <div className={styles.canvasWrap}>
       <div className={styles.canvasTools}>
         <button type="button" onClick={() => setView((v) => ({ ...v, k: v.k * 1.2 }))} aria-label="Ampliar">
-          +
+          <PlusIcon size={14} />
         </button>
         <button type="button" onClick={() => setView((v) => ({ ...v, k: v.k / 1.2 }))} aria-label="Reduzir">
-          −
+          <MinusIcon size={14} />
         </button>
         <button type="button" onClick={fit}>
           Ajustar

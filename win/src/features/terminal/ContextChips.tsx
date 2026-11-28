@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { TerminalBackend } from "./backend";
 import { directoryLabel } from "./directory";
+import { BranchIcon } from "../../shell/icons";
 import { isDefaultBranch, parseGitStatus, type GitStatus } from "./git";
 import styles from "./Pane.module.css";
 
@@ -36,7 +37,7 @@ export function ContextChips({ backend, directory, home, finishedKey }: Props) {
       </span>
       {status && (
         <span className={`${styles.chip} ${isDefaultBranch(status.branch) ? styles.chipAlert : styles.chipBranch}`} title="Branch">
-          ⎇ {status.branch}
+          <BranchIcon size={11} /> {status.branch}
         </span>
       )}
       {status && status.changedFiles > 0 && (
