@@ -15,7 +15,7 @@ from wisp.harness_merge import END, block_digest, find_block, merge_block, remov
 from wisp.paths import WispPaths, resources_root
 from wisp.report import Detail
 from wisp.setup.folder import wisp_root
-from wisp.setup.harness import BRAIN_MCP_NAME, MAC_MCP_NAME, MANIFEST_NAME, MCP_NAME, _block, _file_mode, _load_manifest, _values, soul_injected, KEPT_NOTE, REMOVED_NOTE, WOULD_REMOVE_NOTE
+from wisp.setup.harness import BRAIN_MCP_NAME, MAC_MCP_NAME, MANIFEST_NAME, MCP_NAME, _block, _file_mode, _load_manifest, _values, runtime_wisp, soul_injected, KEPT_NOTE, REMOVED_NOTE, WOULD_REMOVE_NOTE
 
 AGENTS_KEY = "codex/AGENTS.md#block"
 CONFIG_KEY = "codex/config.toml#block"
@@ -202,7 +202,7 @@ def sync_codex(paths: WispPaths, cfg: WispConfig, *, dry_run: bool) -> CodexSync
         if not soul_injected(paths):
             plans.append((agents_path, AGENTS_KEY, user_agents, _merged(
                 user_agents, block, "<!-- wisp:begin -->", "<!-- wisp:end -->", "AGENTS.md", manifest.files.get(AGENTS_KEY))))
-        else:          # the soul is injected into the conversation: no persona block is installed, an old one is retired
+        else:
             old = find_block(user_agents, "<!-- wisp:begin -->", "<!-- wisp:end -->", "AGENTS.md") if user_agents is not None else None
             if old is not None and block_digest(old) == manifest.files.get(AGENTS_KEY):
                 retired = remove_block(user_agents, "<!-- wisp:begin -->", "<!-- wisp:end -->", "AGENTS.md")
@@ -218,7 +218,7 @@ def sync_codex(paths: WispPaths, cfg: WispConfig, *, dry_run: bool) -> CodexSync
             result.details.append(Detail("brain", 0, f"já existe outro servidor chamado {BRAIN_MCP_NAME} no Codex; o Wisp não mexeu nele"))
         if mac_foreign:
             result.details.append(Detail("controle do mac", 0, f"já existe outro servidor chamado {MAC_MCP_NAME} no Codex; o Wisp não mexeu nele"))
-        wisp_bin = str(paths.runtime / "venv/bin/wisp")
+        wisp_bin = runtime_wisp(paths)
         chosen = _config_plan(user_config, wisp_bin, manifest.files.get(CONFIG_KEY), foreign, brain_foreign, mac_foreign)
         if chosen is not None:
             plans.append((config_path, CONFIG_KEY, user_config, chosen[0]))

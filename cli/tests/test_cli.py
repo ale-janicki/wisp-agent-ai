@@ -8,7 +8,6 @@ from wisp.paths import resources_root
 
 @pytest.fixture
 def persona_block_installed(monkeypatch):
-    """The persona block is written for source `assistant`; the soul-injected path is in test_soul.py."""
     monkeypatch.setattr("wisp.setup.harness.soul_source", lambda paths: "assistant")
 
 
@@ -294,3 +293,33 @@ def test_cli_import_does_not_load_mcp():
 
     code = "import sys, wisp.cli; print(any(m == 'mcp' or m.startswith(('mcp.', 'wisp.email')) for m in sys.modules))"
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "False"
+
+
+def test_setup_step_reports_missing_bundled_resource(fake_home, monkeypatch, tmp_path, capsys):
+    resources = tmp_path / "resources"
+    resources.mkdir()
+    monkeypatch.setenv("WISP_RESOURCES", str(resources))
+    assert main(["setup", "folder", "--json"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "failed"
+    assert out["summary"] == "falta um arquivo do Wisp na instalação: harness/claude-md-block.md; reinstale o Wisp"
+
+
+def test_setup_step_disk_failure_names_the_path(fake_home, monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(fake_home / "locked"))
+
+    monkeypatch.setattr("wisp.cli.setup_harness", boom)
+    assert main(["setup", "harness", "--json"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["summary"] == f"não consegui escrever no disco: Permission denied ({fake_home / 'locked'})"
+
+
+def test_setup_step_missing_file_outside_resources_is_a_disk_failure(fake_home, monkeypatch, capsys):
+    def boom(*args, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", str(fake_home / "gone"))
+
+    monkeypatch.setattr("wisp.cli.setup_harness", boom)
+    assert main(["setup", "harness", "--json"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["summary"] == f"não consegui escrever no disco: No such file or directory ({fake_home / 'gone'})"

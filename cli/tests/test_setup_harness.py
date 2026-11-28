@@ -13,7 +13,6 @@ from wisp.setup.harness import BRAIN_MCP_ALLOW, MAC_ALLOW, MCP_ALLOW, setup_harn
 
 @pytest.fixture(autouse=True)
 def persona_block_installed(monkeypatch):
-    """These tests cover the persona block (source `assistant`); the soul-injected path is in test_soul.py."""
     monkeypatch.setattr("wisp.setup.harness.soul_source", lambda paths: "assistant")
 
 
@@ -583,3 +582,127 @@ def test_symlinks_in_wisp_skills_are_not_followed(fake_home):
     installed = fake_home / ".claude/skills"
     assert (installed / "real/SKILL.md").read_text() == "ok Rita\n"
     assert not (installed / "linkado").exists() and not (installed / "real/atalho.md").exists()
+
+
+def _windows(monkeypatch, binary):
+    monkeypatch.setattr("wisp.setup.harness.sys.platform", "win32")
+    monkeypatch.setattr("wisp.setup.harness.wisp_binary", lambda: binary)
+
+
+def _hook_commands(home):
+    hooks = json.loads((home / ".claude/settings.json").read_text())["hooks"]
+    return [h["command"] for groups in hooks.values() for g in groups for h in g["hooks"]]
+
+
+def test_windows_hooks_use_quoted_wisp_binary(fake_home, monkeypatch):
+    _windows(monkeypatch, "C:\\wisp\\runtime\\venv\\Scripts\\wisp.exe")
+    _run(fake_home)
+    commands = _hook_commands(fake_home)
+    program = '"C:/wisp/runtime/venv/Scripts/wisp.exe"'
+    assert len(commands) == 10 and all(c.startswith(program + " hook ") for c in commands)
+    assert not any(".local/bin/wisp hook" in c for c in commands)
+    settings = json.loads((fake_home / ".claude/settings.json").read_text())["hooks"]
+    assert settings["UserPromptSubmit"][0]["hooks"][0]["timeout"] == 5
+
+
+def test_windows_second_run_adds_nothing(fake_home, monkeypatch):
+    _windows(monkeypatch, "C:\\wisp\\wisp.exe")
+    _run(fake_home)
+    before = _digests(fake_home / ".claude")
+    second = _run(fake_home)
+    assert second.status == "skipped"
+    assert _digests(fake_home / ".claude") == before
+
+
+@pytest.mark.parametrize("binary", [None, 'C:\\a"b\\wisp.exe'])
+def test_windows_unusable_binary_fails_and_writes_nothing(fake_home, monkeypatch, binary):
+    _windows(monkeypatch, binary)
+    report = _run(fake_home)
+    assert report.status == "failed" and "nada foi alterado" in report.summary
+    assert not (fake_home / ".claude").exists()
+
+
+def test_mac_hooks_keep_home_form(fake_home):
+    _run(fake_home)
+    assert all(c.startswith('"$HOME"/.local/bin/wisp hook ') for c in _hook_commands(fake_home))
+
+
+def test_windows_mcp_registers_real_exe(fake_home, monkeypatch):
+    _windows(monkeypatch, "C:\\wisp\\wisp.exe")
+    runner = FakeRunner()
+    setup_harness(runner, _paths(fake_home), _cfg(fake_home), dry_run=False)
+    adds = [c for c in runner.calls if c[1:3] == ["mcp", "add"]]
+    expected = str(_paths(fake_home).runtime / "venv/Scripts/wisp.exe")
+    assert adds and all(c[7] == expected for c in adds)
+
+
+def test_is_ours_recognises_mac_form_on_mac(fake_home):
+    from wisp.setup.harness import _is_ours, runtime_wisp
+    wisp_bin = str(_paths(fake_home).runtime / "venv/bin/wisp")
+    assert runtime_wisp(_paths(fake_home)) == wisp_bin
+    assert _is_ours(f"Command: {wisp_bin}\nArgs: mcp email\n", wisp_bin)
+
+
+def test_claude_cmd_shim_without_exe_is_not_shelled(fake_home, monkeypatch, tmp_path):
+    _windows(monkeypatch, "C:\\wisp\\wisp.exe")
+    shim = tmp_path / "claude.cmd"
+    shim.write_text("@echo off\r\necho hi %*\r\n")
+    runner = FakeRunner()
+    report = setup_harness(runner, _paths(fake_home), _cfg(fake_home, claude_bin=str(shim)), dry_run=False)
+    assert not any("mcp" in c for c in runner.calls)
+    assert any("atalho .cmd" in d.output for d in report.details)
+
+
+def _settings(home):
+    return json.loads((home / ".claude/settings.json").read_text())
+
+
+def test_windows_allow_rules_use_quoted_program(fake_home, monkeypatch):
+    _windows(monkeypatch, "C:\\wisp\\wisp.exe")
+    _run(fake_home)
+    allow = _settings(fake_home)["permissions"]["allow"]
+    assert 'Bash("C:/wisp/wisp.exe" topic:*)' in allow and 'Bash("C:/wisp/wisp.exe" aprender listar:*)' in allow
+    assert not any("~/.local/bin/wisp" in rule for rule in allow)
+
+
+def test_windows_path_change_leaves_one_set(fake_home, monkeypatch):
+    _windows(monkeypatch, "C:\\old\\wisp.exe")
+    _run(fake_home)
+    mine = {"type": "command", "command": "echo mine"}
+    data = _settings(fake_home)
+    data["hooks"]["Stop"].insert(0, {"hooks": [mine]})
+    data["permissions"]["allow"].append("Bash(echo:*)")
+    (fake_home / ".claude/settings.json").write_text(json.dumps(data))
+    _windows(monkeypatch, "D:\\new\\wisp.exe")
+    _run(fake_home)
+    after = _settings(fake_home)
+    commands = _hook_commands(fake_home)
+    assert len(commands) == 11 and "echo mine" in commands
+    assert sum(c.startswith('"D:/new/wisp.exe" hook ') for c in commands) == 10
+    assert not any("old" in c for c in commands)
+    assert after["hooks"]["Stop"][0] == {"hooks": [mine]}
+    allow = after["permissions"]["allow"]
+    assert 'Bash("D:/new/wisp.exe" topic:*)' in allow and "Bash(echo:*)" in allow
+    assert not any("C:/old" in rule for rule in allow)
+
+
+def test_stale_removal_keeps_user_group_with_mixed_hooks(fake_home, monkeypatch):
+    _windows(monkeypatch, "C:\\old\\wisp.exe")
+    _run(fake_home)
+    data = _settings(fake_home)
+    mine = {"type": "command", "command": "echo mine"}
+    data["hooks"]["Stop"][0]["hooks"].append(mine)
+    (fake_home / ".claude/settings.json").write_text(json.dumps(data))
+    _windows(monkeypatch, "D:\\new\\wisp.exe")
+    _run(fake_home)
+    assert {"hooks": [mine]} in _settings(fake_home)["hooks"]["Stop"]
+
+
+def test_mac_rerun_keeps_user_hook_order(fake_home):
+    _run(fake_home)
+    data = _settings(fake_home)
+    data["hooks"]["Stop"].insert(0, {"hooks": [{"type": "command", "command": "echo mine"}]})
+    (fake_home / ".claude/settings.json").write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    before = (fake_home / ".claude/settings.json").read_bytes()
+    _run(fake_home)
+    assert (fake_home / ".claude/settings.json").read_bytes() == before

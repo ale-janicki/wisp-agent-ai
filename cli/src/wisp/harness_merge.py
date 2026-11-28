@@ -87,7 +87,6 @@ def merge_block(user: str | None, block: str, begin: str, end: str, label: str) 
 
 
 def remove_block(user: str, begin: str, end: str, label: str) -> str:
-    """`user` without the Wisp block and the blank line that separated it from the user's text."""
     existing = find_block(user, begin, end, label)
     if existing is None:
         return user
@@ -164,6 +163,62 @@ def _merge_hooks(merged: dict, ours: dict, notes: list[str]) -> None:
             current[event].extend(copy.deepcopy(g) for g in groups if not _commands(g) & existing)
         else:
             notes.append(f"hooks.{event}: mantido o valor do usuário")
+
+
+WISP_PROGRAM = r'(?:"\$HOME"/\.local/bin/wisp|"[^"]*/wisp(?:\.exe)?")'
+WISP_RULE_PROGRAM = r'(?:~/\.local/bin/wisp|"[^"]*/wisp(?:\.exe)?")'
+
+
+def _our_commands(ours: dict) -> set[str]:
+    return set().union(*(_commands(g) for groups in ours.get("hooks", {}).values() for g in groups))
+
+
+def _hook_names(ours: dict) -> set[str]:
+    return {c.rsplit(" ", 1)[-1] for c in _our_commands(ours)}
+
+
+def _drop_hooks(merged: dict, ours: dict) -> None:
+    hooks = merged.get("hooks")
+    names = _hook_names(ours)
+    if not isinstance(hooks, dict) or not names:
+        return
+    owned = re.compile(WISP_PROGRAM + " hook (?:" + "|".join(map(re.escape, names)) + ")")
+    current = _our_commands(ours)
+
+    def stale(command: object) -> bool:
+        return isinstance(command, str) and command not in current and owned.fullmatch(command) is not None
+
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            continue
+        kept = []
+        for group in groups:
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                inner = [h for h in group["hooks"] if not (isinstance(h, dict) and stale(h.get("command")))]
+                if len(inner) != len(group["hooks"]):
+                    if not inner:
+                        continue
+                    group["hooks"] = inner
+            elif isinstance(group, dict) and "hooks" not in group and stale(group.get("command")):
+                continue
+            kept.append(group)
+        groups[:] = kept
+
+
+def _drop_rules(merged: dict, ours: dict) -> None:
+    allow = merged.get("permissions", {}).get("allow") if isinstance(merged.get("permissions"), dict) else None
+    wanted = ours.get("permissions", {}).get("allow", [])
+    if not isinstance(allow, list):
+        return
+    owned = re.compile(r"Bash\(" + WISP_RULE_PROGRAM + r" (?:topic|aprender listar):\*\)")
+    allow[:] = [r for r in allow if not (isinstance(r, str) and r not in wanted and owned.fullmatch(r))]
+
+
+def drop_stale_wisp(user: dict, ours: dict) -> dict:
+    cleaned = copy.deepcopy(user)
+    _drop_hooks(cleaned, ours)
+    _drop_rules(cleaned, ours)
+    return cleaned
 
 
 def merge_settings(user: dict, ours: dict) -> tuple[dict, list[str]]:

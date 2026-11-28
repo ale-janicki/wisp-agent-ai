@@ -52,6 +52,9 @@ Entries are in descending chronological order (newest first).
 
 ### Fixed
 
+- Windows 0.2.5: the first-run wizard step "As ferramentas do Claude" failed with "não consegui escrever no disco" because the installer shipped only `harness/claude-md-block.md`. It now ships the whole `harness/` and `vault-template/`, so the step installs the rules, skills and commands, and "criar o cérebro" no longer leaves an empty folder. A missing bundled file now reports "falta um arquivo do Wisp na instalação" instead of a disk error.
+- Windows: the harness step writes Claude Code hooks and the two Wisp allow rules with the real quoted `wisp.exe` path instead of the Mac-only `"$HOME"/.local/bin/wisp`, and fails before writing anything if the Wisp CLI cannot be found. Wisp hooks from an older install path are replaced, never duplicated, and the user's own hooks are untouched. MCP servers and the Codex config point at `venv\Scripts\wisp.exe`, and `claude mcp add` goes through the same launcher rules as the chat.
+- CI: the installer smoke test runs the installed wizard steps (brain, harness, profile, shim) on a clean Windows runner and fails on any failed step.
 - Windows: icons are drawn SVGs instead of emoji and text glyphs in every tab; type sizes and weights follow the Mac theme; scrollbars are hidden like on the Mac; keyboard focus shows a visible ring; the idle pill shows only the mascot.
 - Windows: Claude Code installed with winget is found even when it is not on PATH, by the chat, meeting notes and brain harvest (`claude_bin` looks for `claude.exe` on Windows; Mac and Linux unchanged).
 - Windows: a new Terminal tab reads the current machine and user PATH from the registry, so a tool installed after Wisp started works without restarting Wisp.

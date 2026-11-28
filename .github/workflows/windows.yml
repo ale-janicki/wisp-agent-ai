@@ -149,6 +149,26 @@ jobs:
             Get-Process -Name 'Wisp', 'wisp-win', 'wisp-serve' -ErrorAction SilentlyContinue | Stop-Process -Force
           }
           if (-not $ok) { throw "sidecar did not become ready (failed=$failed)" }
+          $wisp = Join-Path $env:LOCALAPPDATA 'wisp\runtime\venv\Scripts\wisp.exe'
+          if (-not (Test-Path $wisp)) { throw "installed wisp.exe not found: $wisp" }
+          $env:PYTHONUTF8 = '1'
+          $brain = Join-Path $env:USERPROFILE 'wisp-smoke-brain'
+          $steps = @(
+            @('setup', 'brain', '--path', $brain, '--json'),
+            @('setup', 'harness', '--json'),
+            @('setup', 'profile', '--name', 'Wisp', '--user-name', 'Smoke', '--json'),
+            @('setup', 'shim', '--json')
+          )
+          $bad = @()
+          foreach ($step in $steps) {
+            $raw = (& $wisp @step 2>&1 | Out-String).Trim()
+            Write-Output "wisp $($step -join ' ') -> $raw"
+            try { $status = ($raw | ConvertFrom-Json).status } catch { $status = 'unparsable' }
+            if ($status -in 'failed', 'unparsable') { $bad += ($step[0..1] -join ' ') }
+          }
+          Write-Output 'wisp doctor --json'
+          try { & $wisp doctor --json 2>&1 | Out-String | Write-Output } catch { Write-Output "doctor error: $_" }
+          if ($bad.Count -gt 0) { throw "first-run steps failed: $($bad -join ', ')" }
 
       - uses: actions/upload-artifact@v7.0.2
         with:

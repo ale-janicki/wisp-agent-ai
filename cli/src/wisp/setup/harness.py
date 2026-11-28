@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from wisp.fsops import atomic_write
 from wisp.mac_control import READ_ONLY as MAC_READ_ONLY
 from wisp.harness_merge import (
     Change,
+    drop_stale_wisp,
     InstalledManifest,
     BLOCK_KEY,
     TREE_DIRS,
@@ -24,9 +26,11 @@ from wisp.harness_merge import (
     remove_claude_md_block,
     render,
 )
-from wisp.paths import WispPaths, resources_root
+from wisp.paths import WispPaths, exe, resources_root, venv_bin
 from wisp.report import Detail, StepReport
 from wisp.runner import Runner
+from wisp.serve.claude_session import ClaudeNotFound, resolve_launch
+from wisp.serve.guards import GuardsUnavailable, quote_command, wisp_binary
 from wisp.setup.folder import seed_folder, wisp_root
 from wisp.soul_config import effective_source, load_soul
 
@@ -34,7 +38,7 @@ MANIFEST_NAME = "harness-installed.json"
 FALLBACK_USER = "the user"
 MCP_NAME = "wisp-email"
 BRAIN_MCP_NAME = "wisp-brain"
-MCP_ALLOW = [f"mcp__{MCP_NAME}__email_{name}" for name in ("list", "read", "search")]   # never email_send: it has an ask rule
+MCP_ALLOW = [f"mcp__{MCP_NAME}__email_{name}" for name in ("list", "read", "search")]
 BRAIN_MCP_ALLOW = [f"mcp__{BRAIN_MCP_NAME}__brain_{name}" for name in ("search", "read", "links")]
 MAC_MCP_NAME = "wisp-mac"
 MAC_ALLOW = [f"mcp__{MAC_MCP_NAME}__{name}" for name in sorted(MAC_READ_ONLY)]
@@ -80,9 +84,6 @@ def _sections(text: str) -> list[str]:
 
 
 def _looks_incomplete(text: str, template: str, persona: str) -> bool:
-    """Incomplete when a top-level `## ` heading of the template is missing, or when there is no persona
-    heading (placeholder or rendered) and the text is shorter than the template's opening section:
-    likely a stub or a half-saved file, not the user's rules."""
     if not set(_sections(template)) <= set(_sections(text)):
         return True
     opening = template.split("<!-- wisp:begin -->", 1)[-1].split("\n## ", 1)[0]
@@ -91,7 +92,6 @@ def _looks_incomplete(text: str, template: str, persona: str) -> bool:
 
 
 def _block(source: Path, cfg: WispConfig, values: dict[str, str]) -> tuple[str, str | None]:
-    """The rendered block and, when agente.md was set aside, the reason to show the user."""
     template = (source / "claude-md-block.md").read_text()
     agente = wisp_root(cfg) / "agente.md"
     if not agente.is_file():
@@ -120,7 +120,6 @@ def soul_source(paths: WispPaths) -> str:
 
 
 def soul_injected(paths: WispPaths) -> bool:
-    """True when Wisp hands the personality to the engines itself (source wisp or both), so no persona block is installed."""
     return soul_source(paths) != "assistant"
 
 
@@ -135,7 +134,6 @@ def _file_mode(path: Path) -> int:
 
 
 def _is_ours(output: str, wisp_bin: str, server: str = "email") -> bool:
-    """Exact match of our command in `claude mcp get` output; the real format is confirmed in the live check."""
     lines = [line.strip() for line in output.splitlines()]
     command = next((line.split(":", 1)[1].strip() for line in lines if line.startswith("Command:")), None)
     args = next((line.split(":", 1)[1].split() for line in lines if line.startswith("Args:")), None)
@@ -145,17 +143,22 @@ def _is_ours(output: str, wisp_bin: str, server: str = "email") -> bool:
     return any(t == wisp_bin and tokens[i + 1 : i + 3] == ["mcp", server] for i, t in enumerate(tokens))
 
 
+def runtime_wisp(paths: WispPaths) -> str:
+    return str(venv_bin(paths.runtime / "venv") / exe("wisp"))
+
+
 def _register(runner: Runner, paths: WispPaths, cfg: WispConfig, name: str, server: str, foreign: str, failure: str) -> tuple[str, str | None]:
-    """Registers a Wisp MCP server in Claude Code. Returns (state, detail); state is
-    present | added | foreign | failed, and only present/added allow the permission rule."""
-    claude = cfg.claude_bin or "claude"
-    wisp_bin = str(paths.runtime / "venv/bin/wisp")
-    current = runner.run([claude, "mcp", "get", name])
+    try:
+        claude = resolve_launch(cfg.claude_bin or "claude")
+    except ClaudeNotFound as error:
+        return "failed", str(error)
+    wisp_bin = runtime_wisp(paths)
+    current = runner.run([*claude, "mcp", "get", name])
     if current.exit == 0:
         if _is_ours(current.stdout, wisp_bin, server):
             return "present", None
         return "foreign", foreign
-    added = runner.run([claude, "mcp", "add", "--scope", "user", name, "--", wisp_bin, "mcp", server])
+    added = runner.run([*claude, "mcp", "add", "--scope", "user", name, "--", wisp_bin, "mcp", server])
     if added.exit != 0:
         return "failed", failure
     return "added", None
@@ -173,6 +176,27 @@ def _register_brain(runner: Runner, paths: WispPaths, cfg: WispConfig) -> tuple[
     return _register(runner, paths, cfg, BRAIN_MCP_NAME, "brain", BRAIN_FOREIGN, "não consegui registrar a busca no brain no Claude; rode wisp setup harness de novo")
 
 
+MAC_RULE_PROGRAM = "~/.local/bin/wisp"
+MAC_HOOK_PROGRAM = '"$HOME"/.local/bin/wisp'
+NO_WISP_BIN = "não achei o CLI do Wisp"
+
+
+def _windows_hooks(ours: dict) -> None:
+    binary = wisp_binary()
+    if binary is None:
+        raise GuardsUnavailable(NO_WISP_BIN)
+    program = quote_command(binary, "win32")
+    for groups in ours.get("hooks", {}).values():
+        for group in groups:
+            for hook in group.get("hooks", []):
+                command = hook.get("command")
+                if isinstance(command, str) and command.startswith(MAC_HOOK_PROGRAM + " "):
+                    hook["command"] = program + command[len(MAC_HOOK_PROGRAM):]
+    prefix = f"Bash({MAC_RULE_PROGRAM} "
+    allow = ours["permissions"]["allow"]
+    allow[:] = [f"Bash({program} " + rule[len(prefix):] if rule.startswith(prefix) else rule for rule in allow]
+
+
 def _failed(summary: str, **data: str) -> StepReport:
     return StepReport("harness", "failed", summary, data=dict(data))
 
@@ -185,11 +209,17 @@ def setup_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, *, dry_run:
         return _failed("harness gerenciado fora do Wisp", harness="managed_elsewhere")
 
     source = resources_root() / "harness"
+    ours = json.loads((source / "settings.json").read_text())
+    if sys.platform == "win32":
+        try:
+            _windows_hooks(ours)
+        except GuardsUnavailable as error:
+            return _failed(f"hooks do Claude: {error.reason}; nada foi alterado")
     values = _values(cfg)
     claude_md_path = claude_dir / "CLAUDE.md"
     settings_path = claude_dir / "settings.json"
     if not dry_run:
-        seed_folder(wisp_root(cfg))          # the wizard has no folder step: a new user starts from the full template
+        seed_folder(wisp_root(cfg))
     block, agente_problem = _block(source, cfg, values)
     manifest_path = paths.config / MANIFEST_NAME
     manifest = _load_manifest(manifest_path)
@@ -204,7 +234,7 @@ def setup_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, *, dry_run:
     injected = soul_src != "assistant"
     block_conflict = retire = kept = False
     if injected:
-        new_md = user_md          # the soul is injected into the conversation: no persona block is installed
+        new_md = user_md
         if existing is not None:
             retire = block_digest(existing) == plan.files.get(BLOCK_KEY)
             kept = not retire
@@ -222,7 +252,6 @@ def setup_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, *, dry_run:
             raise ValueError
     except (UnicodeDecodeError, ValueError):
         return _failed("o settings.json não é um JSON válido; nada foi alterado")
-    ours = json.loads((source / "settings.json").read_text())
     email_state, email_problem = ("skipped", None) if dry_run else _register_email(runner, paths, cfg)
     brain_state, brain_problem = ("skipped", None) if dry_run else _register_brain(runner, paths, cfg)
     if email_state in ("present", "added"):
@@ -232,7 +261,7 @@ def setup_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, *, dry_run:
     mac_state, mac_problem = ("skipped", None) if dry_run else _register_mac(runner, paths, cfg)
     if mac_state in ("present", "added"):
         ours["permissions"]["allow"].extend(MAC_ALLOW)
-    new_settings, notes = merge_settings(user_settings or {}, ours)
+    new_settings, notes = merge_settings(drop_stale_wisp(user_settings or {}, ours), ours)
 
     changes = install_tree(source, claude_dir, plan, values, dry_run=True, roots=_roots(cfg))
     claude_md_kind = "conflict" if block_conflict else "merged" if retire else "skipped" if injected else "added" if user_md is None else "merged" if new_md != user_md else "skipped"
@@ -287,8 +316,6 @@ def setup_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, *, dry_run:
 
 
 def update_persona_block(paths: WispPaths, cfg: WispConfig, *, dry_run: bool) -> tuple[str, str, str]:
-    """Re-renders only the CLAUDE.md block and its manifest sha. Returns (kind, reason, agente_problem) with kind one of
-    updated | unchanged | absent | conflict | failed (agente_problem is set when agente.md fell back to the template); nothing else in ~/.claude is touched and no backup is made."""
     claude_dir = paths.home / ".claude"
     md_path = claude_dir / "CLAUDE.md"
     if _managed_elsewhere(claude_dir):

@@ -13,7 +13,6 @@ from wisp.setup.codex import render_agents_block, render_config_block, sync_code
 
 @pytest.fixture(autouse=True)
 def persona_block_installed(monkeypatch):
-    """These tests cover the persona block (source `assistant`); the soul-injected path is in test_soul.py."""
     monkeypatch.setattr("wisp.setup.harness.soul_source", lambda paths: "assistant")
 
 
@@ -469,3 +468,18 @@ def test_the_mac_server_registers_only_read_only_tools_unless_the_mode_allows_ch
     block = tomllib.loads(render_config_block("/w"))["mcp_servers"]["wisp-mac"]
     assert set(block["enabled_tools"]) == set(READ_ONLY)
     assert "enabled_tools" not in tomllib.loads(render_config_block("/w"))["mcp_servers"]["wisp-email"]
+
+
+def test_windows_codex_config_uses_real_exe(fake_home, monkeypatch):
+    _codex(fake_home)
+    monkeypatch.setattr("wisp.paths.sys.platform", "win32")
+    sync_codex(_paths(fake_home), _cfg(fake_home), dry_run=False)
+    table = tomllib.loads((_codex(fake_home) / "config.toml").read_text())["mcp_servers"]["wisp-email"]
+    assert table["command"] == str(_paths(fake_home).runtime / "venv/Scripts/wisp.exe")
+
+
+def test_mac_codex_config_keeps_venv_bin(fake_home):
+    _codex(fake_home)
+    sync_codex(_paths(fake_home), _cfg(fake_home), dry_run=False)
+    table = tomllib.loads((_codex(fake_home) / "config.toml").read_text())["mcp_servers"]["wisp-email"]
+    assert table["command"] == str(_paths(fake_home).runtime / "venv/bin/wisp")

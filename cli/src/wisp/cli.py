@@ -27,7 +27,7 @@ from wisp.guard_destructive import hook_guard_destructive
 from wisp.guard_lessons import hook_guard_lessons
 from wisp.guard_outbound import hook_guard_outbound
 from wisp.hooks import hook_boot, hook_brain_commit, hook_guard_secrets, hook_guard_telegram
-from wisp.paths import WispPaths
+from wisp.paths import WispPaths, resources_root
 from wisp.recall import hook_recall
 from wisp.reuniao import add_parser as add_reuniao_parser, run as run_reuniao
 from wisp.report import StepReport
@@ -70,14 +70,38 @@ def _doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _bundled_relative(e: OSError) -> Path | None:
+    if not e.filename:
+        return None
+    root = Path(os.path.abspath(resources_root()))
+    try:
+        return Path(os.path.abspath(os.fsdecode(e.filename))).relative_to(root)
+    except ValueError:
+        return None
+
+
+def _missing_message(e: FileNotFoundError) -> str:
+    relative = _bundled_relative(e)
+    if relative is None:
+        return _disk_message(e)
+    return f"falta um arquivo do Wisp na instalação: {relative.as_posix()}; reinstale o Wisp"
+
+
+def _disk_message(e: OSError) -> str:
+    reason = e.strerror or type(e).__name__
+    return f"não consegui escrever no disco: {reason} ({os.fsdecode(e.filename)})" if e.filename else f"não consegui escrever no disco: {reason}"
+
+
 def _run_step(step: str, run: Callable[[WispConfig], StepReport]) -> int:
     cfg, warning = _load_config_or_default()
     try:
         report = run(cfg)
     except OutsideHome as e:
         report = StepReport(step, "failed", f"o Wisp só escreve dentro da sua pasta pessoal: {e}")
+    except FileNotFoundError as e:
+        report = StepReport(step, "failed", _missing_message(e))
     except OSError as e:
-        report = StepReport(step, "failed", f"não consegui escrever no disco: {e.strerror or type(e).__name__}")
+        report = StepReport(step, "failed", _disk_message(e))
     except ValueError as e:
         report = StepReport(step, "failed", f"um valor inválido impediu o passo: {e}")
     if warning:
