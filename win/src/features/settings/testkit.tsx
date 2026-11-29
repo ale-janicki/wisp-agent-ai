@@ -13,7 +13,6 @@ export const baseState = (over: Partial<SettingsState> = {}): SettingsState => (
   engine: "claude",
   permission: { choice: "default", source: "standard", claude_mode: null, profile_is_link: false },
   paths: { wisp_dir: "~/Wisp", has_wisp_dir: false, brain: "C:/Users/x/Wisp/brain", brain_default: "~/Wisp/brain", brain_missing: false, brain_learn: true },
-  brain_sync: { enabled: true, has_remote: true, last: null },
   profile: { name: "Wisp", user: "Bia", avatar: null },
   notices: { doNotDisturb: false, reply: true, telegram: true, reminder: true, update: true, approval: true, meeting: true, invite: true },
   blocks: { routines: true, hooks: true, commands: true },

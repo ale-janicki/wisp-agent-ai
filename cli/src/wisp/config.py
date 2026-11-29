@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -35,7 +34,7 @@ class WispConfig:
     wisp_dir: str = "~/Wisp"
     claude_bin: str | None = None
     brain_learn: bool = True
-    brain_sync: bool = field(default_factory=lambda: sys.platform == "win32")
+    brain_sync: bool = False
     codex_bin: str | None = None
     recall_tokens: int = 6000
     brain_log_markers: list[str] = field(default_factory=lambda: list(LOG_MARKERS))

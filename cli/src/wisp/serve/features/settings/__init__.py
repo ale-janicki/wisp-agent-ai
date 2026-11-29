@@ -9,11 +9,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from wisp import __version__, aprendizados, brain_sync
+from wisp import __version__, aprendizados
 from wisp.engines import read_active
 from wisp.paths import WispPaths, full_path_hint, is_full_path
-from wisp.runner import SubprocessRunner
-from wisp.setup.brain import BAD_CLONE_URL, is_clone_url
 
 from . import automations, store, updates, wisp_cli
 from .wisp_cli import run_report, run_wisp
@@ -26,6 +24,7 @@ DOCTOR_TIMEOUT = 40
 TELEGRAM_FAILED = "Não consegui falar com o Telegram. Tente de novo."
 PROFILE_FAILED = "Não consegui salvar o perfil."
 CHECK_FAILED = "Não consegui conferir agora."
+CLONE_REFUSED = "O app não clona brains; escolha uma pasta que já existe ou comece um brain novo."
 
 
 async def body(request: Request) -> dict:
@@ -72,20 +71,6 @@ def lessons_payload(brain: str | None) -> dict:
             "pending": parse(aprendizados.read_lines(aprendizados.pending_path(root)))}
 
 
-def sync_payload(cfg) -> dict:
-    brain = Path(cfg.brain).expanduser() if cfg.brain else None
-    git_dir = brain is not None and (brain / ".git").exists()
-    remote = False
-    if git_dir:
-        try:
-            remote = subprocess.run(["git", "-C", str(brain), "remote", "get-url", "origin"], capture_output=True, timeout=10).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            pass
-    state = brain_sync.read_state(WispPaths.current())
-    keys = ("status", "message", "at", "ok_at", "conflicts")
-    return {"enabled": cfg.brain_sync, "has_remote": bool(remote), "last": {k: state[k] for k in keys if k in state} or None}
-
-
 def state_payload() -> dict:
     cfg = store.config()
     profile = store.read_profile() or {}
@@ -104,7 +89,6 @@ def state_payload() -> dict:
         "permission": store.permission(),
         "paths": {"wisp_dir": cfg.wisp_dir, "has_wisp_dir": isinstance(raw.get("wisp_dir"), str),
                   "brain": brain, "brain_default": default_brain, "brain_missing": missing, "brain_learn": cfg.brain_learn},
-        "brain_sync": sync_payload(cfg),
         "profile": {"name": persona.get("name") or "Wisp", "user": persona.get("user") or "", "avatar": persona.get("avatar")},
         "notices": store.notices(),
         "blocks": {name: bool(store.blocks().get(name)) for name in ("routines", "hooks", "commands")},
@@ -150,17 +134,6 @@ async def post_learn(request: Request) -> Response:
         return bad("on (bool) is required")
     try:
         await off_loop(store.set_brain_learn, on)
-    except (OSError, ValueError) as error:
-        return JSONResponse({"ok": False, "error": f"Não consegui salvar no wisp.json: {error}"})
-    return JSONResponse({"ok": True})
-
-
-async def post_brain_sync(request: Request) -> Response:
-    on = (await body(request)).get("on")
-    if not isinstance(on, bool):
-        return bad("on (bool) is required")
-    try:
-        await off_loop(brain_sync.set_enabled, on, WispPaths.current(), SubprocessRunner())
     except (OSError, ValueError) as error:
         return JSONResponse({"ok": False, "error": f"Não consegui salvar no wisp.json: {error}"})
     return JSONResponse({"ok": True})
@@ -276,15 +249,13 @@ def launch_login(kind: str) -> dict:
 def brain_step_args(data: dict) -> list[str] | str:
     """The CLI flags of the brain step from the request body, or the message of what is wrong with it."""
     args: list[str] = []
-    path, clone, detect = data.get("path"), data.get("clone"), data.get("detect")
+    if "clone" in data:
+        return CLONE_REFUSED
+    path, detect = data.get("path"), data.get("detect")
     if path is not None:
         if not isinstance(path, str) or not is_full_path(path):
             return full_path_hint()
         args.append(f"--path={path.strip()}")
-    if clone is not None:
-        if not isinstance(clone, str) or not is_clone_url(clone.strip()):
-            return BAD_CLONE_URL
-        args.append(f"--clone={clone.strip()}")
     if detect is not None:
         if not isinstance(detect, bool):
             return "detect precisa ser verdadeiro ou falso"
@@ -386,7 +357,6 @@ routes = [
     Route("/path", post_path, methods=["POST"]),
     Route("/permission", post_permission, methods=["POST"]),
     Route("/learn", post_learn, methods=["POST"]),
-    Route("/brain/sync", post_brain_sync, methods=["POST"]),
     Route("/brain/create", post_brain_create, methods=["POST"]),
     Route("/lessons", get_lessons, methods=["GET"]),
     Route("/lessons/{action}", post_lesson, methods=["POST"]),

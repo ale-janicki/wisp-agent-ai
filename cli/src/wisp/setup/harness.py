@@ -171,6 +171,17 @@ def _register(runner: Runner, paths: WispPaths, cfg: WispConfig, name: str, serv
     return "added", None
 
 
+def missing_mcp(runner: Runner, paths: WispPaths, claude: list[str]) -> list[str]:
+    """Names of the Wisp MCP servers (brain, email) that Claude does not have registered as ours."""
+    wisp_bin = runtime_wisp(paths)
+    missing = []
+    for name, server in ((BRAIN_MCP_NAME, "brain"), (MCP_NAME, "email")):
+        current = runner.run([*claude, "mcp", "get", name], timeout=15)
+        if current.exit != 0 or not _is_ours(current.stdout, wisp_bin, server):
+            missing.append(name)
+    return missing
+
+
 def _register_mac(runner: Runner, paths: WispPaths, cfg: WispConfig) -> tuple[str, str | None]:
     return _register(runner, paths, cfg, MAC_MCP_NAME, "mac", MAC_FOREIGN, "não consegui registrar o controle do Mac no Claude; rode wisp setup harness de novo")
 

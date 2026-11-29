@@ -95,25 +95,10 @@ describe("Geral: brain", () => {
     await waitFor(() => expect(view.posts("/api/settings/learn")[0]?.body).toEqual({ on: false }));
   });
 
-  it("the sync switch is on by default, posts the new value and shows the last result", async () => {
-    const last = { status: "ok" as const, message: "tudo em dia", at: "2025-03-04T10:20:00-03:00", ok_at: "2025-03-04T10:20:00-03:00" };
-    const view = show({ ...base, "POST /api/settings/brain/sync": () => ({ ok: true }) }, { brain_sync: { enabled: true, has_remote: true, last } });
-    const toggle = screen.getByRole("switch", { name: "Sincronizar o brain com o GitHub" });
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByText(/Última sincronização: /)).toBeInTheDocument();
-    await userEvent.click(toggle);
-    await waitFor(() => expect(view.posts("/api/settings/brain/sync")[0]?.body).toEqual({ on: false }));
-  });
-
-  it("without an origin the sync switch is off and says why; a conflict names the files", () => {
-    show(base, { brain_sync: { enabled: true, has_remote: false, last: null } });
-    expect(screen.getByRole("switch", { name: "Sincronizar o brain com o GitHub" })).toBeDisabled();
-    expect(screen.getByText(/não está ligado a um repositório/)).toBeInTheDocument();
-  });
-
-  it("a sync conflict is shown with the conflicting files", () => {
-    show(base, { brain_sync: { enabled: true, has_remote: true, last: { status: "conflict", message: "conflito", at: "2025-03-04T10:20:00-03:00", conflicts: ["pendencias.md"] } } });
-    expect(screen.getByText(/Conflito em pendencias\.md/)).toBeInTheDocument();
+  it("offers no GitHub sync switch", () => {
+    show(base);
+    expect(screen.queryByRole("switch", { name: /GitHub/ })).toBeNull();
+    expect(screen.queryByText(/sincroniza/i)).toBeNull();
   });
 
   it("Escolher pasta… fills the brain path field with the picked folder, ready for Aplicar", async () => {

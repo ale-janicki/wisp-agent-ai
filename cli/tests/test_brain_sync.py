@@ -269,11 +269,10 @@ def test_files_left_unmerged_are_reported_and_never_committed_or_pushed(fake_hom
     assert "outro.md" not in git(mine, "diff", "--cached", "--name-only")
 
 
-def test_mac_defaults_to_no_sync_and_windows_to_sync(monkeypatch):
-    monkeypatch.setattr(sys, "platform", "darwin")
-    assert WispConfig().brain_sync is False
-    monkeypatch.setattr(sys, "platform", "win32")
-    assert WispConfig().brain_sync is True
+def test_sync_is_off_by_default_on_every_platform(monkeypatch):
+    for platform in ("darwin", "win32"):
+        monkeypatch.setattr(sys, "platform", platform)
+        assert WispConfig().brain_sync is False
 
 
 def test_an_external_sync_command_blocks_hooks_and_the_job_but_ours_does_not():

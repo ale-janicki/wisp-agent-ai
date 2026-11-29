@@ -42,22 +42,17 @@ const ICON: Record<Phase, ReactNode> = {
 };
 const TONE: Record<Phase, string | undefined> = { idle: styles.dim, running: styles.wait, done: styles.ok, skipped: styles.ok, needs_user: styles.wait, failed: styles.bad };
 
-export type BrainMode = "new" | "existing" | "clone";
+export type BrainMode = "new" | "existing";
 type Manifest = { persona?: string; user?: string; language?: string };
 type Found = { path: string; exists: boolean; is_git: boolean; has_head: boolean; manifest: Manifest | null };
 type ProfileMode = "ask" | "manifest" | "custom";
 
 const BAD_PATH = "Confira a pasta: use um caminho completo, como C:\\Users\\você\\brain.";
-const BAD_URL = "Confira o endereço: use https://, ssh:// ou git@servidor:caminho.";
 const NO_ANSWER = "Não consegui falar com o Wisp. Tente de novo.";
 
 const manifestOf = (report: Report): Manifest | null => {
   const found = (report.data as unknown as { manifest?: Manifest | null } | undefined)?.manifest;
   return found && typeof found === "object" ? found : null;
-};
-const cloneFolder = (url: string): string => {
-  const last = url.trim().replace(/[\\/]+$/, "").replace(/\.git$/, "").split(/[\\/:]/).pop() ?? "";
-  return `~\\Documents\\${last || "brain"}`;
 };
 
 const idle = (): Step => ({ phase: "idle", summary: "", details: [] });
@@ -169,7 +164,7 @@ export function SetupWizard({ state, onFinish, onClose }: Props) {
   };
 
   /** Runs the brain step on the user's choice; the error sentence comes back so the form stays as it was. */
-  const pickBrain = async (body: { path?: string; clone?: string }): Promise<string | null> => {
+  const pickBrain = async (body: { path?: string }): Promise<string | null> => {
     setPicking(true);
     try {
       const report = await api.post<Report>("/setup/brain", body);
@@ -181,7 +176,7 @@ export function SetupWizard({ state, onFinish, onClose }: Props) {
       setChangingBrain(false);
       return null;
     } catch (e) {
-      return e instanceof ApiError && e.status === 400 ? (e.detail ? sentence(e.detail) : body.clone ? BAD_URL : BAD_PATH) : NO_ANSWER;
+      return e instanceof ApiError && e.status === 400 ? (e.detail ? sentence(e.detail) : BAD_PATH) : NO_ANSWER;
     } finally {
       if (live.current) setPicking(false);
     }
@@ -308,16 +303,13 @@ type ChoiceProps = {
   changing: boolean;
   onCancel: () => void;
   inspect: (path: string) => Promise<Found | string>;
-  pick: (body: { path?: string; clone?: string }) => Promise<string | null>;
+  pick: (body: { path?: string }) => Promise<string | null>;
 };
 
 function BrainChoice({ mode, onMode, defaultBrain, disabled, changing, onCancel, inspect, pick }: ChoiceProps) {
   const [path, setPath] = useState("");
   const [found, setFound] = useState<(Found & { asked: string }) | null>(null);
   const typed = useRef("");
-  const [url, setUrl] = useState("");
-  const [dest, setDest] = useState("");
-  const [destTouched, setDestTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -347,16 +339,6 @@ function BrainChoice({ mode, onMode, defaultBrain, disabled, changing, onCancel,
     setFound(null);
     setError(null);
   };
-  const chooseDest = async () => {
-    const chosen = await pickFolder("Pasta de destino do clone");
-    if (!chosen) return;
-    setDest(chosen);
-    setDestTouched(true);
-  };
-  const editUrl = (value: string) => {
-    setUrl(value);
-    if (!destTouched) setDest(value.trim() ? cloneFolder(value) : "");
-  };
   const locked = disabled || busy;
   const declared = found?.manifest?.persona ? found.manifest : null;
   const usable = !!found?.manifest || found?.is_git === true;
@@ -364,7 +346,6 @@ function BrainChoice({ mode, onMode, defaultBrain, disabled, changing, onCancel,
   return (
     <Group title="Seu brain" caption="É a pasta onde o Wisp guarda as suas notas e a memória dele. Escolha de onde ele vem.">
       <Radio selected={mode === "existing"} title="Já tenho um brain neste computador" detail="Aponte a pasta e o Wisp reconhece o que já existe." disabled={locked} onSelect={() => onMode("existing")} />
-      <Radio selected={mode === "clone"} title="Clonar do GitHub" detail="Baixa o seu brain de um repositório para este computador." disabled={locked} onSelect={() => onMode("clone")} />
       <Radio selected={mode === "new"} title="Começar um brain novo" detail={`O Wisp cria um brain novo em ${defaultBrain}.`} disabled={locked} onSelect={() => onMode("new")} />
       <Divider />
       {mode === "existing" && (
@@ -384,19 +365,6 @@ function BrainChoice({ mode, onMode, defaultBrain, disabled, changing, onCancel,
               </Button>
             </Row>
           )}
-        </>
-      )}
-      {mode === "clone" && (
-        <>
-          <Row title="Endereço do repositório" detail="Repositório privado precisa de login ou chave SSH já configurados neste computador.">
-            <TextInput aria-label="Endereço do repositório" placeholder="https://github.com/ada/brain.git" value={url} onChange={(e) => editUrl(e.target.value)} />
-          </Row>
-          <Divider />
-          <Row title="Pasta de destino" detail="Precisa estar vazia ou ainda não existir.">
-            <TextInput aria-label="Pasta de destino" value={dest} onChange={(e) => { setDest(e.target.value); setDestTouched(true); }} />
-            <Button disabled={locked} onClick={() => void chooseDest()}>Escolher pasta…</Button>
-            <Button kind="accent" disabled={locked || !url.trim() || !dest.trim()} onClick={() => void guard(() => pick({ clone: url.trim(), path: dest.trim() }))}>Clonar</Button>
-          </Row>
         </>
       )}
       {mode === "new" && changing && (

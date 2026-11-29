@@ -328,33 +328,35 @@ def brain_post(client, body):
     return client.post("/api/settings/setup/brain", headers=AUTH, json=body)
 
 
-def test_setup_brain_passes_validated_path_clone_and_detect_as_cli_args(client, env):
+def test_setup_brain_passes_validated_path_and_detect_as_cli_args(client, env):
     runner = env[2]({(*WISP, "setup", "brain"): ok(out=report("brain"))})
-    brain_post(client, dict(path="C:\\Users\\a\\brain", clone="https://x.test/b.git"))
+    brain_post(client, dict(path="C:\\Users\\a\\brain"))
     brain_post(client, dict(path="/home/a/brain", detect=True))
     assert runner.calls == [
-        [*WISP, "setup", "brain", "--json", "--path=C:\\Users\\a\\brain", "--clone=https://x.test/b.git"],
+        [*WISP, "setup", "brain", "--json", "--path=C:\\Users\\a\\brain"],
         [*WISP, "setup", "brain", "--json", "--path=/home/a/brain", "--detect"],
     ]
-    for bad in ({"path": "relative"}, {"clone": "--upload-pack=x"}, {"clone": "file:///C:/r"}, {"clone": "C:\r"}, {"clone": 3}, {"detect": True}, {"path": "/a", "detect": "yes"}):
+    for bad in ({"path": "relative"}, {"detect": True}, {"path": "/a", "detect": "yes"}):
         assert brain_post(client, bad).status_code == 400
     assert len(runner.calls) == 2
+
+
+def test_the_app_never_clones_a_brain(client, env):
+    runner = env[2]({(*WISP, "setup", "brain"): ok(out=report("brain"))})
+    for body in ({"clone": "https://x.test/b.git"}, {"path": "C:\\Users\\a\\brain", "clone": "https://x.test/b.git"}, {"clone": 3}):
+        refused = brain_post(client, body)
+        assert refused.status_code == 400
+        assert "clona" in refused.json()["error"]
+    assert runner.calls == []
 
 
 def test_a_refused_brain_request_says_why_in_the_error_field(client, env):
     env[2]({})
     assert brain_post(client, {"path": "relative"}).json()["error"].startswith("use um caminho completo")
-    assert brain_post(client, {"clone": "file:///C:/r"}).json()["error"].startswith("endereço do repositório não aceito")
 
 
-def test_brain_sync_toggle_is_saved_and_reported_in_state(client, env, monkeypatch):
-    from wisp import brain_sync
-
+def test_state_no_longer_carries_brain_sync_and_the_route_is_gone(client, env):
     home, config, _ = env
     (config / "wisp.json").write_text(json.dumps({"version": 1, "brain": str(home / "nope")}))
-    monkeypatch.setattr(brain_sync, "_jobs", lambda paths, runner: None)
-    assert get(client, "/state").json()["brain_sync"] == {"enabled": sys.platform == "win32", "has_remote": False, "last": None}
-    assert post(client, "/brain/sync", on=False).json() == {"ok": True}
-    assert json.loads((config / "wisp.json").read_text())["brain_sync"] is False
-    assert get(client, "/state").json()["brain_sync"]["enabled"] is False
-    assert post(client, "/brain/sync", on="no").status_code == 400
+    assert "brain_sync" not in get(client, "/state").json()
+    assert post(client, "/brain/sync", on=True).status_code in (404, 405)

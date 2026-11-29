@@ -96,6 +96,45 @@ def test_claude_login_uses_the_native_binary(fake_home):
     assert login.ok and login.data == {"authMethod": "claude.ai", "subscriptionType": "pro"}
 
 
+def _harness_setup(fake_home):
+    paths = _paths(fake_home)
+    paths.config.mkdir(parents=True, exist_ok=True)
+    (paths.config / "harness-installed.json").write_text("{}")
+    native = str(paths.home / ".local/bin/claude.exe")
+    ours = str(paths.runtime / "venv/Scripts/wisp.exe")
+    return paths, native, ours
+
+
+def _mcp(ours, server):
+    return _ok([], f"wisp-{server}:\n  Command: {ours}\n  Args: mcp {server}\n")
+
+
+def test_harness_needs_the_brain_and_email_servers_registered_as_ours(fake_home):
+    paths, native, ours = _harness_setup(fake_home)
+    both = {
+        (native, "--version"): _ok([], "2.1\n"),
+        (native, "mcp", "get", "wisp-brain"): _mcp(ours, "brain"),
+        (native, "mcp", "get", "wisp-email"): _mcp(ours, "email"),
+    }
+    check = _by_id(run_doctor(FakeRunner(both), paths, WispConfig(), {"harness"}))["harness"]
+    assert check.ok and check.summary == "ferramentas do Claude instaladas"
+    gone = {k: v for k, v in both.items() if k[-1] != "wisp-brain"}
+    check = _by_id(run_doctor(FakeRunner(gone), paths, WispConfig(), {"harness"}))["harness"]
+    assert not check.ok and check.step == "harness" and check.data == {"missing": "wisp-brain"}
+    foreign = {**both, (native, "mcp", "get", "wisp-email"): _ok([], "wisp-email:\n  Command: other.exe\n  Args: mcp email\n")}
+    check = _by_id(run_doctor(FakeRunner(foreign), paths, WispConfig(), {"harness"}))["harness"]
+    assert not check.ok and check.data == {"missing": "wisp-email"}
+
+
+def test_harness_is_not_ready_without_claude_or_without_the_manifest(fake_home):
+    paths, native, ours = _harness_setup(fake_home)
+    check = _by_id(run_doctor(FakeRunner({}), paths, WispConfig(), {"harness"}))["harness"]
+    assert not check.ok and check.summary == "as ferramentas do Claude ainda não foram instaladas"
+    (paths.config / "harness-installed.json").unlink()
+    runner = FakeRunner({(native, "--version"): _ok([], "2.1\n"), (native, "mcp", "get", "wisp-brain"): _mcp(ours, "brain"), (native, "mcp", "get", "wisp-email"): _mcp(ours, "email")})
+    assert not _by_id(run_doctor(runner, paths, WispConfig(), {"harness"}))["harness"].ok
+
+
 def test_telegram_state_comes_from_the_task_scheduler(fake_home):
     from wisp.config import TelegramConfig
     cfg = WispConfig(telegram=TelegramConfig(1, 2, "tok"))

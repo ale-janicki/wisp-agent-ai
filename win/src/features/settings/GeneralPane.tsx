@@ -3,7 +3,7 @@ import { Button, Detail, Divider, Group, InlineError, Row, TextInput, ToggleRow,
 import { useAction, useLoad, useSettingsApi } from "./hooks";
 import { pickFolder } from "./pickFolder";
 import { loginSentence, tauriLoginItem, type LoginItemApi } from "./loginItem";
-import type { BrainSyncState, Lesson, LoginStatus, Report, SettingsState } from "./types";
+import type { Lesson, LoginStatus, Report, SettingsState } from "./types";
 
 const FOLDER_CONTENTS: [string, string][] = [
   ["conversas/", "o histórico de cada conversa"],
@@ -123,11 +123,6 @@ function BrainGroup({ state, reload }: { state: SettingsState; reload: () => Pro
     if (answer && !answer.ok) action.fail("learn", answer.error ?? "Não consegui salvar no wisp.json.");
     await reload();
   };
-  const syncOn = async (on: boolean) => {
-    const answer = await action.run("sync", () => api.post<{ ok: boolean; error?: string }>("/brain/sync", { on }), "Não consegui salvar no wisp.json.");
-    if (answer && !answer.ok) action.fail("sync", answer.error ?? "Não consegui salvar no wisp.json.");
-    await reload();
-  };
   const change = async (kind: "confirm" | "discard" | "forget", lesson: Lesson) => {
     const answer = await action.run(`lesson-${kind}-${lesson.number}`, () => api.post<{ ok: boolean; error?: string }>(`/lessons/${kind}`, { number: lesson.number }), "Não consegui salvar no wisp.json.");
     if (answer && !answer.ok) action.fail("lesson", answer.error ?? "Essa regra não existe mais.");
@@ -145,8 +140,6 @@ function BrainGroup({ state, reload }: { state: SettingsState; reload: () => Pro
           </Row>
         </>
       )}
-      <Divider />
-      <ToggleRow title="Sincronizar o brain com o GitHub" detail={syncSentence(state.brain_sync)} detailTone={state.brain_sync.last?.status === "failed" || state.brain_sync.last?.status === "conflict" ? "error" : undefined} on={state.brain_sync.enabled && state.brain_sync.has_remote} enabled={state.brain_sync.has_remote} onChange={(on) => void syncOn(on)} />
       <Divider />
       <ToggleRow title="Aprender com as conversas" detail="Depois de 30 min sem mensagens, o Wisp guarda no brain o que a conversa teve de importante. Usa o seu plano." on={state.paths.brain_learn} onChange={(on) => void learn(on)} />
       <Divider />
@@ -174,18 +167,6 @@ function BrainGroup({ state, reload }: { state: SettingsState; reload: () => Pro
       {action.error && <InlineError text={action.error.text} />}
     </Group>
   );
-}
-
-export function syncSentence(sync: BrainSyncState): string {
-  if (!sync.has_remote) return "O brain ainda não está ligado a um repositório no GitHub (remoto origin).";
-  const last = sync.last;
-  const when = last?.at ? new Date(last.at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "";
-  const base = "A cada 5 minutos, ao abrir e ao fechar uma conversa, o Wisp traz e envia as notas do brain. Segredos nunca sobem.";
-  if (!sync.enabled) return `Desligado. ${base}`;
-  if (!last || last.status === "disabled" || last.status === "no_remote") return `${base} Ainda não sincronizou.`;
-  if (last.status === "conflict") return `Conflito em ${(last.conflicts ?? []).join(", ") || "alguns arquivos"} (${when}). Mantive o que está neste PC; junte os dois à mão.`;
-  if (last.status === "failed") return `A última tentativa falhou (${when}): ${last.message}.`;
-  return `${base} Última sincronização: ${when}.`;
 }
 
 type TelegramState = { configured: boolean };

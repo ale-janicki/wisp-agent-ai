@@ -145,7 +145,7 @@ describe("Configurar o Wisp", () => {
 
 const ADA = { persona: "Ada", user: "Ana", language: "pt-BR" };
 const found = (over: object = {}) => report("brain", "done", "cérebro examinado; nada foi alterado", { data: { path: "C:\\wisp\\notas", exists: true, is_git: true, has_head: true, manifest: null, ...over } });
-const brainRoutes = (brainBody: (body: { path?: string; clone?: string; detect?: boolean } | undefined) => unknown, over: Record<string, () => unknown> = {}) => ({
+const brainRoutes = (brainBody: (body: { path?: string; detect?: boolean } | undefined) => unknown, over: Record<string, () => unknown> = {}) => ({
   "GET /api/settings/doctor": () => missing("brain", "profile"),
   "POST /api/settings/setup/brain": brainBody as (body: unknown) => unknown,
   "POST /api/settings/profile": () => report("profile", "done", "perfil salvo"),
@@ -156,10 +156,11 @@ const brainRoutes = (brainBody: (body: { path?: string; clone?: string; detect?:
 const pickMode = async (name: RegExp) => userEvent.click(await screen.findByRole("radio", { name }));
 
 describe("Seu brain: de onde ele vem", () => {
-  it("offers the three ways in, starting on a new brain in the default folder", async () => {
+  it("offers two ways in and no GitHub clone, starting on a new brain in the default folder", async () => {
     renderWith(brainRoutes(() => found()), <SetupWizard state={baseState()} onFinish={() => {}} />);
     expect(await screen.findByRole("radio", { name: /Já tenho um brain neste computador/ })).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByRole("radio", { name: /Clonar do GitHub/ })).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("radio", { name: /Clonar|GitHub/ })).toBeNull();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
     expect(screen.getByRole("radio", { name: /Começar um brain novo.*~\/Wisp\/brain/ })).toHaveAttribute("aria-checked", "true");
   });
 
@@ -173,7 +174,7 @@ describe("Seu brain: de onde ele vem", () => {
     await userEvent.click(screen.getByRole("button", { name: "Usar este brain" }));
     await waitFor(() => expect(within(step("Seu cérebro")).getByLabelText("skipped")).toBeInTheDocument());
     expect(view.posts("/api/settings/setup/brain")[1]?.body).toEqual({ path: "C:\\wisp\\notas" });
-    expect(screen.queryByRole("radio", { name: /Clonar do GitHub/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /Começar um brain novo/ })).not.toBeInTheDocument();
     expect(screen.getByText("Persona do brain: Ada")).toBeInTheDocument();
   });
 
@@ -218,41 +219,7 @@ describe("Seu brain: de onde ele vem", () => {
     expect(screen.getByRole("button", { name: "Examinar" })).toBeEnabled();
   });
 
-  it("Escolher pasta… on a clone sets the destination, and the address no longer overwrites it", async () => {
-    vi.mocked(pickFolder).mockResolvedValueOnce("D:\\Ana\\clone");
-    renderWith(brainRoutes(() => report("brain", "done", "ok")), <SetupWizard state={baseState()} onFinish={() => {}} />);
-    await pickMode(/Clonar do GitHub/);
-    await userEvent.click(screen.getByRole("button", { name: "Escolher pasta…" }));
-    await waitFor(() => expect(screen.getByLabelText("Pasta de destino")).toHaveValue("D:\\Ana\\clone"));
-    await userEvent.type(screen.getByLabelText("Endereço do repositório"), "https://github.com/ada/notas.git");
-    expect(screen.getByLabelText("Pasta de destino")).toHaveValue("D:\\Ana\\clone");
-  });
-
-  it("cloning proposes Documents\\<repo> from the address and sends both to the step", async () => {
-    const view = renderWith(brainRoutes(() => report("brain", "done", "cérebro conectado", { data: { manifest: ADA } })), <SetupWizard state={baseState()} onFinish={() => {}} />);
-    await pickMode(/Clonar do GitHub/);
-    expect(screen.getByRole("button", { name: "Clonar" })).toBeDisabled();
-    await userEvent.type(screen.getByLabelText("Endereço do repositório"), "https://github.com/ada/notas.git");
-    expect(screen.getByLabelText("Pasta de destino")).toHaveValue("~\\Documents\\notas");
-    await userEvent.click(screen.getByRole("button", { name: "Clonar" }));
-    await waitFor(() => expect(within(step("Seu cérebro")).getByLabelText("done")).toBeInTheDocument());
-    expect(view.posts("/api/settings/setup/brain")[0]?.body).toEqual({ clone: "https://github.com/ada/notas.git", path: "~\\Documents\\notas" });
-    expect(await screen.findByText("Persona do brain: Ada")).toBeInTheDocument();
-  });
-
-  it("a clone that fails on credentials shows the backend message and keeps the form", async () => {
-    const message = "não consegui baixar o cérebro; confira o endereço e o acesso (repositório privado precisa de login ou chave SSH já configurados)";
-    renderWith(brainRoutes(() => report("brain", "failed", message)), <SetupWizard state={baseState()} onFinish={() => {}} />);
-    await pickMode(/Clonar do GitHub/);
-    await userEvent.type(screen.getByLabelText("Endereço do repositório"), "git@github.com:ada/notas.git");
-    await userEvent.click(screen.getByRole("button", { name: "Clonar" }));
-    expect(await screen.findByText(/^Não consegui baixar o cérebro; confira o endereço e o acesso/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Endereço do repositório")).toHaveValue("git@github.com:ada/notas.git");
-    expect(screen.getByLabelText("Pasta de destino")).toHaveValue("~\\Documents\\notas");
-    expect(within(step("Seu cérebro")).getByLabelText("idle")).toBeInTheDocument();
-  });
-
-  it("a new brain keeps today's behaviour: Começar runs the step with no path or clone", async () => {
+  it("a new brain keeps today's behaviour: Começar runs the step with no path", async () => {
     const view = renderWith(brainRoutes(() => report("brain", "done", "cérebro criado")), <SetupWizard state={baseState()} onFinish={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "Começar" }));
     await userEvent.click(await screen.findByRole("button", { name: "Abrir o Wisp" }));
@@ -260,7 +227,7 @@ describe("Seu brain: de onde ele vem", () => {
     expect(view.posts("/api/settings/setup/brain")[0]?.body).toEqual({});
   });
 
-  it("Começar waits for a brain while a folder or a clone is still being chosen", async () => {
+  it("Começar waits for a brain while a folder is still being chosen", async () => {
     renderWith(brainRoutes(() => found()), <SetupWizard state={baseState()} onFinish={() => {}} />);
     await pickMode(/Já tenho um brain/);
     expect(screen.getByRole("button", { name: "Começar" })).toBeDisabled();
@@ -271,15 +238,15 @@ describe("Seu brain: de onde ele vem", () => {
   it("a finished brain can be changed again with Trocar o brain, and Cancelar closes the choice", async () => {
     const view = renderWith(brainRoutes(() => report("brain", "done", "cérebro criado"), { "GET /api/settings/doctor": () => missing() }), <SetupWizard state={baseState()} onFinish={() => {}} onClose={() => {}} />);
     await waitFor(() => expect(within(step("Seu cérebro")).getByLabelText("done")).toBeInTheDocument());
-    expect(screen.queryByRole("radio", { name: /Clonar do GitHub/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /Começar um brain novo/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Trocar o brain" }));
-    expect(screen.getByRole("radio", { name: /Clonar do GitHub/ })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Começar um brain novo/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Criar o brain aqui" }));
     await waitFor(() => expect(view.posts("/api/settings/setup/brain")).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByRole("radio", { name: /Clonar do GitHub/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("radio", { name: /Começar um brain novo/ })).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: "Trocar o brain" }));
     await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
-    expect(screen.queryByRole("radio", { name: /Clonar do GitHub/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /Começar um brain novo/ })).not.toBeInTheDocument();
   });
 });
 
@@ -348,14 +315,6 @@ describe("erros 400 do sidecar", () => {
     );
   };
 
-  it("shows the sidecar's own reason for a refused address", async () => {
-    renderRefusing(JSON.stringify({ error: "endereço do repositório não aceito; use https://, ssh:// ou git@servidor:caminho" }));
-    await pickMode(/Clonar do GitHub/);
-    await userEvent.type(screen.getByLabelText("Endereço do repositório"), "ftp://x.test/b.git");
-    await userEvent.click(screen.getByRole("button", { name: "Clonar" }));
-    expect(await screen.findByText("Endereço do repositório não aceito; use https://, ssh:// ou git@servidor:caminho")).toBeInTheDocument();
-  });
-
   it("falls back to the generic hint when the 400 has no sentence", async () => {
     renderRefusing("");
     await pickMode(/Já tenho um brain/);
@@ -365,7 +324,7 @@ describe("erros 400 do sidecar", () => {
   });
 });
 
-type BrainBody = { path?: string; clone?: string; detect?: boolean } | undefined;
+type BrainBody = { path?: string; detect?: boolean } | undefined;
 
 function renderGated(doctor: () => unknown, brain: (body: BrainBody) => unknown | Promise<unknown>) {
   const bodies: BrainBody[] = [];
@@ -428,10 +387,10 @@ describe("corridas do brain", () => {
     expect(screen.queryByText("Persona do brain: Ada")).not.toBeInTheDocument();
   });
 
-  it("Começar stays disabled while Trocar o brain is open on a folder or a clone with nothing picked", async () => {
+  it("Começar stays disabled while Trocar o brain is open on a folder with nothing picked", async () => {
     renderGated(() => missing(), () => found());
     await userEvent.click(await screen.findByRole("button", { name: "Trocar o brain" }));
-    await pickMode(/Clonar do GitHub/);
+    await pickMode(/Já tenho um brain/);
     expect(screen.getByRole("button", { name: "Começar" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     expect(screen.getByRole("button", { name: "Começar" })).toBeEnabled();

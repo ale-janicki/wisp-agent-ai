@@ -201,9 +201,23 @@ def _check_brain(cfg: WispConfig, **_) -> Check:
     return Check("brain", ok, "cérebro pronto" if ok else "o cérebro ainda não foi criado", "brain")
 
 
-def _check_harness(paths: WispPaths, **_) -> Check:
-    ok = Path(str(paths.config / "harness-installed.json")).exists()
-    return Check("harness", ok, "ferramentas do Claude instaladas" if ok else "as ferramentas do Claude ainda não foram instaladas", "harness")
+def _check_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, **_) -> Check:
+    not_yet = Check("harness", False, "as ferramentas do Claude ainda não foram instaladas", "harness")
+    if not Path(str(paths.config / "harness-installed.json")).exists():
+        return not_yet
+    from wisp.serve.claude_session import ClaudeNotFound, resolve_launch
+    from wisp.setup.harness import missing_mcp
+
+    found = locate_claude(paths, cfg, runner)
+    if found is None:
+        return not_yet
+    try:
+        missing = missing_mcp(runner, paths, resolve_launch(str(found)))
+    except ClaudeNotFound:
+        return not_yet
+    if missing:
+        return Check("harness", False, f"o Claude está sem {' e '.join(missing)}; as ferramentas precisam ser instaladas de novo", "harness", {"missing": ",".join(missing)})
+    return Check("harness", True, "ferramentas do Claude instaladas", "harness")
 
 
 def _check_telegram(runner: Runner, paths: WispPaths, cfg: WispConfig, **_) -> Check:
