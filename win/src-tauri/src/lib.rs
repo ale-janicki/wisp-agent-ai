@@ -6,13 +6,13 @@ mod shell;
 mod sidecar;
 mod terminal;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Wry, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use logging::Logger;
 use sidecar::{SidecarHost, SidecarState};
@@ -49,13 +49,56 @@ fn open_panel(app: &AppHandle) {
     let _ = app.emit("shell://open", ());
 }
 
+/// The link of the meeting the tray menu offers to join, if any.
+#[derive(Default)]
+struct NextMeeting {
+    url: Mutex<Option<String>>,
+}
+
+/// The tray menu: the next meeting (with Entrar when it has a link) above the usual items.
+fn tray_menu(app: &AppHandle, next: Option<&str>, joinable: bool) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::new(app)?;
+    if let Some(label) = next {
+        menu.append(&MenuItem::with_id(app, "next", label, false, None::<&str>)?)?;
+        if joinable {
+            menu.append(&MenuItem::with_id(app, "join", "Entrar", true, None::<&str>)?)?;
+        }
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    menu.append(&MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "centre", "Centralizar a pílula", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?)?;
+    Ok(menu)
+}
+
+#[tauri::command]
+fn set_next_meeting(
+    app: AppHandle,
+    state: State<'_, NextMeeting>,
+    label: Option<String>,
+    url: Option<String>,
+) -> Result<(), String> {
+    let label = label.map(|l| l.trim().chars().take(80).collect::<String>()).filter(|l| !l.is_empty());
+    let url = url.filter(|_| label.is_some());
+    *state.url.lock().map_err(|e| e.to_string())? = url.clone();
+    let menu = tray_menu(&app, label.as_deref(), url.is_some()).map_err(|e| e.to_string())?;
+    let tray = app.tray_by_id(recording::TRAY_ID).ok_or("ícone da bandeja ausente")?;
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let bookmark = recording::BOOKMARK_HOTKEY.parse::<Shortcut>().ok();
+                    if bookmark.as_ref() == Some(shortcut) {
+                        let _ = app.emit("meetings://bookmark", ());
+                    } else {
                         let _ = app.emit("shell://toggle", ());
                     }
                 })
@@ -64,6 +107,7 @@ pub fn run() {
         .manage(SidecarHost::default())
         .manage(terminal::TerminalHost::default())
         .manage(recording::RecordingState::default())
+        .manage(NextMeeting::default())
         .invoke_handler(tauri::generate_handler![
             sidecar_info,
             set_mode,
@@ -83,6 +127,7 @@ pub fn run() {
             autostart::autostart_status,
             autostart::autostart_set,
             recording::set_recording,
+            set_next_meeting,
             opener::open_target,
             opener::reveal_path,
         ])
@@ -102,10 +147,7 @@ pub fn run() {
                 log.line(&format!("hotkey {HOTKEY} not registered: {e}"));
             }
 
-            let open = MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?;
-            let centre = MenuItem::with_id(app, "centre", "Centralizar a pílula", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &centre, &quit])?;
+            let menu = tray_menu(&handle, None, false)?;
             TrayIconBuilder::with_id(recording::TRAY_ID)
                 .icon(Image::from_bytes(include_bytes!("../icons/icon.png"))?)
                 .tooltip("Wisp")
@@ -113,6 +155,12 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => open_panel(app),
+                    "join" => {
+                        let url = app.state::<NextMeeting>().url.lock().ok().and_then(|g| g.clone());
+                        if let Some(url) = url {
+                            let _ = opener::open_target(url);
+                        }
+                    }
                     "centre" => {
                         let _ = shell::reset_pill(app);
                     }

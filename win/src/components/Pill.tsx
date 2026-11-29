@@ -16,11 +16,13 @@ type Props = {
   onClick: () => void;
   /** Full text of what the label shows when it is cut short, e.g. a notice. */
   hint?: string;
+  /** A second button beside the pill, e.g. Entrar on a meeting notice. */
+  action?: { label: string; onClick: () => void };
 };
 
 type Press = { startX: number; grab: number; active: boolean; frame: number | null };
 
-export function Pill({ label, tone, hint, onMouseEnter, onMouseLeave, onDragStart, onClick }: Props) {
+export function Pill({ label, tone, hint, action, onMouseEnter, onMouseLeave, onDragStart, onClick }: Props) {
   const press = useRef<Press | null>(null);
   const dragged = useRef(false);
   const [dragging, setDragging] = useState(false);
@@ -86,7 +88,7 @@ export function Pill({ label, tone, hint, onMouseEnter, onMouseLeave, onDragStar
     onClick();
   };
 
-  return (
+  const button = (
     <button
       type="button"
       className={dragging ? `${styles.pill} ${styles.dragging}` : styles.pill}
@@ -105,5 +107,14 @@ export function Pill({ label, tone, hint, onMouseEnter, onMouseLeave, onDragStar
       {tone !== "idle" && <span className={`${styles.dot} ${styles[tone]}`} aria-hidden />}
       {tone !== "idle" && <span className={styles.label}>{label}</span>}
     </button>
+  );
+  if (!action) return button;
+  return (
+    <div className={styles.row}>
+      {button}
+      <button type="button" className={styles.action} onClick={action.onClick}>
+        {action.label}
+      </button>
+    </div>
   );
 }

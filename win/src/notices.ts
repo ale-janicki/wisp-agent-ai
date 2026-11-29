@@ -10,6 +10,8 @@ export type Notice = {
   title: string;
   preview: string;
   conversationId: string | null;
+  /** The meeting link the pill offers as "Entrar". */
+  joinUrl?: string;
 };
 
 /** How long a notice stays in the pill, and how many may wait behind it (the Mac's NoticeQueue). */

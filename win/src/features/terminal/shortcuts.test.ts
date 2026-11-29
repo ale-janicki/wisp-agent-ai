@@ -13,7 +13,7 @@ const key = (k: string, mods: Partial<KeyLike> = {}, code = ""): KeyLike => ({
 const ctrlShift = { ctrlKey: true, shiftKey: true };
 const ctrlAltShift = { ctrlKey: true, altKey: true, shiftKey: true };
 
-describe("shortcutFor (Ctrl+T, Ctrl+W and Ctrl+Shift+R are the tab keys, Ctrl+Shift+T/W stay as aliases, a full-screen program keeps plain Ctrl)", () => {
+describe("shortcutFor (Ctrl+T, Ctrl+W and Ctrl+Shift+R are the tab keys, Ctrl+Shift+T/W stay as aliases, a full-screen program keeps plain Ctrl)", () => { // gitleaks:allow (shortcut names, not a key)
   it("Ctrl+T opens, Ctrl+W closes, Ctrl+Shift+R renames, with the Shift aliases kept", () => {
     expect(shortcutFor(key("t", { ctrlKey: true }))).toEqual({ type: "newTab" });
     expect(shortcutFor(key("w", { ctrlKey: true }))).toEqual({ type: "closePane" });

@@ -3,6 +3,7 @@ import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
 import { ArrowLeftIcon, ArrowRightIcon, BrainIcon, SidebarIcon } from "../../shell/icons";
 import { useFeatureApi, useFeatureEvents, useShell } from "../../shell/context";
+import { revealPath } from "../../shell/bridge";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { brainApi } from "./api";
 import { DrawingPane, ImagePane } from "./DrawingPane";
@@ -47,6 +48,7 @@ const tabTitle = (path: string) => stripMd(path.slice(path.lastIndexOf("/") + 1)
 export function BrainTab() {
   const shell = useShell();
   const raw = useFeatureApi("brain");
+  const settings = useFeatureApi("settings");
   const api = useMemo(() => brainApi(raw), [raw]);
 
   const [phase, setPhase] = useState<Phase>("loading");
@@ -304,7 +306,18 @@ export function BrainTab() {
     [api, afterMove],
   );
 
+  const reveal = (path: string) =>
+    settings
+      .get<{ paths: { brain: string | null } }>("/state")
+      .then(({ paths }) => {
+        if (!paths.brain) throw new Error("sem pasta");
+        return revealPath(`${paths.brain.replace(/[\\/]+$/, "")}\\${path.replace(/\//g, "\\")}`);
+      })
+      .catch(() => setMessage("Não consegui mostrar no Explorer."));
+
   const onAction = (action: TreeAction) => {
+    if (action.kind === "open-tab") return show(action.path, { newTab: true });
+    if (action.kind === "reveal") return void reveal(action.path);
     if (action.kind === "bookmark") return void toggleBookmark(action.path);
     if (action.kind === "rename") return requestRename(action.path, action.isFolder);
     if (action.kind === "delete") {

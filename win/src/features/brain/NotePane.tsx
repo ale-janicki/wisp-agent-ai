@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
 import { MoreIcon } from "../../shell/icons";
@@ -51,6 +51,18 @@ export function NotePane(props: Props) {
     },
     [api, path, doc],
   );
+
+  // Ctrl+S saves now instead of waiting for the autosave.
+  const { save } = doc;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "s") return;
+      e.preventDefault();
+      void save();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [save]);
 
   if (doc.loading) return <SkeletonLines count={6} />;
   if (doc.error) return <p className={styles.message}>{doc.error}</p>;

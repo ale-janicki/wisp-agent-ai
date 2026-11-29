@@ -45,12 +45,15 @@ export async function listenShell(handlers: {
   onToggle: () => void;
   onOpen: () => void;
   onClose: () => void;
+  /** Ctrl+Alt+B while a meeting is recording. */
+  onBookmark?: () => void;
 }): Promise<() => void> {
   const offs = await Promise.all([
     listen<SidecarState>("sidecar://state", (e) => handlers.onSidecar(e.payload)),
     listen("shell://toggle", () => handlers.onToggle()),
     listen("shell://open", () => handlers.onOpen()),
     listen("shell://close", () => handlers.onClose()),
+    listen("meetings://bookmark", () => handlers.onBookmark?.()),
   ]);
   return () => offs.forEach((off) => off());
 }

@@ -5,6 +5,7 @@ import { FakeEventSource, fakeFetch } from "./test/fakes";
 const bridge = vi.hoisted(() => ({
   setMode: vi.fn(async () => {}),
   quit: vi.fn(async () => {}),
+  openTarget: vi.fn(async () => {}),
   readSidecar: vi.fn(async () => ({ status: "ready" as const, port: 4242, token: "tok" })),
   listenShell: vi.fn(async () => () => {}),
 }));
@@ -55,5 +56,25 @@ describe("pill notices", () => {
     await settle();
     await reply();
     expect(screen.getByRole("button", { name: "Wisp" })).toBeInTheDocument();
+  });
+});
+
+describe("meeting notices", () => {
+  it("offers Entrar for a meeting about to start and opens its link", async () => {
+    const start = new Date(Date.now() + 60_000).toISOString();
+    const { impl } = fakeFetch({
+      "GET /conversations": () => ({ items: [] }),
+      "GET /api/settings/state": () => ({ notices: defaults, setup_finished: true }),
+      "GET /api/agenda/status": () => ({ connected: true }),
+      "GET /api/agenda/events": () => ({
+        items: [{ id: "e1", title: "Alinhamento com a Ada", start, end: new Date(Date.now() + 1_860_000).toISOString(), all_day: false, declined: false, cancelled: false, meeting: { provider: "Meet", url: "https://example.com/meet/x" } }],
+      }),
+    });
+    render(<App deps={{ fetchImpl: impl, createSource: (u: string) => new FakeEventSource(u) as unknown as EventSource }} />);
+    await settle();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+    expect(screen.getByRole("button", { name: /Alinhamento com a Ada · Começa em 1 min/ })).toBeInTheDocument();
+    await act(async () => screen.getByRole("button", { name: "Entrar" }).click());
+    expect(bridge.openTarget).toHaveBeenCalledWith("https://example.com/meet/x");
   });
 });

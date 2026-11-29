@@ -133,3 +133,40 @@ export function whenLabel(e: CalEvent): string {
 }
 
 export const msUntil = (a: Date, b: Date) => (b.getTime() - a.getTime()) / DAY_MS;
+
+export type AgendaKey = { type: "step"; direction: 1 | -1 } | { type: "today" } | { type: "mode"; mode: ViewMode } | { type: "new" };
+
+/** The same keys as CalendarModel.handleKey on macOS: arrows and J/K step, T is today, D/W/M the view, N a new event. */
+export function agendaKey(key: string): AgendaKey | null {
+  switch (key) {
+    case "ArrowLeft":
+    case "ArrowUp":
+      return { type: "step", direction: -1 };
+    case "ArrowRight":
+    case "ArrowDown":
+      return { type: "step", direction: 1 };
+  }
+  switch (key.toLowerCase()) {
+    case "k":
+      return { type: "step", direction: -1 };
+    case "j":
+      return { type: "step", direction: 1 };
+    case "t":
+      return { type: "today" };
+    case "d":
+      return { type: "mode", mode: "day" };
+    case "w":
+      return { type: "mode", mode: "week" };
+    case "m":
+      return { type: "mode", mode: "month" };
+    case "n":
+      return { type: "new" };
+    default:
+      return null;
+  }
+}
+
+/** True while typing in a field, where the agenda's single-letter keys must stay out of the way. */
+export function isTyping(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+}

@@ -6,7 +6,12 @@ export async function setRecording(active: boolean): Promise<void> {
   if (inTauri()) await invoke("set_recording", { active });
 }
 
-const watched = new WeakSet<FeatureBus>();
+/** Shows the next meeting (and Entrar, when it has a link) in the tray menu; null clears it. */
+export async function setNextMeeting(label: string | null, url: string | null): Promise<void> {
+  if (inTauri()) await invoke("set_next_meeting", { label, url });
+}
+
+const watched =new WeakSet<FeatureBus>();
 
 export function ensureTrayWatcher(bus: FeatureBus, report: (active: boolean) => void | Promise<void> = setRecording): void {
   if (watched.has(bus)) return;

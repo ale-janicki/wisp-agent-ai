@@ -5,7 +5,7 @@ import type { TreeEntry } from "./types";
 import styles from "./Tree.module.css";
 
 type Create = { kind: "new-note"; folder: string } | { kind: "new-folder"; folder: string } | { kind: "new-drawing"; folder: string } | { kind: "new-canvas"; folder: string };
-type Item = { kind: "rename"; path: string; isFolder: boolean } | { kind: "delete"; path: string; isFolder: boolean } | { kind: "bookmark"; path: string; isFolder: boolean };
+type Item = { kind: "rename"; path: string; isFolder: boolean } | { kind: "delete"; path: string; isFolder: boolean } | { kind: "bookmark"; path: string; isFolder: boolean } | { kind: "open-tab"; path: string; isFolder: boolean } | { kind: "reveal"; path: string; isFolder: boolean };
 export type TreeAction = Create | Item;
 
 function KindIcon({ path, isFolder, expanded }: { path: string; isFolder: boolean; expanded: boolean }) {
@@ -116,12 +116,14 @@ export function Tree({ entries, expanded, active, bookmarks, onToggle, onCollaps
       {menu && (
         <ul className={styles.menu} style={{ left: menu.x, top: menu.y }} role="menu">
           {[
+            ...(menu.isFolder ? [] : [["Abrir em nova aba", () => choose({ kind: "open-tab", path: menu.path, isFolder: false })] as const]),
             ["Nova nota aqui", () => choose({ kind: "new-note", folder: folderFor(menu.path, menu.isFolder) })],
             [menu.isFolder ? "Nova subpasta" : "Nova pasta", () => choose({ kind: "new-folder", folder: folderFor(menu.path, menu.isFolder) })],
             ["Novo desenho aqui", () => choose({ kind: "new-drawing", folder: folderFor(menu.path, menu.isFolder) })],
             ["Novo canvas aqui", () => choose({ kind: "new-canvas", folder: folderFor(menu.path, menu.isFolder) })],
             ["Renomear ou mover…", () => choose({ kind: "rename", path: menu.path, isFolder: menu.isFolder })],
             ...(menu.isFolder ? [] : [[stars.has(menu.path) ? "Remover dos favoritos" : "Favoritar", () => choose({ kind: "bookmark", path: menu.path, isFolder: false })] as const]),
+            ["Mostrar no Explorer", () => choose({ kind: "reveal", path: menu.path, isFolder: menu.isFolder })],
             ["Mover para o Lixo", () => choose({ kind: "delete", path: menu.path, isFolder: menu.isFolder })],
           ].map(([label, run]) => (
             <li key={String(label)} role="none">

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CloseIcon } from "../../shell/icons";
 import { useOpenExternal } from "../home/external";
 import { useRichApi } from "../home/richApi";
-import { whenLabel, type CalEvent } from "./calendar";
+import { isTyping, whenLabel, type CalEvent } from "./calendar";
 import type { Choice } from "./types";
 import styles from "./AgendaTab.module.css";
 
@@ -43,6 +43,16 @@ export function EventDetail({ event, onClose, onChanged }: { event: CalEvent; on
       setProblem(error instanceof Error ? error.message : "Não consegui apagar o evento.");
     }
   };
+  // Delete asks to remove the selected event, as on the Mac.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "Delete" && e.key !== "Backspace") || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      e.preventDefault();
+      setAsking(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const current = CHOICES.find((c) => c.choice === event.my_status)?.choice ?? null;
   const name = event.title || "Sem título";
 

@@ -2,8 +2,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::image::Image;
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 pub const TRAY_ID: &str = "wisp-tray";
+pub const BOOKMARK_HOTKEY: &str = "ctrl+alt+b";
 pub const TOOLTIP_IDLE: &str = "Wisp";
 pub const TOOLTIP_RECORDING: &str = "Wisp · gravando";
 
@@ -58,11 +60,24 @@ fn recording_icon() -> Result<Image<'static>, String> {
     Ok(Image::new_owned(with_red_dot(base.rgba(), base.width(), base.height()), base.width(), base.height()))
 }
 
+/// Ctrl+Alt+B marks the current moment of the meeting, but only while recording (the Mac registers its ⌃⌥B the same way).
+fn bookmark_hotkey(app: &AppHandle, active: bool) -> Result<(), String> {
+    let keys = app.global_shortcut();
+    if active && !keys.is_registered(BOOKMARK_HOTKEY) {
+        keys.register(BOOKMARK_HOTKEY).map_err(|e| e.to_string())
+    } else if !active && keys.is_registered(BOOKMARK_HOTKEY) {
+        keys.unregister(BOOKMARK_HOTKEY).map_err(|e| e.to_string())
+    } else {
+        Ok(())
+    }
+}
+
 pub fn apply(app: &AppHandle, active: bool) -> Result<(), String> {
     let tray = app.tray_by_id(TRAY_ID).ok_or("ícone da bandeja ausente")?;
     let icon = if active { recording_icon()? } else { base_icon()? };
     tray.set_icon(Some(icon)).map_err(|e| e.to_string())?;
-    tray.set_tooltip(Some(tooltip(active))).map_err(|e| e.to_string())
+    tray.set_tooltip(Some(tooltip(active))).map_err(|e| e.to_string())?;
+    bookmark_hotkey(app, active)
 }
 
 #[tauri::command]

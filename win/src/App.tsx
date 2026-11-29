@@ -5,8 +5,9 @@ import { Pill, type PillTone } from "./components/Pill";
 import { NOTICE_MS, allows, noticeFor, offer, type Notice, type NoticeSettings } from "./notices";
 import { PanelShell } from "./shell/PanelShell";
 import { SELECTED_KEY } from "./shell/useSelectedFeature";
-import { listenShell, quit, readSidecar, setMode, type ShellMode, type SidecarState } from "./shell/bridge";
+import { listenShell, openTarget, quit, readSidecar, setMode, type ShellMode, type SidecarState } from "./shell/bridge";
 import type { ChatDeps } from "./state/useChat";
+import { useMeetingWatch } from "./useMeetingWatch";
 import { WispSession } from "./WispSession";
 
 const HOVER_OPEN_MS = 300;
@@ -38,13 +39,11 @@ export function App({ deps }: { deps?: ChatDeps }) {
 
   const fetchImpl = deps?.fetchImpl;
 
-  // A reply or an approval that arrives while only the pill is showing becomes a notice, if Ajustes lets it.
-  const onServerEvent = useCallback(
-    (event: ServerEvent) => {
-      if (event.type === "title") titles.current.set(event.conversation_id, event.title);
-      const notice = modeRef.current === "pill" ? noticeFor(event, (id) => titles.current.get(id)) : null;
+  // A notice that arrives while only the pill is showing queues up, if Ajustes lets it.
+  const postNotice = useCallback(
+    (notice: Notice) => {
       const side = sidecarRef.current;
-      if (!notice || side.status !== "ready") return;
+      if (modeRef.current !== "pill" || side.status !== "ready") return;
       void createFeatureApi({ port: side.port, token: side.token }, "settings", fetchImpl)
         .get<{ notices: NoticeSettings }>("/state")
         .then(
@@ -57,6 +56,16 @@ export function App({ deps }: { deps?: ChatDeps }) {
         });
     },
     [fetchImpl],
+  );
+
+  // A reply or an approval becomes a notice.
+  const onServerEvent = useCallback(
+    (event: ServerEvent) => {
+      if (event.type === "title") titles.current.set(event.conversation_id, event.title);
+      const notice = noticeFor(event, (id) => titles.current.get(id));
+      if (notice) postNotice(notice);
+    },
+    [postNotice],
   );
 
   const shown = notices[0];
@@ -85,6 +94,13 @@ export function App({ deps }: { deps?: ChatDeps }) {
     let gone = false;
     void listenShell({
       onClose: () => modeRef.current === "window" && show("pill", false),
+      onBookmark: () => {
+        const side = sidecarRef.current;
+        if (side.status !== "ready") return;
+        void createFeatureApi({ port: side.port, token: side.token }, "meetings", fetchImpl)
+          .post("/record/bookmark", {})
+          .catch(() => {});
+      },
       onSidecar: setSidecar,
       onToggle: () => show(modeRef.current === "panel" ? "pill" : "panel", false),
       onOpen: () => show("panel", false),
@@ -94,7 +110,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
       gone = true;
       off?.();
     };
-  }, [show]);
+  }, [show, fetchImpl]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -133,6 +149,8 @@ export function App({ deps }: { deps?: ChatDeps }) {
     () => (sidecar.status === "ready" ? { port: sidecar.port, token: sidecar.token } : null),
     [sidecar],
   );
+
+  useMeetingWatch({ info, fetchImpl, canPost: () => modeRef.current === "pill", post: postNotice });
 
   if (sidecar.status !== "ready" || !info) {
     const failed = sidecar.status === "failed";
@@ -186,6 +204,17 @@ export function App({ deps }: { deps?: ChatDeps }) {
             label={label}
             tone={tone}
             hint={noticeText}
+            action={
+              shown?.joinUrl
+                ? {
+                    label: "Entrar",
+                    onClick: () => {
+                      void openTarget(shown.joinUrl!).catch(() => {});
+                      setNotices((queue) => queue.filter((n) => n.sourceId !== shown.sourceId));
+                    },
+                  }
+                : undefined
+            }
             onMouseEnter={pillEnter}
             onMouseLeave={pillLeave}
             onDragStart={clearTimers}
@@ -195,6 +224,10 @@ export function App({ deps }: { deps?: ChatDeps }) {
                   localStorage.setItem(SELECTED_KEY, "conversa");
                 } catch {}
                 void session.open(shown.conversationId);
+              } else if (shown?.kind === "meeting") {
+                try {
+                  localStorage.setItem(SELECTED_KEY, "agenda");
+                } catch {}
               }
               show("panel", false);
             }}

@@ -1,4 +1,4 @@
-import { eventsOnDay, monthWeeks, parseEvent, place, rangeFor, segmentOn, sentenceCase, startOfDay, titleFor, weekStart } from "./calendar";
+import { agendaKey, eventsOnDay, monthWeeks, parseEvent, place, rangeFor, segmentOn, sentenceCase, startOfDay, titleFor, weekStart } from "./calendar";
 import type { ApiEvent } from "./types";
 
 const api = (over: Partial<ApiEvent> = {}): ApiEvent => ({
@@ -94,5 +94,18 @@ describe("calendar maths", () => {
 
   it("start of day drops the time", () => {
     expect(startOfDay(local(2026, 12, 3, 17, 45))).toEqual(local(2026, 12, 3));
+  });
+});
+
+describe("agenda keys", () => {
+  it("steps with arrows and J/K, goes to today with T, changes view with D/W/M and starts an event with N", () => {
+    expect(agendaKey("ArrowLeft")).toEqual({ type: "step", direction: -1 });
+    expect(agendaKey("ArrowDown")).toEqual({ type: "step", direction: 1 });
+    expect(agendaKey("k")).toEqual({ type: "step", direction: -1 });
+    expect(agendaKey("J")).toEqual({ type: "step", direction: 1 });
+    expect(agendaKey("t")).toEqual({ type: "today" });
+    expect(agendaKey("w")).toEqual({ type: "mode", mode: "week" });
+    expect(agendaKey("n")).toEqual({ type: "new" });
+    expect(agendaKey("x")).toBeNull();
   });
 });

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, MenuIcon } from "../../shell/icons";
 import { useFeatureEvents } from "../../shell/context";
 import { useRichApi } from "../home/richApi";
-import { parseEvent, rangeFor, startOfDay, step, titleFor, weekStart, type CalEvent } from "./calendar";
+import { agendaKey, isTyping, parseEvent, rangeFor, startOfDay, step, titleFor, weekStart, type CalEvent } from "./calendar";
 import { ConnectGoogle } from "./ConnectGoogle";
 import { EventDetail } from "./EventDetail";
 import { MonthView } from "./MonthView";
@@ -79,6 +79,33 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
   };
   const selected = events.find((e) => e.id === selectedId) ?? null;
   const current = now();
+
+  // Keys as on the Mac; capture phase so Esc closes the detail before the shell treats it as "collapse the panel".
+  const keys = useRef({ mode, selectedId, quickOpen, now });
+  keys.current = { mode, selectedId, quickOpen, now };
+  useEffect(() => {
+    if (!connected) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      const k = keys.current;
+      if (e.key === "Escape") {
+        if (k.selectedId) setSelectedId(null);
+        else if (k.quickOpen) setQuickOpen(false);
+        else return;
+      } else {
+        const action = agendaKey(e.key);
+        if (!action) return;
+        if (action.type === "step") setAnchor((a) => step(k.mode, a, action.direction));
+        else if (action.type === "today") setAnchor(startOfDay(k.now()));
+        else if (action.type === "mode") setMode(action.mode);
+        else setQuickOpen(true);
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [connected]);
 
   if (status === null) return <div className={styles.tab} aria-busy />;
   if (!connected) {
