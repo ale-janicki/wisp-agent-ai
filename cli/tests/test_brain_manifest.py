@@ -383,3 +383,26 @@ def test_hardened_fields_are_dropped_on_read_and_refused_on_write(tmp_path, fiel
 def test_a_git_named_file_is_not_a_git_component(tmp_path):
     _manifest_brain(tmp_path, {"soul": "notes/.gitkeep", "index": "a.git/x.md"})
     assert read_manifest(tmp_path) == {"soul": "notes/.gitkeep", "index": "a.git/x.md"}
+
+
+def test_profile_with_only_a_user_name_keeps_the_manifest_persona_and_manifest_file(fake_home):
+    brain = _manifest_brain(fake_home / "vault", {"persona": "Ada", "language": "pt-BR"})
+    before = read_manifest(brain)
+    assert "user" not in before
+    cfg = WispConfig(brain=str(brain))
+    report = setup_profile(WispPaths.for_os("Darwin", fake_home, {}), cfg, name=None, user_name="Rita", language=None, avatar=None, dry_run=False)
+    assert report.status == "done", report
+    assert (cfg.persona, cfg.user_name) == ("Ada", "Rita")
+    assert read_manifest(brain) == before
+
+
+def test_cli_profile_on_windows_never_asks_the_system_for_the_user_name(fake_home, monkeypatch, capsys):
+    from wisp.cli import main
+
+    asked = []
+    monkeypatch.setattr(SubprocessRunner, "run", lambda self, argv, **kw: asked.append(argv))
+    monkeypatch.setattr("wisp.cli.sys.platform", "win32")
+    main(["setup", "profile", "--name", "Ada", "--json"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "failed" and out["summary"] == "falta o seu nome"
+    assert ["id", "-F"] not in asked

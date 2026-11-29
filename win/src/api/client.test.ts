@@ -29,6 +29,13 @@ describe("client", () => {
     const { impl } = fakeFetch({});
     await expect(createClient(info, impl).health()).rejects.toBeInstanceOf(ApiError);
   });
+
+  it("carries the sidecar's error sentence when the body has one, and none otherwise", async () => {
+    const withBody = (async () => new Response(JSON.stringify({ error: "use um caminho completo" }), { status: 400 })) as typeof fetch;
+    await expect(createClient(info, withBody).health()).rejects.toMatchObject({ status: 400, detail: "use um caminho completo" });
+    const plain = (async () => new Response("not found", { status: 404 })) as typeof fetch;
+    await expect(createClient(info, plain).health()).rejects.toMatchObject({ status: 404, detail: undefined });
+  });
 });
 
 describe("client: chat parity routes", () => {

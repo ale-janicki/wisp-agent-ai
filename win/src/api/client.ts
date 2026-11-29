@@ -12,8 +12,19 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The sentence the sidecar sent in the error body (`{"error": "..."}`), when there was one. */
+    readonly detail?: string,
   ) {
     super(message);
+  }
+}
+
+async function errorSentence(res: Response): Promise<string | undefined> {
+  try {
+    const body = JSON.parse(await res.text()) as { error?: unknown };
+    return typeof body.error === "string" && body.error.trim() ? body.error.trim() : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -36,7 +47,7 @@ export function createRequester(info: SidecarInfo, fetchImpl: typeof fetch = (..
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (!res.ok) throw new ApiError(res.status, `${method} ${path} -> ${res.status}`);
+    if (!res.ok) throw new ApiError(res.status, `${method} ${path} -> ${res.status}`, await errorSentence(res));
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
   };

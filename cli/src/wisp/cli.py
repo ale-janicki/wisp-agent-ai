@@ -249,7 +249,7 @@ def _setup_profile(args: argparse.Namespace) -> int:
 
     def run(cfg: WispConfig) -> StepReport:
         user = args.user_name
-        if not user and not cfg.user_name:
+        if not user and not cfg.user_name and sys.platform != "win32":
             user = SubprocessRunner().run(["id", "-F"]).stdout.strip() or None
         avatar = Path(args.avatar).expanduser() if args.avatar else None
         return setup_profile(paths, cfg, name=args.name, user_name=user, language=args.language, avatar=avatar, dry_run=args.dry_run)

@@ -183,9 +183,15 @@ async def post_lesson(request: Request) -> Response:
 async def post_profile(request: Request) -> Response:
     data = await body(request)
     name, user = data.get("name"), data.get("user_name")
-    if not isinstance(name, str) or not name.strip() or not isinstance(user, str) or not user.strip():
-        return bad("name e user_name são obrigatórios")
-    args = ["setup", "profile", "--name", name, "--user-name", user]
+    for given in (name, user):
+        if given is not None and (not isinstance(given, str) or not given.strip()):
+            return bad("name e user_name, quando enviados, não podem ficar vazios")
+    # no name: the brain manifest decides persona, user and language
+    args = ["setup", "profile"]
+    if name is not None:
+        args += ["--name", name]
+    if user is not None:
+        args += ["--user-name", user]
     if isinstance(data.get("avatar"), str) and data["avatar"]:
         args += ["--avatar", data["avatar"]]
     report = await off_loop(lambda: run_report([*args, "--json"], step="profile"))

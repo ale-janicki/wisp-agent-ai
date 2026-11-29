@@ -207,6 +207,14 @@ def test_profile_save_passes_name_user_and_avatar(client, env):
     assert runner.calls[0][3:] == ["setup", "profile", "--name", "Lia", "--user-name", "Bia", "--avatar", "C:/a.png", "--json"]
     assert "--language" not in runner.calls[0]
     assert post(client, "/profile", name="", user_name="Bia").status_code == 400
+    assert post(client, "/profile", name="Lia", user_name=" ").status_code == 400
+
+
+def test_profile_without_name_or_user_leaves_them_to_the_brain_manifest(client, env):
+    runner = env[2]({(*WISP, "setup", "profile"): ok(out=report("profile", summary="perfil salvo"))})
+    answer = post(client, "/profile").json()
+    assert answer["summary"] == "Perfil salvo"
+    assert runner.calls[0][3:] == ["setup", "profile", "--json"]
 
 
 def test_telegram_connect_sends_the_token_on_stdin_never_on_the_command_line(client, env):
@@ -331,3 +339,9 @@ def test_setup_brain_passes_validated_path_clone_and_detect_as_cli_args(client, 
     for bad in ({"path": "relative"}, {"clone": "--upload-pack=x"}, {"clone": "file:///C:/r"}, {"clone": "C:\r"}, {"clone": 3}, {"detect": True}, {"path": "/a", "detect": "yes"}):
         assert brain_post(client, bad).status_code == 400
     assert len(runner.calls) == 2
+
+
+def test_a_refused_brain_request_says_why_in_the_error_field(client, env):
+    env[2]({})
+    assert brain_post(client, {"path": "relative"}).json()["error"].startswith("use um caminho completo")
+    assert brain_post(client, {"clone": "file:///C:/r"}).json()["error"].startswith("endereço do repositório não aceito")
