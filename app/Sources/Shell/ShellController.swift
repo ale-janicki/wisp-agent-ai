@@ -39,6 +39,7 @@ final class ShellController: ObservableObject {
     private var shrinkTask: Task<Void, Never>?
     private var monitors: [Any] = []
     private var hotKey: HotKey?
+    private var doubleTap = DoubleTapDetector()
     private var screenObserver: NSObjectProtocol?
     private var previousApp: NSRunningApplication?
     private var keepsNoticeFrame = false
@@ -149,6 +150,7 @@ final class ShellController: ObservableObject {
 
     func start() {
         installMonitors()
+        installDoubleTapMonitors()
         hotKey = HotKey { [weak self] in self?.toggle() }
         if hotKey == nil { log.error("hotkey registration failed") }
         media.start()
@@ -375,6 +377,30 @@ final class ShellController: ObservableObject {
             }
             return handled ? nil : event
         }) { monitors.append(m) }
+    }
+
+    private func installDoubleTapMonitors() {
+        log.info("double-tap control: accessibility trusted=\(AXIsProcessTrusted())")
+        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.feedDoubleTap(event) }
+        }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.feedDoubleTap(event) }
+            return event
+        }) { monitors.append(m) }
+    }
+
+    private func feedDoubleTap(_ event: NSEvent) {
+        if event.type != .flagsChanged {
+            doubleTap.keyPressed()
+            return
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let others: NSEvent.ModifierFlags = [.shift, .option, .command]
+        if doubleTap.flagsChanged(control: flags.contains(.control), others: !flags.isDisjoint(with: others), at: event.timestamp) {
+            toggle()
+        }
     }
 
     private func restFrameContains(_ p: CGPoint) -> Bool {
