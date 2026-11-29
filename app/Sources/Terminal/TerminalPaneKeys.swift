@@ -14,10 +14,10 @@ enum TerminalPaneKeys {
     }
 
     static func handle(_ event: NSEvent, in host: TerminalHostView) -> Bool {
-        guard event.type == .keyDown, host.hasFocus, !isFieldEditor(host.window?.firstResponder), let session = host.session
-        else { return false }
+        guard event.type == .keyDown, host.isActiveForTabKeys, let session = host.session else { return false }
+        let focused = host.hasFocus
         let workspace = host.workspace
-        if workspace.selectedID != session.id { workspace.select(session.id) }
+        if focused, workspace.selectedID != session.id { workspace.select(session.id) }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         let key = event.charactersIgnoringModifiers?.lowercased()
         let code = event.keyCode
@@ -25,17 +25,17 @@ enum TerminalPaneKeys {
 
         switch flags {
         case [.command, .option]:
-            guard let direction = direction(code) else { return false }
+            guard focused, let direction = direction(code) else { return false }
             workspace.moveFocus(direction)
             return true
         case [.control, .command]:
-            guard let direction = direction(code) else { return false }
+            guard focused, let direction = direction(code) else { return false }
             workspace.resizeFocused(direction)
             return true
         case [.control, .shift]:
             if code == KeyCode.tab {
                 workspace.selectAdjacentTab(-1)
-            } else if code == KeyCode.left || code == KeyCode.right {
+            } else if focused, code == KeyCode.left || code == KeyCode.right {
                 workspace.moveSelectedTab(code == KeyCode.left ? -1 : 1)
             } else {
                 return false
@@ -46,7 +46,7 @@ enum TerminalPaneKeys {
             workspace.selectAdjacentTab(1)
             return true
         case [.command, .shift]:
-            if code == KeyCode.returnKey || code == KeyCode.enter {
+            if focused, code == KeyCode.returnKey || code == KeyCode.enter {
                 workspace.toggleMaximize()
                 return true
             }
@@ -55,7 +55,7 @@ enum TerminalPaneKeys {
                 return true
             }
             switch key {
-            case "d": return workspace.split(.vertical)
+            case "d": return focused && workspace.split(.vertical)
             case "t":
                 workspace.reopenClosedTab()
                 return true
@@ -63,11 +63,11 @@ enum TerminalPaneKeys {
             default: return false
             }
         case [.command]:
-            if let bracket {
+            if focused, let bracket {
                 workspace.focusAdjacentPane(bracket)
                 return true
             }
-            if key == "d" { return workspace.split(.horizontal) }
+            if key == "d" { return focused && workspace.split(.horizontal) }
             guard let key, let digit = Int(key), (1...9).contains(digit) else { return false }
             if digit == 9 { workspace.selectLastTab() } else { workspace.selectTab(at: digit - 1) }
             return true
@@ -89,7 +89,7 @@ enum TerminalPaneKeys {
         return false
     }
 
-    private static func isFieldEditor(_ responder: NSResponder?) -> Bool {
+    static func isFieldEditor(_ responder: NSResponder?) -> Bool {
         (responder as? NSTextView)?.isFieldEditor == true
     }
 

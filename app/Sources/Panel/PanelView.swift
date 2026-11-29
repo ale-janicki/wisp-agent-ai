@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WispCore
 
 struct PanelView: View {
@@ -139,6 +140,7 @@ struct PanelView: View {
                 .accessibilityHidden(compact)
             }
         }
+        .padding(.trailing, compact ? 0 : Theme.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.headerHeight)
         .padding(.top, Self.topInset)
@@ -432,13 +434,28 @@ private struct ConversationCard: View {
                     .allowsHitTesting(false)
             }
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            let files = urls.filter(\.isFileURL)
-            guard !files.isEmpty, !model.inputBlocked, !model.currentClosed else { return false }
-            model.attach(files)
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
+            guard !model.inputBlocked, !model.currentClosed else { return false }
+            let found = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+            guard !found.isEmpty else { return false }
+            Task { @MainActor in
+                var files = [URL]()
+                for provider in found {
+                    if let url = await Self.fileURL(from: provider) { files.append(url) }
+                }
+                if !files.isEmpty { model.attach(files) }
+            }
             return true
-        } isTargeted: { dropping = $0 }
+        }
         .card()
+    }
+
+    private static func fileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                continuation.resume(returning: url?.isFileURL == true ? url : nil)
+            }
+        }
     }
 }
 

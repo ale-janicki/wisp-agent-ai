@@ -47,7 +47,12 @@ struct TerminalTab: View {
         .onChange(of: workspace.renamingTabID) { _, id in
             guard let id, let tab = workspace.layout.tabs.first(where: { $0.id == id }) else { return }
             draft = tab.customTitle ?? info(tab).title
-            renameFocused = true
+            if collapsed { collapsed = false }
+            query = ""
+            focusRenameField()
+        }
+        .onChange(of: collapsed) { _, isCollapsed in
+            if isCollapsed { workspace.renamingTabID = nil }
         }
     }
 
@@ -248,7 +253,11 @@ struct TerminalTab: View {
     private func startRenaming(_ tab: TerminalLayout.Tab, title: String) {
         draft = tab.customTitle ?? title
         workspace.renamingTabID = tab.id
-        renameFocused = true
+        focusRenameField()
+    }
+
+    private func focusRenameField() {
+        DispatchQueue.main.async { renameFocused = true }
     }
 
     private func finishRenaming(_ id: UUID) {

@@ -9,6 +9,22 @@ Entries are in descending chronological order (newest first).
 
 ## [Unreleased]
 
+### Added
+
+- Tapping Control twice quickly (⌃⌃) opens and closes the notch panel, like ⌥Space; in window mode it brings the window forward. Any other key, modifier, click or scroll in between cancels it, and so does holding Control. From another app it needs the Accessibility permission.
+- Drag and drop files from Finder: anywhere on the chat card they become attachments (the composer no longer swallows the drop); on a terminal pane they insert their shell-quoted paths, into the input line in blocks mode or pasted into the shell in the raw grid.
+
+### Changed
+
+- Terminal: a new tab (⌘T, "Nova aba") and the first tab at launch start in `~`. Splits (⌘D, ⇧⌘D) still open in the folder of the focused pane, and a reopened tab (⇧⌘T) returns to its folder.
+- Terminal: `exit` closes the pane instead of leaving "Sessão encerrada" with a Reabrir button; the last pane closes its tab and ⇧⌘T brings it back. A shell that fails to start still shows its error bar.
+- Notch panel: the "Abrir em janela" button sits inside the sidebar column, aligned with the menu rows, instead of spilling past its edge.
+
+### Fixed
+
+- Terminal: a shell that asks something before its first prompt (for example oh-my-zsh's "update? [Y/n]") left the tab blank and Enter did nothing. If no prompt arrives within half a second the pane shows the raw terminal, so the question is visible and answers the keyboard, and it returns to blocks on the first prompt.
+- Terminal: ⇧⌘R (rename tab) did nothing unless a pane had focus. Tab shortcuts (⌘T, ⇧⌘T, ⇧⌘R, ⌘1…⌘9, ⇧⌘[ ], ⌃Tab) now work whenever the Terminal screen is in front and no text field is being edited, and the rename field takes focus after it appears.
+
 ## [0.6.0] - 2026-11-27
 
 - Version 0.6.0 (build 19).

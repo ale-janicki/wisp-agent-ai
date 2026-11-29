@@ -485,7 +485,7 @@ final class TerminalShortcutKeyTests: XCTestCase {
 
 @MainActor
 final class TerminalOpenSessionDirectoryTests: XCTestCase {
-    func testNewTabReadsWhereTheFocusedShellIsNow() {
+    func testNewTabStartsInHomeWhereverTheFocusedShellIs() {
         var engines = [FakeTerminalEngine]()
         var directories = [String]()
         let memory = TerminalDirectory.Memory(load: { nil }, save: { _ in }, isDirectory: { _ in true })
@@ -500,6 +500,6 @@ final class TerminalOpenSessionDirectoryTests: XCTestCase {
         workspace.openFirstIfNeeded()
         engines[0].liveDirectory = "/home/dev/live"
         workspace.openSession()
-        XCTAssertEqual(directories, ["/home/dev", "/home/dev/live"])
+        XCTAssertEqual(directories, ["/home/dev", "/home/dev"])
     }
 }

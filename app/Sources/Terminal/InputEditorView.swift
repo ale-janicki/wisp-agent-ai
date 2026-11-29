@@ -469,6 +469,16 @@ final class InputEditorView: NSTextView {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || ($0.value >= 0x20 && $0.value != 0x7F) }))
     }
 
+    override func updateDragTypeRegistration() {
+        super.updateDragTypeRegistration()
+        declineFileDrags()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        declineFileDrags()
+    }
+
     override func paste(_ sender: Any?) {
         if isSearchingHistory {
             guard let text = NSPasteboard.general.string(forType: .string) else { return }

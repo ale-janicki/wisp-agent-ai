@@ -41,8 +41,7 @@ public final class TerminalWorkspace {
 
     @discardableResult
     public func openSession(size: TerminalSize = .standard) -> TerminalSession {
-        selected?.refreshDirectory()
-        let session = launch(in: selected.map { $0.directory } ?? memory.startDirectory(home: home), size: size)
+        let session = launch(in: home, size: size)
         layout.addTab(session: session.id)
         return session
     }
@@ -178,6 +177,7 @@ public final class TerminalWorkspace {
         openedFirst = true
         let session = makeSession(directory)
         session.onDirectory = { [memory] path in memory.remember(path) }
+        session.onExit = { [weak self, id = session.id] in self?.close(id) }
         sessions.append(session)
         session.start(size: size)
         return session

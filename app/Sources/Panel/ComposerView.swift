@@ -203,8 +203,14 @@ final class ComposerNSTextView: NSTextView {
         super.paste(sender)
     }
 
+    override func updateDragTypeRegistration() {
+        super.updateDragTypeRegistration()
+        declineFileDrags()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        declineFileDrags()
         guard let window else { return }
         Task { @MainActor [weak self, weak window] in
             guard let self, let window, self.window === window else { return }
@@ -216,5 +222,15 @@ final class ComposerNSTextView: NSTextView {
         let widthChanged = abs(newSize.width - frame.width) > 0.5
         super.setFrameSize(newSize)
         if widthChanged { onWidthChange?() }
+    }
+}
+
+extension NSTextView {
+    func declineFileDrags() {
+        let fileTypes: Set<NSPasteboard.PasteboardType> = [.fileURL, NSPasteboard.PasteboardType("NSFilenamesPboardType"), .URL]
+        let kept = registeredDraggedTypes.filter { !fileTypes.contains($0) }
+        guard kept.count != registeredDraggedTypes.count else { return }
+        unregisterDraggedTypes()
+        registerForDraggedTypes(kept)
     }
 }
