@@ -81,16 +81,25 @@ def hook_brain_commit(cfg: WispConfig, runner: Runner) -> int:
     return 0
 
 
-def commit_brain(cfg: WispConfig, runner: Runner) -> bool:
+def commit_brain(cfg: WispConfig, runner: Runner, message: str | None = None) -> bool:
     """True when the brain is safely stored: committed, nothing to commit, or not a git repo."""
     try:
-        return _commit(cfg, runner)
+        return _commit(cfg, runner, message)
     except Exception as e:
         print(f"wisp: o cérebro não foi salvo agora ({type(e).__name__})", file=sys.stderr)
         return False
 
 
-def _commit(cfg: WispConfig, runner: Runner) -> bool:
+def git_identity(cfg: WispConfig, git) -> list[str]:
+    identity: list[str] = []
+    if not git("config", "user.name").stdout.strip():
+        identity += ["-c", f"user.name={cfg.user_name or 'Wisp'}"]
+    if not git("config", "user.email").stdout.strip():
+        identity += ["-c", f"user.email={GIT_EMAIL}"]
+    return identity
+
+
+def _commit(cfg: WispConfig, runner: Runner, message: str | None = None) -> bool:
     brain = _brain_dir(cfg)
     if brain is None or not (brain / ".git").exists():
         return True
@@ -116,14 +125,10 @@ def _commit(cfg: WispConfig, runner: Runner) -> bool:
         safe.append(tasks_rel)
     if not safe:
         return True
-    identity: list[str] = []
-    if not git("config", "user.name").stdout.strip():
-        identity += ["-c", f"user.name={cfg.user_name or 'Wisp'}"]
-    if not git("config", "user.email").stdout.strip():
-        identity += ["-c", f"user.email={GIT_EMAIL}"]
+    identity = git_identity(cfg, git)
     if git("add", "--", *safe).exit != 0:
         return False
-    return git(*identity, "commit", "-q", "-m", f"chore: save the brain {date.today().isoformat()}", "--", *safe).exit == 0
+    return git(*identity, "commit", "-q", "-m", message or f"chore: save the brain {date.today().isoformat()}", "--", *safe).exit == 0
 
 
 def _secret_roots(paths: WispPaths) -> list[Path]:

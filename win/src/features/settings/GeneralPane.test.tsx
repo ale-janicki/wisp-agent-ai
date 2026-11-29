@@ -1,9 +1,12 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GeneralPane, TelegramGroup } from "./GeneralPane";
+import { pickFolder } from "./pickFolder";
 import { loginSentence, type LoginItemApi } from "./loginItem";
 import { baseState, renderWith, report, type Routes } from "./testkit";
 import type { LoginStatus } from "./types";
+
+vi.mock("./pickFolder", () => ({ pickFolder: vi.fn(async () => null) }));
 
 const lessons = { lessons: [{ number: 1, rule: "responda curto", date: "2025-01-02", origin: "conversa", learned_alone: false }, { number: 2, rule: "sempre em pt", date: null, origin: "colheita", learned_alone: true }], pending: [{ number: 1, rule: "use tabelas", date: "2025-02-01", origin: "colheita", learned_alone: true }] };
 const base = { "GET /api/settings/lessons": () => lessons, "GET /api/settings/telegram": () => ({ configured: false }) };
@@ -90,6 +93,45 @@ describe("Geral: brain", () => {
     const view = show({ ...base, "POST /api/settings/learn": () => ({ ok: true }) });
     await userEvent.click(screen.getByRole("switch", { name: "Aprender com as conversas" }));
     await waitFor(() => expect(view.posts("/api/settings/learn")[0]?.body).toEqual({ on: false }));
+  });
+
+  it("the sync switch is on by default, posts the new value and shows the last result", async () => {
+    const last = { status: "ok" as const, message: "tudo em dia", at: "2025-03-04T10:20:00-03:00", ok_at: "2025-03-04T10:20:00-03:00" };
+    const view = show({ ...base, "POST /api/settings/brain/sync": () => ({ ok: true }) }, { brain_sync: { enabled: true, has_remote: true, last } });
+    const toggle = screen.getByRole("switch", { name: "Sincronizar o brain com o GitHub" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText(/Última sincronização: /)).toBeInTheDocument();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(view.posts("/api/settings/brain/sync")[0]?.body).toEqual({ on: false }));
+  });
+
+  it("without an origin the sync switch is off and says why; a conflict names the files", () => {
+    show(base, { brain_sync: { enabled: true, has_remote: false, last: null } });
+    expect(screen.getByRole("switch", { name: "Sincronizar o brain com o GitHub" })).toBeDisabled();
+    expect(screen.getByText(/não está ligado a um repositório/)).toBeInTheDocument();
+  });
+
+  it("a sync conflict is shown with the conflicting files", () => {
+    show(base, { brain_sync: { enabled: true, has_remote: true, last: { status: "conflict", message: "conflito", at: "2025-03-04T10:20:00-03:00", conflicts: ["pendencias.md"] } } });
+    expect(screen.getByText(/Conflito em pendencias\.md/)).toBeInTheDocument();
+  });
+
+  it("Escolher pasta… fills the brain path field with the picked folder, ready for Aplicar", async () => {
+    vi.mocked(pickFolder).mockResolvedValueOnce("D:\\Ana\\brain");
+    const view = show({ ...base, "POST /api/settings/path": () => report("config", "done", "caminho salvo") });
+    await userEvent.click(screen.getAllByRole("button", { name: "Trocar…" })[1]!);
+    await userEvent.click(screen.getByRole("button", { name: "Escolher pasta…" }));
+    await waitFor(() => expect(screen.getByLabelText("Caminho: Pasta do brain")).toHaveValue("D:\\Ana\\brain"));
+    await userEvent.click(screen.getByRole("button", { name: "Aplicar" }));
+    await waitFor(() => expect(view.posts("/api/settings/path")[0]?.body).toEqual({ key: "brain", value: "D:\\Ana\\brain" }));
+  });
+
+  it("cancelling the folder dialog leaves the typed path alone", async () => {
+    show();
+    await userEvent.click(screen.getAllByRole("button", { name: "Trocar…" })[1]!);
+    await userEvent.type(screen.getByLabelText("Caminho: Pasta do brain"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Escolher pasta…" }));
+    expect(screen.getByLabelText("Caminho: Pasta do brain")).toHaveValue("C:/Users/x/Wisp/brainx");
   });
 
   it("pending lessons are confirmed or discarded and learned ones removed, by number", async () => {

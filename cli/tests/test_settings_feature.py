@@ -345,3 +345,16 @@ def test_a_refused_brain_request_says_why_in_the_error_field(client, env):
     env[2]({})
     assert brain_post(client, {"path": "relative"}).json()["error"].startswith("use um caminho completo")
     assert brain_post(client, {"clone": "file:///C:/r"}).json()["error"].startswith("endereço do repositório não aceito")
+
+
+def test_brain_sync_toggle_is_saved_and_reported_in_state(client, env, monkeypatch):
+    from wisp import brain_sync
+
+    home, config, _ = env
+    (config / "wisp.json").write_text(json.dumps({"version": 1, "brain": str(home / "nope")}))
+    monkeypatch.setattr(brain_sync, "_jobs", lambda paths, runner: None)
+    assert get(client, "/state").json()["brain_sync"] == {"enabled": sys.platform == "win32", "has_remote": False, "last": None}
+    assert post(client, "/brain/sync", on=False).json() == {"ok": True}
+    assert json.loads((config / "wisp.json").read_text())["brain_sync"] is False
+    assert get(client, "/state").json()["brain_sync"]["enabled"] is False
+    assert post(client, "/brain/sync", on="no").status_code == 400

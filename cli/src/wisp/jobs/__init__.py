@@ -21,6 +21,7 @@ class JobSpec:
     keep_alive: bool = True
     run_at_load: bool = True
     throttle_s: int = 10
+    interval_s: int | None = None
 
 
 class JobState(Enum):

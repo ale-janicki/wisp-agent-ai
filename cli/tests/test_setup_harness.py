@@ -599,10 +599,12 @@ def test_windows_hooks_use_quoted_wisp_binary(fake_home, monkeypatch):
     _run(fake_home)
     commands = _hook_commands(fake_home)
     program = '"C:/wisp/runtime/venv/Scripts/wisp.exe"'
-    assert len(commands) == 10 and all(c.startswith(program + " hook ") for c in commands)
+    assert len(commands) == 12 and all(c.startswith(program + " hook ") for c in commands)
     assert not any(".local/bin/wisp hook" in c for c in commands)
     settings = json.loads((fake_home / ".claude/settings.json").read_text())["hooks"]
     assert settings["UserPromptSubmit"][0]["hooks"][0]["timeout"] == 5
+    assert settings["SessionStart"][0]["hooks"][-1]["command"].endswith("hook brain-sync-pull") and settings["SessionStart"][0]["hooks"][-1]["timeout"] == 20
+    assert settings["Stop"][0]["hooks"][-1]["command"].endswith("hook brain-sync-push")
 
 
 def test_windows_second_run_adds_nothing(fake_home, monkeypatch):
@@ -677,8 +679,8 @@ def test_windows_path_change_leaves_one_set(fake_home, monkeypatch):
     _run(fake_home)
     after = _settings(fake_home)
     commands = _hook_commands(fake_home)
-    assert len(commands) == 11 and "echo mine" in commands
-    assert sum(c.startswith('"D:/new/wisp.exe" hook ') for c in commands) == 10
+    assert len(commands) == 13 and "echo mine" in commands
+    assert sum(c.startswith('"D:/new/wisp.exe" hook ') for c in commands) == 12
     assert not any("old" in c for c in commands)
     assert after["hooks"]["Stop"][0] == {"hooks": [mine]}
     allow = after["permissions"]["allow"]

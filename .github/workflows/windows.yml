@@ -43,6 +43,7 @@ jobs:
           cli/tests/test_settings_updates.py
           cli/tests/test_setup_windows.py
           cli/tests/test_taskscheduler.py
+          cli/tests/test_brain_sync.py
           cli/tests/test_agent_launch.py
           cli/tests/test_meetings_win_asr.py
           cli/tests/test_meetings_win_audio.py

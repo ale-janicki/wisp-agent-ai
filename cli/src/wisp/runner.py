@@ -30,6 +30,9 @@ class Runner(Protocol):
 class SubprocessRunner:
     def run(self, argv, *, stdin=None, timeout=60, env=None, cwd=None) -> RunResult:
         args = list(argv)
+        flags = compat.new_session_kwargs()
+        if compat.IS_WINDOWS:
+            flags["creationflags"] |= subprocess.CREATE_NO_WINDOW
         try:
             proc = subprocess.Popen(
                 args,
@@ -38,7 +41,7 @@ class SubprocessRunner:
                 stderr=subprocess.PIPE,
                 env=dict(env) if env is not None else None,
                 cwd=cwd,
-                **compat.new_session_kwargs(),
+                **flags,
             )
         except OSError as e:
             return RunResult(args, 127, "", str(e))

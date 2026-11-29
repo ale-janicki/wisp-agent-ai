@@ -97,6 +97,14 @@ def _command(value, key: str, env: Mapping[str, str]) -> list[str] | None:
     return [str(_expand(argv[0], env)), *argv[1:]] if argv else None
 
 
+def _wisp_sync(raw: dict) -> list[str] | None:
+    """The sync that ships with Wisp, used when the config names no command of its own and the sync is on (on by default only on Windows)."""
+    if not raw.get("brain_sync", sys.platform == "win32"):
+        return None
+    wisp = Path(sys.executable).parent / ("wisp.exe" if sys.platform == "win32" else "wisp")
+    return [str(wisp), "brain", "sync"] if wisp.is_file() else None
+
+
 def rel_seguro(rel: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z0-9._/-]+", rel)) and not rel.startswith("/") and ".." not in rel.split("/")
 
@@ -158,7 +166,7 @@ def _build(raw: dict, env: Mapping[str, str], strict: bool) -> BotConfig:
         topics_rel=topics_rel, state_dir=_expand(str(tg.get("state_dir") or DEFAULT_STATE_DIR), env),
         claude_bin=raw.get("claude_bin") or None,
         persona=str(raw.get("persona") or DEFAULT_PERSONA),
-        hosting=hosting, brain_sync_cmd=_command(tg.get("brain_sync_cmd"), "brain_sync_cmd", env),
+        hosting=hosting, brain_sync_cmd=_command(tg.get("brain_sync_cmd"), "brain_sync_cmd", env) or _wisp_sync(raw),
         alert_cmd=_command(tg.get("alert_cmd"), "alert_cmd", env), pair=pair, system_topics=system_topics,
         user_name=str(raw.get("user_name") or "").strip(),
         conversations_file=_expand(str(tg.get("conversations_file") or DEFAULT_CONVERSATIONS), env),

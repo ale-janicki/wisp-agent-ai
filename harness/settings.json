@@ -123,6 +123,11 @@
             "type": "command",
             "command": "\"$HOME\"/.local/bin/wisp hook aprendizados",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.local/bin/wisp hook brain-sync-pull",
+            "timeout": 20
           }
         ]
       }
@@ -133,6 +138,10 @@
           {
             "type": "command",
             "command": "\"$HOME\"/.local/bin/wisp hook brain-commit"
+          },
+          {
+            "type": "command",
+            "command": "\"$HOME\"/.local/bin/wisp hook brain-sync-push"
           }
         ]
       }

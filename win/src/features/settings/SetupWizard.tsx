@@ -3,6 +3,7 @@ import { TabCard } from "../../shell/TabCard";
 import { AlertIcon, CheckIcon, CircleIcon, CloseIcon, GearIcon, SpinnerIcon } from "../../shell/icons";
 import { ApiError } from "../../api/client";
 import { Button, Detail, Divider, Group, InlineError, Radio, Row, TextInput, sentence } from "./ui";
+import { pickFolder } from "./pickFolder";
 import { useSettingsApi } from "./hooks";
 import { TelegramGroup } from "./GeneralPane";
 import type { Detail as StepDetail, DoctorReport, Report, SettingsState } from "./types";
@@ -338,6 +339,20 @@ function BrainChoice({ mode, onMode, defaultBrain, disabled, changing, onCancel,
       setFound({ ...answer, asked });
       return null;
     });
+  const choosePath = async () => {
+    const chosen = await pickFolder("Pasta do brain");
+    if (!chosen) return;
+    setPath(chosen);
+    typed.current = chosen.trim();
+    setFound(null);
+    setError(null);
+  };
+  const chooseDest = async () => {
+    const chosen = await pickFolder("Pasta de destino do clone");
+    if (!chosen) return;
+    setDest(chosen);
+    setDestTouched(true);
+  };
   const editUrl = (value: string) => {
     setUrl(value);
     if (!destTouched) setDest(value.trim() ? cloneFolder(value) : "");
@@ -356,6 +371,7 @@ function BrainChoice({ mode, onMode, defaultBrain, disabled, changing, onCancel,
         <>
           <Row title="Pasta do brain" detail="Cole o caminho completo da pasta.">
             <TextInput aria-label="Pasta do brain" placeholder="C:\wisp\brain" value={path} disabled={locked} onChange={(e) => { setPath(e.target.value); typed.current = e.target.value.trim(); setFound(null); setError(null); }} />
+            <Button disabled={locked} onClick={() => void choosePath()}>Escolher pasta…</Button>
             <Button disabled={locked || !path.trim()} onClick={() => void examine()}>Examinar</Button>
           </Row>
           {found && (
@@ -378,6 +394,7 @@ function BrainChoice({ mode, onMode, defaultBrain, disabled, changing, onCancel,
           <Divider />
           <Row title="Pasta de destino" detail="Precisa estar vazia ou ainda não existir.">
             <TextInput aria-label="Pasta de destino" value={dest} onChange={(e) => { setDest(e.target.value); setDestTouched(true); }} />
+            <Button disabled={locked} onClick={() => void chooseDest()}>Escolher pasta…</Button>
             <Button kind="accent" disabled={locked || !url.trim() || !dest.trim()} onClick={() => void guard(() => pick({ clone: url.trim(), path: dest.trim() }))}>Clonar</Button>
           </Row>
         </>

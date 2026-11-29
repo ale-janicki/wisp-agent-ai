@@ -3,7 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { SetupWizard, WIZARD_LOGIN_POLL_MS } from "./SetupWizard";
 import { createFeatureBus } from "../../api/featureEvents";
 import { ShellContext } from "../../shell/context";
+import { pickFolder } from "./pickFolder";
 import { baseState, check, info, renderWith, report } from "./testkit";
+
+vi.mock("./pickFolder", () => ({ pickFolder: vi.fn(async () => null) }));
 
 const missing = (...ids: string[]) => ({ checks: ["git", "claude", "claude_login", "brain", "harness", "profile"].map((id) => check(id, !ids.includes(id))) });
 const step = (title: string) => screen.getByText(title).closest("li")!;
@@ -204,6 +207,25 @@ describe("Seu brain: de onde ele vem", () => {
     await userEvent.click(screen.getByRole("button", { name: "Examinar" }));
     expect(await screen.findByText("Falta o Git")).toBeInTheDocument();
     expect(screen.getByLabelText("Pasta do brain")).toHaveValue("notas");
+  });
+
+  it("Escolher pasta… fills the brain folder field and clears the previous examination", async () => {
+    vi.mocked(pickFolder).mockResolvedValueOnce("C:\\wisp\\escolhida");
+    renderWith(brainRoutes(() => report("brain", "done", "ok")), <SetupWizard state={baseState()} onFinish={() => {}} />);
+    await pickMode(/Já tenho um brain/);
+    await userEvent.click(screen.getByRole("button", { name: "Escolher pasta…" }));
+    await waitFor(() => expect(screen.getByLabelText("Pasta do brain")).toHaveValue("C:\\wisp\\escolhida"));
+    expect(screen.getByRole("button", { name: "Examinar" })).toBeEnabled();
+  });
+
+  it("Escolher pasta… on a clone sets the destination, and the address no longer overwrites it", async () => {
+    vi.mocked(pickFolder).mockResolvedValueOnce("D:\\Ana\\clone");
+    renderWith(brainRoutes(() => report("brain", "done", "ok")), <SetupWizard state={baseState()} onFinish={() => {}} />);
+    await pickMode(/Clonar do GitHub/);
+    await userEvent.click(screen.getByRole("button", { name: "Escolher pasta…" }));
+    await waitFor(() => expect(screen.getByLabelText("Pasta de destino")).toHaveValue("D:\\Ana\\clone"));
+    await userEvent.type(screen.getByLabelText("Endereço do repositório"), "https://github.com/ada/notas.git");
+    expect(screen.getByLabelText("Pasta de destino")).toHaveValue("D:\\Ana\\clone");
   });
 
   it("cloning proposes Documents\\<repo> from the address and sends both to the step", async () => {

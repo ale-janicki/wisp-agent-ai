@@ -63,6 +63,9 @@ def command_line(spec: JobSpec) -> tuple[str, str]:
     sets = [f'set "{_cmd_word(key)}={_cmd_word(value)}"' for key, value in spec.env.items()]
     program = " ".join([_quoted(spec.program[0]), *(_program_word(arg) for arg in spec.program[1:])])
     body = " && ".join([*sets, f'{program} >> {_quoted(str(spec.log_path))} 2>&1'])
+    if spec.interval_s:
+        # A repeating task under the interactive token would flash a console window every run.
+        return "conhost.exe", f'--headless cmd.exe /d /s /c "{body}"'
     return "cmd.exe", f'/d /s /c "{body}"'
 
 
@@ -70,7 +73,11 @@ def render_xml(spec: JobSpec, user: str | None) -> str:
     command, arguments = command_line(spec)
     minutes = max(1, math.ceil(spec.throttle_s / 60))
     trigger = ""
-    if spec.run_at_load or spec.keep_alive:
+    if spec.interval_s:
+        every = max(1, math.ceil(spec.interval_s / 60))
+        trigger = (f"<TimeTrigger><Repetition><Interval>PT{every}M</Interval></Repetition>"
+                   "<StartBoundary>2000-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger>")
+    elif spec.run_at_load or spec.keep_alive:
         who = f"<UserId>{escape(user)}</UserId>" if user else ""
         trigger = f"<LogonTrigger><Enabled>true</Enabled>{who}</LogonTrigger>"
     restart = f"<RestartOnFailure><Interval>PT{minutes}M</Interval><Count>999</Count></RestartOnFailure>" if spec.keep_alive else ""

@@ -239,3 +239,25 @@ def test_default_paths_per_platform(monkeypatch):
     assert config.default_conversations("win32") == "C:\\A\\Wisp\\conversations.json"
     assert config.default_state_dir("darwin") == "~/.local/state/wisp/bot"
     assert config.default_conversations("darwin") == "~/Library/Application Support/Wisp/conversations.json"
+
+
+def test_brain_sync_defaults_to_the_wisp_command_and_yields_to_the_configured_one(tmp_path, monkeypatch):
+    fake = tmp_path / "venv" / ("python.exe" if sys.platform == "win32" else "python")
+    fake.parent.mkdir()
+    wisp = fake.parent / ("wisp.exe" if sys.platform == "win32" else "wisp")
+    wisp.write_text("")
+    monkeypatch.setattr(sys, "executable", str(fake))
+    env = _write(tmp_path, brain_sync=True)
+    assert config.load_bot_config(env).brain_sync_cmd == [str(wisp), "brain", "sync"]
+    env = _write(tmp_path, brain_sync=False)
+    assert config.load_bot_config(env).brain_sync_cmd is None
+    monkeypatch.setattr(sys, "platform", "darwin")
+    env = _write(tmp_path)
+    assert config.load_bot_config(env).brain_sync_cmd is None
+    monkeypatch.undo()
+    monkeypatch.setattr(sys, "executable", str(fake))
+    env = _write(tmp_path, brain_sync=True)
+    wisp.unlink()
+    assert config.load_bot_config(env).brain_sync_cmd is None
+    own = _write(tmp_path, {"brain_sync_cmd": ["sync.sh"]})
+    assert config.load_bot_config(own).brain_sync_cmd[0].endswith("sync.sh")

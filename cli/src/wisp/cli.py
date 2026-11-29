@@ -402,6 +402,10 @@ def _hook(args: argparse.Namespace) -> int:
         cfg, _ = _load_config_or_default()
         if args.which == "boot":
             print(hook_boot(cfg, WispPaths.current()), end="")
+        elif args.which in ("brain-sync-pull", "brain-sync-push"):
+            from wisp import brain_sync
+
+            (brain_sync.hook_pull if args.which == "brain-sync-pull" else brain_sync.hook_push)(cfg, WispPaths.current())
         else:
             hook_brain_commit(cfg, SubprocessRunner())
     except Exception as e:
@@ -509,6 +513,12 @@ def build_parser() -> argparse.ArgumentParser:
     colher.add_argument("--if-due", action="store_true")
     colher.add_argument("--dry-run", action="store_true")
     colher.add_argument("--json", action="store_true")
+    brain_sync = brain_steps.add_parser("sync")
+    brain_sync.add_argument("mode", nargs="?", choices=["pull", "push"])
+    brain_sync.add_argument("--pull", action="store_true")
+    brain_sync.add_argument("--push", action="store_true")
+    brain_sync.add_argument("--timeout", type=float, default=120.0)
+    brain_sync.add_argument("--json", action="store_true")
     search = brain_steps.add_parser("search")
     search.add_argument("query")
     search.add_argument("--root")
@@ -520,7 +530,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_reuniao_parser(sub)
     add_soul_parser(sub)
     hook = sub.add_parser("hook")
-    hook.add_argument("which", choices=["boot", "recall", "aprendizados", "brain-commit", "guard-secrets", "guard-telegram", "guard-destructive", "guard-lessons", "guard-outbound", "guard-brain-scope", "guard-agenda"])
+    hook.add_argument("which", choices=["boot", "recall", "aprendizados", "brain-commit", "guard-secrets", "guard-telegram", "guard-destructive", "guard-lessons", "guard-outbound", "guard-brain-scope", "guard-agenda", "brain-sync-pull", "brain-sync-push"])
     return parser
 
 
@@ -561,6 +571,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from wisp.brain_cli import run_search
 
         return run_search(args.query, args.root, args.limit, _load_config_or_default()[0], WispPaths.current())
+    if args.command == "brain" and args.brain_action == "sync":
+        from wisp.brain_sync import run as run_brain_sync
+
+        return run_brain_sync(args, _load_config_or_default()[0], WispPaths.current())
     if args.command == "brain":
         return _brain_colher(args)
     if args.command == "email":
