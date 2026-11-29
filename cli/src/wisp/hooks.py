@@ -5,6 +5,7 @@ import time
 from datetime import date
 from pathlib import Path
 
+from wisp.brain_manifest import read_manifest, resolve_brain_files
 from wisp.config import WispConfig
 from wisp.paths import WispPaths
 from wisp.runner import Runner
@@ -38,16 +39,20 @@ def _brain_dir(cfg: WispConfig) -> Path | None:
     return brain if brain.is_dir() else None
 
 
+def _tasks_path(brain: Path) -> Path:
+    return resolve_brain_files(brain, read_manifest(brain))[1]
+
+
 def hook_boot(cfg: WispConfig, paths: WispPaths) -> str:
     brain = _brain_dir(cfg)
     if brain is None:
         return ""
     today, brain_label, pending_label = BOOT_LABELS["pt" if cfg.language.lower().startswith("pt") else "en"]
     lines = [f"{today}: {date.today().isoformat()}", f"{brain_label}: {brain}"]
-    pendencias = brain / "pendencias.md"
+    pendencias = _tasks_path(brain)
     if pendencias.is_file():
-        head = pendencias.read_text(errors="replace").splitlines()[:PENDENCIAS_LINES]
-        lines += ["", f"{pending_label} (pendencias.md):", *head]
+        head = pendencias.read_text("utf-8", errors="replace").splitlines()[:PENDENCIAS_LINES]
+        lines += ["", f"{pending_label} ({pendencias.name}):", *head]
     return "\n".join(lines) + "\n"
 
 
@@ -56,8 +61,8 @@ def _changed_paths(status_z: str) -> list[str]:
 
 
 def _note_held(brain: Path, held: list[str], persona: str) -> bool:
-    pendencias = brain / "pendencias.md"
-    text = pendencias.read_text(errors="replace") if pendencias.is_file() else ""
+    pendencias = _tasks_path(brain)
+    text = pendencias.read_text("utf-8", errors="replace") if pendencias.is_file() else ""
     new = [rel for rel in held if HELD_NOTE.format(rel=rel) not in text]
     if not new:
         return False
@@ -66,7 +71,8 @@ def _note_held(brain: Path, held: list[str], persona: str) -> bool:
         for rel in new
     ]
     separator = "" if not text or text.endswith("\n") else "\n"
-    pendencias.write_text(text + separator + "\n".join(lines) + "\n")
+    pendencias.parent.mkdir(parents=True, exist_ok=True)
+    pendencias.write_text(text + separator + "\n".join(lines) + "\n", encoding="utf-8")
     return True
 
 
@@ -105,8 +111,9 @@ def _commit(cfg: WispConfig, runner: Runner) -> bool:
     for rel in sorted(held):
         print(f"wisp: não salvei {rel} no cérebro porque parece conter uma senha ou chave", file=sys.stderr)
     safe = [rel for rel in changed if rel not in held]
-    if held and _note_held(brain, sorted(held), cfg.persona) and "pendencias.md" not in held and "pendencias.md" not in safe:
-        safe.append("pendencias.md")
+    tasks_rel = _tasks_path(brain).relative_to(brain).as_posix()
+    if held and _note_held(brain, sorted(held), cfg.persona) and tasks_rel not in held and tasks_rel not in safe:
+        safe.append(tasks_rel)
     if not safe:
         return True
     identity: list[str] = []

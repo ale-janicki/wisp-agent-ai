@@ -2,6 +2,7 @@ import json
 import shlex
 from pathlib import Path
 
+from wisp.brain_manifest import read_manifest, resolve_brain_files
 from wisp.fsops import atomic_write
 
 
@@ -14,7 +15,7 @@ MEMORY_SEARCH = "/usr/bin/grep -rIin --null --include='*.md' --exclude-dir='.*' 
 
 
 def _load(profile_path: Path) -> dict:
-    profile = json.loads(profile_path.read_text()) if profile_path.exists() else {}
+    profile = json.loads(profile_path.read_text("utf-8")) if profile_path.exists() else {}
     if not isinstance(profile, dict) or not isinstance(profile.get("blocks", {}), dict) or not isinstance(profile.get("persona", {}), dict):
         raise ValueError("o perfil existente não tem o formato esperado")
     return profile
@@ -34,7 +35,7 @@ def render_persona(profile_path: Path, *, name: str, user_name: str, language: s
     blocks = profile.setdefault("blocks", {})
     if brain:
         tasks, memory = blocks.get("tasks"), blocks.get("memory")
-        blocks["tasks"] = {**(tasks if isinstance(tasks, dict) else {}), "file": f"{brain}/pendencias.md"}
+        blocks["tasks"] = {**(tasks if isinstance(tasks, dict) else {}), "file": str(resolve_brain_files(Path(brain), read_manifest(Path(brain)))[1])}
         memory = memory if isinstance(memory, dict) else {}
         blocks["memory"] = {"search": MEMORY_SEARCH, **memory, "root": brain}
     return json.dumps(profile, indent=2, ensure_ascii=False) + "\n"

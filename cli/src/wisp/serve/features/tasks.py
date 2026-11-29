@@ -14,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from wisp.brain_manifest import read_manifest, resolve_brain_files
 from wisp.config import load_config
 from wisp.paths import WispPaths
 
@@ -153,7 +154,7 @@ def tasks_file() -> Path | None:
         brain = load_config().brain
     except (OSError, ValueError, TypeError):
         brain = None
-    fallback = _expand(brain) / "pendencias.md" if brain else None
+    fallback = resolve_brain_files(_expand(brain), read_manifest(_expand(brain)))[1] if brain else None
     return fallback if fallback and fallback.is_file() else None
 
 

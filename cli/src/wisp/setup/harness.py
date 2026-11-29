@@ -5,6 +5,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from wisp.brain_manifest import read_manifest, resolve_brain_files
 from wisp.config import WispConfig
 from wisp.fsops import atomic_write
 from wisp.mac_control import READ_ONLY as MAC_READ_ONLY
@@ -50,30 +51,36 @@ MAC_FOREIGN = "já existe outro servidor chamado wisp-mac no Claude; o Wisp não
 
 def _load_manifest(path: Path) -> InstalledManifest:
     try:
-        raw = json.loads(path.read_text())
+        raw = json.loads(path.read_text("utf-8"))
         return InstalledManifest(int(raw["version"]), {str(k): str(v) for k, v in raw["files"].items()})
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return InstalledManifest()
 
 
-def _tasks_file(brain: str) -> str:
+def _tasks_file(brain: str, manifest: dict | None) -> str:
+    if manifest and manifest.get("tasks"):
+        return str(resolve_brain_files(Path(brain), manifest)[1])
     try:
-        profile = json.loads((WispPaths.current().config / "profile.json").read_text())
+        profile = json.loads((WispPaths.current().config / "profile.json").read_text("utf-8"))
         configured = profile["blocks"]["tasks"]["file"]
     except (OSError, ValueError, KeyError, TypeError):
         configured = None
     if isinstance(configured, str) and configured.strip():
         return str(Path(configured.strip()).expanduser())
-    return f"{brain}/pendencias.md" if brain else ""
+    return str(resolve_brain_files(Path(brain), manifest)[1]) if brain else ""
 
 
 def _values(cfg: WispConfig) -> dict[str, str]:
     brain = str(Path(cfg.brain).expanduser()) if cfg.brain else ""
+    manifest = read_manifest(Path(brain)) if brain else None
+    index, _, soul = resolve_brain_files(Path(brain), manifest) if brain else (None, None, None)
     return {
         "PERSONA_NAME": cfg.persona,
         "USER_NAME": cfg.user_name or FALLBACK_USER,
         "BRAIN_DIR": brain,
-        "TASKS_FILE": _tasks_file(brain),
+        "TASKS_FILE": _tasks_file(brain, manifest),
+        "INDEX_FILE": str(index) if index else "",
+        "SOUL_FILE": str(soul) if soul else "",
         "LANGUAGE": cfg.language,
         "WISP_DIR": str(wisp_root(cfg)),
     }
@@ -92,12 +99,12 @@ def _looks_incomplete(text: str, template: str, persona: str) -> bool:
 
 
 def _block(source: Path, cfg: WispConfig, values: dict[str, str]) -> tuple[str, str | None]:
-    template = (source / "claude-md-block.md").read_text()
+    template = (source / "claude-md-block.md").read_text("utf-8")
     agente = wisp_root(cfg) / "agente.md"
     if not agente.is_file():
         return render(template, values), None
     try:
-        text = agente.read_text()
+        text = agente.read_text("utf-8")
     except (OSError, UnicodeDecodeError):
         return render(template, values), INCOMPLETE
     if _looks_incomplete(text, template, cfg.persona):
@@ -209,7 +216,7 @@ def setup_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, *, dry_run:
         return _failed("harness gerenciado fora do Wisp", harness="managed_elsewhere")
 
     source = resources_root() / "harness"
-    ours = json.loads((source / "settings.json").read_text())
+    ours = json.loads((source / "settings.json").read_text("utf-8"))
     if sys.platform == "win32":
         try:
             _windows_hooks(ours)
@@ -247,7 +254,7 @@ def setup_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, *, dry_run:
         elif existing is None or new_md != user_md or block_digest(existing) == block_digest(block):
             plan.files[BLOCK_KEY] = block_digest(block)
     try:
-        user_settings = json.loads(settings_path.read_text()) if settings_path.exists() else None
+        user_settings = json.loads(settings_path.read_text("utf-8")) if settings_path.exists() else None
         if user_settings is not None and not isinstance(user_settings, dict):
             raise ValueError
     except (UnicodeDecodeError, ValueError):
@@ -258,7 +265,7 @@ def setup_harness(runner: Runner, paths: WispPaths, cfg: WispConfig, *, dry_run:
         ours["permissions"]["allow"].extend(MCP_ALLOW)
     if brain_state in ("present", "added"):
         ours["permissions"]["allow"].extend(BRAIN_MCP_ALLOW)
-    mac_state, mac_problem = ("skipped", None) if dry_run else _register_mac(runner, paths, cfg)
+    mac_state, mac_problem = ("skipped", None) if dry_run or sys.platform == "win32" else _register_mac(runner, paths, cfg)
     if mac_state in ("present", "added"):
         ours["permissions"]["allow"].extend(MAC_ALLOW)
     new_settings, notes = merge_settings(drop_stale_wisp(user_settings or {}, ours), ours)

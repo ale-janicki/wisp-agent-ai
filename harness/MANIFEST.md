@@ -1,6 +1,6 @@
 # Harness manifest
 
-What Wisp installs into a new user's `~/.claude`, and what it leaves out. Sources are real files only (no symlinks) in the author's harness and in the author's mini-agent kit. Placeholders rendered at install: `{{PERSONA_NAME}}`, `{{USER_NAME}}`, `{{BRAIN_DIR}}`, `{{LANGUAGE}}`, `{{WISP_DIR}}`, `{{TASKS_FILE}}` (the profile's tasks file, `{{BRAIN_DIR}}/pendencias.md` by default).
+What Wisp installs into a new user's `~/.claude`, and what it leaves out. Sources are real files only (no symlinks) in the author's harness and in the author's mini-agent kit. Placeholders rendered at install: `{{PERSONA_NAME}}`, `{{USER_NAME}}`, `{{BRAIN_DIR}}`, `{{LANGUAGE}}`, `{{WISP_DIR}}`, `{{TASKS_FILE}}` (the brain manifest's tasks file, else the profile's, else `{{BRAIN_DIR}}/pendencias.md`), `{{INDEX_FILE}}` (the manifest's index, `{{BRAIN_DIR}}/index.md` by default) and `{{SOUL_FILE}}` (the manifest's soul note; lines that mention it are dropped when the brain declares none). Blocks between `<!-- mac-only -->` and `<!-- /mac-only -->` are dropped on Windows.
 
 ## Included
 

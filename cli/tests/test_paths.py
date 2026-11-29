@@ -49,3 +49,31 @@ def test_venv_bin_and_exe_per_platform(monkeypatch):
     monkeypatch.setattr(wp.sys, "platform", "darwin")
     assert wp.venv_bin(Path("v")) == Path("v") / "bin"
     assert wp.exe("wisp") == "wisp"
+
+
+
+def test_clean_path_strips_spaces_and_one_pair_of_quotes():
+    from wisp.paths import clean_path
+
+    assert clean_path('  "C:\\Users\\a b\\brain"  ') == Path("C:\\Users\\a b\\brain")
+    assert clean_path("'/x/y'") == Path("/x/y")
+    assert clean_path('""x""') == Path('"x"')
+    assert clean_path("~/brain") == Path.home() / "brain"
+
+
+def test_is_full_path_accepts_posix_home_drive_and_unc():
+    from wisp.paths import is_full_path
+
+    for ok in ("/a", "~", "~/a", "C:\\a", "c:/a", '"D:\\a b"', "\\\\server\\share\\a"):
+        assert is_full_path(ok), ok
+    for bad in ("a/b", "brain", "C:", "C:a", "..\\a", "", "1:\\a"):
+        assert not is_full_path(bad), bad
+
+
+def test_full_path_hint_names_the_platform_form(monkeypatch):
+    from wisp.paths import full_path_hint
+
+    monkeypatch.setattr("wisp.paths.sys.platform", "win32")
+    assert "C:\\Users" in full_path_hint()
+    monkeypatch.setattr("wisp.paths.sys.platform", "linux")
+    assert full_path_hint() == "use um caminho completo (começando com / ou ~)"

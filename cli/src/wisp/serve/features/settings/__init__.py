@@ -11,7 +11,8 @@ from starlette.routing import Route
 
 from wisp import __version__, aprendizados
 from wisp.engines import read_active
-from wisp.paths import WispPaths
+from wisp.paths import WispPaths, full_path_hint, is_full_path
+from wisp.setup.brain import BAD_CLONE_URL, is_clone_url
 
 from . import automations, store, updates, wisp_cli
 from .wisp_cli import run_report, run_wisp
@@ -239,12 +240,39 @@ def launch_login(kind: str) -> dict:
     return {"ok": True, "command": " ".join(argv)}
 
 
+def brain_step_args(data: dict) -> list[str] | str:
+    """The CLI flags of the brain step from the request body, or the message of what is wrong with it."""
+    args: list[str] = []
+    path, clone, detect = data.get("path"), data.get("clone"), data.get("detect")
+    if path is not None:
+        if not isinstance(path, str) or not is_full_path(path):
+            return full_path_hint()
+        args.append(f"--path={path.strip()}")
+    if clone is not None:
+        if not isinstance(clone, str) or not is_clone_url(clone.strip()):
+            return BAD_CLONE_URL
+        args.append(f"--clone={clone.strip()}")
+    if detect is not None:
+        if not isinstance(detect, bool):
+            return "detect precisa ser verdadeiro ou falso"
+        if detect and path is None:
+            return "falta o caminho para examinar"
+        if detect:
+            args.append("--detect")
+    return args
+
+
 async def post_setup_step(request: Request) -> Response:
     step = request.path_params["step"]
     if step not in SETUP_STEPS:
         return JSONResponse({"error": "not found"}, status_code=404)
-    timeout = 1200 if step == "system" else 180
-    return JSONResponse(await off_loop(lambda: run_report(["setup", step, "--json"], step=step, timeout=timeout)))
+    extra: list[str] = []
+    if step == "brain":
+        extra = brain_step_args(await body(request))
+        if isinstance(extra, str):
+            return bad(extra)
+    timeout = 1200 if step == "system" else 900 if extra else 180
+    return JSONResponse(await off_loop(lambda: run_report(["setup", step, "--json", *extra], step=step, timeout=timeout)))
 
 
 async def post_login(request: Request) -> Response:

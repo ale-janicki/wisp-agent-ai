@@ -33,7 +33,7 @@ def test_creates_vault_from_template_and_git_inits(fake_home):
     report = setup_brain(SubprocessRunner(), _paths(fake_home), WispConfig(), path=None, dry_run=False)
     brain = fake_home / "Wisp/brain"
     assert report.status == "done"
-    assert report.data == {"path": str(brain)}
+    assert report.data == {"path": str(brain), "manifest": None}
     for name in ("index.md", "pendencias.md", "convencoes.md", "notas/.gitkeep", ".gitignore"):
         assert (brain / name).is_file()
     assert len(_git(brain, "log", "--oneline").splitlines()) == 1
@@ -142,27 +142,25 @@ def test_rerun_after_failed_commit_commits_instead_of_skipping(fake_home):
 
 
 @needs_git
-def test_existing_repo_with_missing_files_adds_a_commit(fake_home):
+def test_existing_repo_with_a_head_is_not_seeded_with_missing_template_files(fake_home):
     brain = fake_home / "Wisp/brain"
     setup_brain(SubprocessRunner(), _paths(fake_home), WispConfig(), path=None, dry_run=False)
     (brain / "convencoes.md").unlink()
     _git(brain, "commit", "-am", "drop convencoes")
     report = setup_brain(SubprocessRunner(), _paths(fake_home), WispConfig(), path=None, dry_run=False)
-    assert report.status == "done"
-    assert _git(brain, "log", "-1", "--format=%s") == "chore: add missing template files"
-    assert len(_git(brain, "log", "--oneline").splitlines()) == 3
+    assert report.status == "skipped" and report.data["existing"] is True
+    assert not (brain / "convencoes.md").exists()
+    assert len(_git(brain, "log", "--oneline").splitlines()) == 2
 
 
 @needs_git
-def test_commit_leaves_user_staged_files_out(fake_home):
+def test_an_existing_repo_keeps_the_users_staged_files_staged(fake_home):
     brain = fake_home / "Wisp/brain"
     setup_brain(SubprocessRunner(), _paths(fake_home), WispConfig(), path=None, dry_run=False)
-    (brain / "convencoes.md").unlink()
-    _git(brain, "commit", "-am", "drop convencoes")
     (brain / "mine.md").write_text("x\n")
     _git(brain, "add", "mine.md")
     setup_brain(SubprocessRunner(), _paths(fake_home), WispConfig(), path=None, dry_run=False)
-    assert _git(brain, "show", "--name-only", "--format=", "HEAD") == "convencoes.md"
+    assert len(_git(brain, "log", "--oneline").splitlines()) == 1
     assert _git(brain, "diff", "--cached", "--name-only") == "mine.md"
 
 

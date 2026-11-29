@@ -46,3 +46,26 @@ def exe(name: str) -> str:
 def resources_root() -> Path:
     env = os.environ.get("WISP_RESOURCES")
     return Path(env) if env else Path(__file__).resolve().parents[3]
+
+
+def clean_path(s: str) -> Path:
+    """What a user typed or pasted as a path: spaces and one pair of surrounding quotes dropped, ~ expanded."""
+    text = s.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    return Path(text).expanduser()
+
+
+def is_full_path(s: str) -> bool:
+    text = str(s).strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    if text.startswith(("/", "~", "\\\\")):
+        return True
+    return len(text) >= 3 and text[0].isascii() and text[0].isalpha() and text[1] == ":" and text[2] in (chr(92), "/")
+
+
+def full_path_hint() -> str:
+    if sys.platform == "win32":
+        return "use um caminho completo (por exemplo C:\\Users\\voce\\Wisp)"
+    return "use um caminho completo (começando com / ou ~)"

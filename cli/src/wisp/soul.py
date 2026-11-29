@@ -34,6 +34,7 @@ def _defaulted(cfg: WispConfig) -> dict[str, str]:
     values["LANGUAGE"] = values["LANGUAGE"] or "pt-BR"
     values["BRAIN_DIR"] = values["BRAIN_DIR"] or NO_BRAIN
     values["TASKS_FILE"] = values["TASKS_FILE"] or f"{NO_BRAIN}/pendencias.md"
+    values["INDEX_FILE"] = values["INDEX_FILE"] or f"{values['BRAIN_DIR']}/index.md"
     return values
 
 

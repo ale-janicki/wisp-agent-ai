@@ -27,7 +27,7 @@ from wisp.guard_destructive import hook_guard_destructive
 from wisp.guard_lessons import hook_guard_lessons
 from wisp.guard_outbound import hook_guard_outbound
 from wisp.hooks import hook_boot, hook_brain_commit, hook_guard_secrets, hook_guard_telegram
-from wisp.paths import WispPaths, resources_root
+from wisp.paths import WispPaths, clean_path, full_path_hint, is_full_path, resources_root
 from wisp.recall import hook_recall
 from wisp.reuniao import add_parser as add_reuniao_parser, run as run_reuniao
 from wisp.report import StepReport
@@ -110,12 +110,18 @@ def _run_step(step: str, run: Callable[[WispConfig], StepReport]) -> int:
 
 
 def _setup_brain(args: argparse.Namespace) -> int:
-    path = Path(args.path) if args.path else None
-    return _run_step("brain", lambda cfg: setup_brain(SubprocessRunner(), WispPaths.current(), cfg, path=path, dry_run=args.dry_run))
+    path = clean_path(args.path) if args.path else None
+    clone = args.clone.strip() if args.clone else None
+    return _run_step(
+        "brain",
+        lambda cfg: setup_brain(
+            SubprocessRunner(), WispPaths.current(), cfg, path=path, dry_run=args.dry_run, clone=clone, detect=args.detect
+        ),
+    )
 
 
 def _setup_folder(args: argparse.Namespace) -> int:
-    path = Path(args.path) if args.path else None
+    path = clean_path(args.path) if args.path else None
     return _run_step("folder", lambda cfg: setup_folder(SubprocessRunner(), WispPaths.current(), cfg, path=path, dry_run=args.dry_run))
 
 
@@ -192,9 +198,9 @@ def _config_set(args: argparse.Namespace) -> int:
             return StepReport("config", "failed", UNREADABLE, data={"key": args.key})
         if args.key == "engine":
             return _set_engine(cfg, args.value)
-        if not args.value.startswith(("/", "~")):
-            return StepReport("config", "failed", "use um caminho completo (começando com / ou ~)", data={"key": args.key})
-        target = Path(args.value).expanduser().resolve(strict=False)
+        if not is_full_path(args.value):
+            return StepReport("config", "failed", full_path_hint(), data={"key": args.key})
+        target = clean_path(args.value).resolve(strict=False)
         if not _usable_dir(target):
             return StepReport("config", "failed", "esse caminho não é uma pasta que o Wisp possa usar", data={"key": args.key})
         ensure_dir(target)
@@ -432,6 +438,8 @@ def build_parser() -> argparse.ArgumentParser:
     steps = setup.add_subparsers(dest="step", required=True)
     brain = steps.add_parser("brain")
     brain.add_argument("--path")
+    brain.add_argument("--clone")
+    brain.add_argument("--detect", action="store_true")
     brain.add_argument("--dry-run", action="store_true")
     brain.add_argument("--json", action="store_true")
     folder = steps.add_parser("folder")
@@ -455,7 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
     profile = steps.add_parser("profile")
     profile.add_argument("--name")
     profile.add_argument("--user-name")
-    profile.add_argument("--language", default="pt-BR")
+    profile.add_argument("--language")
     profile.add_argument("--avatar")
     profile.add_argument("--dry-run", action="store_true")
     profile.add_argument("--json", action="store_true")

@@ -2,6 +2,7 @@ import copy
 import hashlib
 import re
 import shutil
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,17 +35,51 @@ def sha256(data: bytes) -> str:
 
 
 PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
+MAC_ONLY = re.compile(r"<!-- mac-only -->.*?<!-- /mac-only -->\n?", re.DOTALL)
+MAC_MARK = re.compile(r"<!-- /?mac-only -->\n?")
+OLD_INDEX = "{{BRAIN_DIR}}/index.md"
+LEGACY_MAC_BULLETS = ("- Mac tasks go through", "- You control", "- Schedule and reminders come from the Mac")
+SOUL_ANCHOR = "- The brain is the folder"
+SOUL_LINE = "- At the start of every session read `{{SOUL_FILE}}`: it is your identity, who you are and how you act.\n"
+
+
+def _with_soul_line(text: str) -> str:
+    """An agente.md seeded before the soul line existed gets it right after the brain-folder line, as the new block has it."""
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.startswith(SOUL_ANCHOR):
+            eol = "\r\n" if line.endswith("\r\n") else "\n"
+            lines.insert(i + 1, SOUL_LINE.replace("\n", eol))
+            return "".join(lines)
+    return text
+
+
+def prepare(text: str, values: Mapping[str, str]) -> str:
+    """Text before placeholders are filled: Mac-only blocks gone on Windows, the soul line gone when there is no soul,
+    and the old hardcoded index path pointing at the brain's own index file."""
+    if sys.platform == "win32":
+        text = MAC_ONLY.sub("", text)
+        text = "".join(line for line in text.splitlines(keepends=True) if not line.startswith(LEGACY_MAC_BULLETS))
+    else:
+        text = MAC_MARK.sub("", text)
+    if "SOUL_FILE" in values and not values["SOUL_FILE"]:
+        text = "".join(line for line in text.splitlines(keepends=True) if "{{SOUL_FILE}}" not in line)
+    elif values.get("SOUL_FILE") and "{{SOUL_FILE}}" not in text:
+        text = _with_soul_line(text)
+    if values.get("INDEX_FILE"):
+        text = text.replace(OLD_INDEX, "{{INDEX_FILE}}")
+    return text
 
 
 def render(text: str, values: Mapping[str, str]) -> str:
-    return PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), text)
+    return PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), prepare(text, values))
 
 
 AGENTE_PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 
 
 def render_agente(text: str, values: Mapping[str, str]) -> str:
-    rendered = AGENTE_PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), text)
+    rendered = AGENTE_PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), prepare(text, values))
     return rendered.replace(BEGIN, "").replace(END, "")
 
 

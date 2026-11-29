@@ -29,6 +29,7 @@ jobs:
           cli/tests/test_serve_app.py cli/tests/test_serve_decoder.py cli/tests/test_serve_store.py
           cli/tests/test_serve_guards.py
           cli/tests/test_paths.py
+          cli/tests/test_brain_manifest.py
           cli/tests/test_setup_shim.py
           cli/tests/test_serve_features.py
           cli/tests/test_serve_feature_brain_vault.py cli/tests/test_serve_feature_brain_drawing.py

@@ -4,13 +4,12 @@ from pathlib import Path
 from wisp.config import WispConfig, is_unreadable, save_config
 from wisp.fsops import atomic_write, copy_file, ensure_dir
 from wisp.migrate_folder import migrate_folder
-from wisp.paths import WispPaths, resources_root
+from wisp.paths import WispPaths, full_path_hint, is_full_path, resources_root
 from wisp.report import StepReport
 from wisp.runner import Runner
 
 DIRS = ("skills", "ferramentas", "conversas", "reunioes", "anexos", "logs")
 UNREADABLE = "não consegui ler o wisp.json; nada foi alterado"
-RELATIVE = "use um caminho completo (começando com / ou ~)"
 BLOCK = re.compile(r"<!-- wisp:begin -->\n(.*?)<!-- wisp:end -->", re.DOTALL)
 
 
@@ -19,7 +18,7 @@ def wisp_root(cfg: WispConfig) -> Path:
 
 
 def _agente_seed() -> str:
-    text = (resources_root() / "harness/claude-md-block.md").read_text()
+    text = (resources_root() / "harness/claude-md-block.md").read_text("utf-8")
     match = BLOCK.search(text)
     if not match:
         raise ValueError("harness/claude-md-block.md has no wisp markers")
@@ -67,8 +66,8 @@ def seed_folder(target: Path) -> list[str]:
 
 
 def setup_folder(runner: Runner, paths: WispPaths, cfg: WispConfig, *, path: Path | None, dry_run: bool) -> StepReport:
-    if path is not None and not str(path).startswith(("/", "~")):
-        return StepReport("folder", "failed", RELATIVE)
+    if path is not None and not is_full_path(str(path)):
+        return StepReport("folder", "failed", full_path_hint())
     if is_unreadable():
         return StepReport("folder", "failed", UNREADABLE)
     target = path.expanduser() if path else wisp_root(cfg)

@@ -7,6 +7,7 @@ import unicodedata
 from dataclasses import replace
 from pathlib import Path
 
+from wisp.brain_manifest import read_manifest, write_manifest
 from wisp.config import WispConfig, save_config
 from wisp.fsops import atomic_write, ensure_dir
 from wisp.paths import WispPaths
@@ -19,11 +20,12 @@ FORBIDDEN_IN_NAMES = ("<!--", "-->", "{{", "}}")
 
 
 DEFAULT_NAME = "Wisp"
+DEFAULT_LANGUAGE = "pt-BR"
 
 
 def _existing_name(profile: Path) -> str | None:
     try:
-        persona = json.loads(profile.read_text()).get("persona")
+        persona = json.loads(profile.read_text("utf-8")).get("persona")
     except (OSError, ValueError, AttributeError):
         return None
     name = persona.get("name") if isinstance(persona, dict) else None
@@ -95,12 +97,16 @@ class _Capped:
 
 
 def setup_profile(
-    paths: WispPaths, cfg: WispConfig, *, name: str | None, user_name: str | None, language: str, avatar: Path | None, dry_run: bool
+    paths: WispPaths, cfg: WispConfig, *, name: str | None, user_name: str | None, language: str | None, avatar: Path | None, dry_run: bool
 ) -> StepReport:
+    brain = Path(cfg.brain).expanduser() if cfg.brain and Path(cfg.brain).expanduser().is_dir() else None
+    name_given = name is not None
+    manifest = read_manifest(brain) if brain is not None else None
+    declared = {} if name_given else manifest or {}
     if name is None:
-        name = _existing_name(paths.config / "profile.json") or cfg.persona or DEFAULT_NAME
-    name, language = name.strip(), language.strip()
-    user = (user_name or cfg.user_name or "").strip()
+        name = declared.get("persona") or _existing_name(paths.config / "profile.json") or cfg.persona or DEFAULT_NAME
+    name, language = name.strip(), (language or (manifest or {}).get("language") or DEFAULT_LANGUAGE).strip()
+    user = (user_name or declared.get("user") or cfg.user_name or "").strip()
     if not name:
         return _failed("o nome do seu Wisp não pode ficar vazio")
     if not user:
@@ -128,7 +134,7 @@ def setup_profile(
     config_path = paths.config / "wisp.json"
     new_values = (name, user, language)
     cfg_changed = new_values != (cfg.persona, cfg.user_name, cfg.language) or not config_path.exists()
-    changed = cfg_changed or not profile_path.exists() or profile_path.read_text() != text
+    changed = cfg_changed or not profile_path.exists() or profile_path.read_text("utf-8") != text
     avatar_changed = target is not None and (not target.exists() or not filecmp.cmp(avatar, target, shallow=False))
     if dry_run:
         block_kind, _, _ = update_persona_block(paths, replace(cfg, persona=name, user_name=user, language=language), dry_run=True)
@@ -139,7 +145,7 @@ def setup_profile(
     try:
         if avatar_changed:
             staged = _stage_avatar(avatar, paths.config)
-        if not profile_path.exists() or profile_path.read_text() != text:
+        if not profile_path.exists() or profile_path.read_text("utf-8") != text:
             atomic_write(profile_path, text, mode=0o600)
         if staged:
             os.replace(staged, target)
@@ -157,6 +163,11 @@ def setup_profile(
             staged.unlink(missing_ok=True)
     cfg.persona, cfg.user_name, cfg.language = name, user, language
     save_config(cfg, config_path)
+    if name_given and brain is not None:
+        try:
+            write_manifest(brain, {"persona": name, "user": user, "language": language})
+        except (OSError, ValueError):
+            return _failed("não consegui gravar a persona no manifesto do cérebro")
 
     data: dict[str, str] = {}
     block_kind, reason, agente_problem = update_persona_block(paths, cfg, dry_run=False)

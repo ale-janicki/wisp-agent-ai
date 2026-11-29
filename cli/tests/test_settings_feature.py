@@ -115,8 +115,8 @@ def test_a_cli_that_does_not_start_says_it_could_not_run(client, env):
 def test_path_change_goes_through_config_set_and_only_for_the_two_keys(client, env):
     _, _, use = env
     runner = use({(*WISP, "config", "set", "brain"): ok(out=report("config", summary="caminho salvo"))})
-    assert post(client, "/path", key="brain", value="C:/Users/x/brain").json()["summary"] == "caminho salvo"
-    assert runner.calls[-1] == [*WISP, "config", "set", "brain", "C:/Users/x/brain", "--json"]
+    assert post(client, "/path", key="brain", value="C:/wisp/brain").json()["summary"] == "caminho salvo"
+    assert runner.calls[-1] == [*WISP, "config", "set", "brain", "C:/wisp/brain", "--json"]
     assert post(client, "/path", key="engine", value="x").status_code == 400
     assert post(client, "/path", key="brain", value=" ").status_code == 400
 
@@ -205,6 +205,7 @@ def test_profile_save_passes_name_user_and_avatar(client, env):
     answer = post(client, "/profile", name="Lia", user_name="Bia", avatar="C:/a.png").json()
     assert answer["summary"] == "Perfil pronto"
     assert runner.calls[0][3:] == ["setup", "profile", "--name", "Lia", "--user-name", "Bia", "--avatar", "C:/a.png", "--json"]
+    assert "--language" not in runner.calls[0]
     assert post(client, "/profile", name="", user_name="Bia").status_code == 400
 
 
@@ -313,3 +314,20 @@ def test_open_only_the_projects_own_github_pages(client, env, monkeypatch):
     assert post(client, "/open", url=f"https://github.com/{updates.REPOSITORY}-evil/x").status_code == 400
     assert post(client, "/open", url="file:///C:/Windows/System32/calc.exe").status_code == 400
     assert opened == [f"https://github.com/{updates.REPOSITORY}/releases/tag/windows-v0.1.0"]
+
+
+def brain_post(client, body):
+    return client.post("/api/settings/setup/brain", headers=AUTH, json=body)
+
+
+def test_setup_brain_passes_validated_path_clone_and_detect_as_cli_args(client, env):
+    runner = env[2]({(*WISP, "setup", "brain"): ok(out=report("brain"))})
+    brain_post(client, dict(path="C:\\Users\\a\\brain", clone="https://x.test/b.git"))
+    brain_post(client, dict(path="/home/a/brain", detect=True))
+    assert runner.calls == [
+        [*WISP, "setup", "brain", "--json", "--path=C:\\Users\\a\\brain", "--clone=https://x.test/b.git"],
+        [*WISP, "setup", "brain", "--json", "--path=/home/a/brain", "--detect"],
+    ]
+    for bad in ({"path": "relative"}, {"clone": "--upload-pack=x"}, {"clone": "file:///C:/r"}, {"clone": "C:\r"}, {"clone": 3}, {"detect": True}, {"path": "/a", "detect": "yes"}):
+        assert brain_post(client, bad).status_code == 400
+    assert len(runner.calls) == 2

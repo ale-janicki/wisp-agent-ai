@@ -1,5 +1,8 @@
+import os
+import re
 from pathlib import Path
 
+from wisp.brain_manifest import read_manifest
 from wisp.config import WispConfig, save_config
 from wisp.doctor import is_windows, locate_git
 from wisp.fsops import copy_file, ensure_dir
@@ -32,8 +35,49 @@ def _git(runner: Runner, target: Path, details: list[Detail], *args: str) -> str
     return result.stdout.strip() if result.exit == 0 else None
 
 
-def setup_brain(runner: Runner, paths: WispPaths, cfg: WispConfig, *, path: Path | None, dry_run: bool) -> StepReport:
+CLONE_URL = re.compile(r"(?:(?:https|ssh)://[A-Za-z0-9]|git@[A-Za-z0-9.-]+:[^\s:])\S*")
+BAD_CLONE_URL = "endereço do repositório não aceito; use https://, ssh:// ou git@servidor:caminho"
+CLONE_FAILED = "não consegui baixar o cérebro; confira o endereço e o acesso (repositório privado precisa de login ou chave SSH já configurados)"
+
+
+def is_clone_url(url: str) -> bool:
+    return CLONE_URL.fullmatch(url) is not None
+
+
+def _clone_env() -> dict[str, str]:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    return env
+
+
+def _is_empty_dir(target: Path) -> bool:
+    return target.is_dir() and not any(target.iterdir())
+
+
+def _detect(runner: Runner, paths: WispPaths, target: Path) -> StepReport:
+    has_repo = (target / ".git").exists()
+    git = locate_git(runner) if is_windows(paths) else "git"
+    has_head = False
+    if has_repo and git:
+        probe = runner.run([git, "-C", str(target), "rev-parse", "--verify", "HEAD"], timeout=60)
+        has_head = probe.exit == 0
+    info = {"path": str(target), "exists": target.exists(), "is_git": has_repo, "has_head": has_head, "manifest": read_manifest(target)}
+    return StepReport("brain", "done", "cérebro examinado; nada foi alterado", data=info)
+
+
+def setup_brain(
+    runner: Runner,
+    paths: WispPaths,
+    cfg: WispConfig,
+    *,
+    path: Path | None,
+    dry_run: bool,
+    clone: str | None = None,
+    detect: bool = False,
+) -> StepReport:
     target = (path or resolve_layout({"wisp_dir": cfg.wisp_dir}, paths.home).brain).expanduser()
+    if detect:
+        return _detect(runner, paths, target)
     windows = is_windows(paths)
     if windows:
         git = locate_git(runner)
@@ -46,19 +90,37 @@ def setup_brain(runner: Runner, paths: WispPaths, cfg: WispConfig, *, path: Path
     warning = None if windows else _protected_warning(paths.home, target)
     if warning:
         data["warning"] = warning
+    if clone:
+        if not is_clone_url(clone):
+            return StepReport("brain", "failed", BAD_CLONE_URL, data=data)
+        if target.exists() and not _is_empty_dir(target):
+            return StepReport("brain", "failed", "essa pasta já tem arquivos; escolha uma pasta vazia ou que ainda não exista", data=data)
     template = _template_files()
     missing = [rel for rel in template if not (target / rel).exists()]
     has_repo = (target / ".git").exists()
     if dry_run:
+        data["manifest"] = read_manifest(target)
         return StepReport("brain", "done", "dry run: nada foi escrito", data=data)
+    details: list[Detail] = []
+    if clone:
+        ensure_dir(target.parent)
+        result = runner.run(["git", "-c", "core.longpaths=true", "clone", "--", clone, str(target)], timeout=900, env=_clone_env())
+        details.append(Detail.capture("git clone", result.exit, result.stdout, result.stderr))
+        if result.exit != 0:
+            return StepReport("brain", "failed", CLONE_FAILED, details, data)
+        has_repo = (target / ".git").exists()
+        missing = [rel for rel in template if not (target / rel).exists()]
+    manifest = read_manifest(target)
+    data["manifest"] = manifest
     probe: list[Detail] = []
     has_head = has_repo and _git(runner, target, probe, "rev-parse", "--verify", "HEAD") is not None
-    if not missing and has_head:
+    if manifest is not None or has_head:
+        # a real brain is never seeded with template files
         cfg.brain = str(target)
         save_config(cfg)
-        return StepReport("brain", "skipped", "o cérebro já existe", data=data)
+        data["existing"] = True
+        return StepReport("brain", "done" if clone else "skipped", "cérebro conectado" if clone else "o cérebro já existe", details, data)
 
-    details: list[Detail] = []
     ensure_dir(target)
     source = resources_root() / "vault-template"
     for rel in missing:
@@ -72,9 +134,9 @@ def setup_brain(runner: Runner, paths: WispPaths, cfg: WispConfig, *, path: Path
     if not _git(runner, target, details, "config", "user.email"):
         if _git(runner, target, details, "config", "--local", "user.email", GIT_EMAIL) is None:
             return StepReport("brain", "failed", "não consegui configurar o git do cérebro", details, data)
-    to_commit = [str(rel) for rel in (missing if has_head else template) if (target / rel).exists()]
+    to_commit = [str(rel) for rel in template if (target / rel).exists()]
     if to_commit:
-        message = "chore: add missing template files" if has_head else "chore: start the brain from the template"
+        message = "chore: start the brain from the template"
         staged = _git(runner, target, details, "add", "--", *to_commit)
         if staged is None or _git(runner, target, details, "commit", "-m", message, "--", *to_commit) is None:
             return StepReport("brain", "failed", "não consegui salvar o primeiro commit do cérebro", details, data)
