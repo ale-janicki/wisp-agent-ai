@@ -29,6 +29,7 @@ public final class TerminalSession: Identifiable {
     @ObservationIgnored public private(set) var isNative = false
     @ObservationIgnored private var atPrompt = false
     @ObservationIgnored private var sawPrompt = false
+    @ObservationIgnored private var startupStalled = false
     @ObservationIgnored private var inAlternateScreen = false
     @ObservationIgnored private var runningCommand: String?
     @ObservationIgnored private var mouseTracking = false
@@ -44,6 +45,9 @@ public final class TerminalSession: Identifiable {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var size = TerminalSize.standard
     @ObservationIgnored public var onDirectory: ((String) -> Void)?
+    @ObservationIgnored public var onExit: (() -> Void)?
+
+    public nonisolated(unsafe) static var startupGrace: TimeInterval = 0.5
 
     public init(
         id: UUID = UUID(), shell: TerminalShell, environment: [String: String], directory: String,
@@ -125,6 +129,7 @@ public final class TerminalSession: Identifiable {
             self.blocks.shellEnded(at: self.blocks.running?.outputStart ?? 0)
             self.syncActivity()
             self.onBlocksChanged?()
+            self.onExit?()
         }
         engine.onDirectory = { [weak self] path in
             guard let self, self.generation == mine, !self.isIntegrated else { return }
@@ -149,6 +154,7 @@ public final class TerminalSession: Identifiable {
         plan.nativeBlocks = isNative
         atPrompt = false
         sawPrompt = false
+        startupStalled = false
         inAlternateScreen = false
         runningCommand = nil
         mouseTracking = false
@@ -161,6 +167,14 @@ public final class TerminalSession: Identifiable {
             try engine.start(shell: shell, launch: plan, cwd: directory, size: size)
             title = ""
             phase = .running
+            if isNative {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.startupGrace) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.generation == mine else { return }
+                        self.showStartupIfStalled()
+                    }
+                }
+            }
         } catch {
             phase = .failed(Self.failureText(error.localizedDescription))
         }
@@ -243,6 +257,12 @@ public final class TerminalSession: Identifiable {
         onBlocksChanged?()
     }
 
+    public func showStartupIfStalled() {
+        guard isNative, !sawPrompt, phase == .running else { return }
+        startupStalled = true
+        refreshMode()
+    }
+
     private func refreshMode() {
         var next = PaneMode.grid(.plainShell)
         if isNative {
@@ -250,6 +270,7 @@ public final class TerminalSession: Identifiable {
                 altScreen: inAlternateScreen, mouse: mouseTracking, command: runningCommand, allowlist: allowlist)
             if next == .grid(.allowlisted) || next == .grid(.mouseTracking) { ranInGrid = true }
         }
+        if isNative, !sawPrompt, startupStalled { next = .grid(.startup) }
         if isNative, let manualMode { next = manualMode }
         if next != mode { mode = next }
     }
