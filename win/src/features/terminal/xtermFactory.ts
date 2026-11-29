@@ -43,7 +43,8 @@ export function createXtermEngine(size: { cols: number; rows: number }): Engine 
       void navigator.clipboard.writeText(term.getSelection());
       return false;
     }
-    return shortcutFor(event) === null;
+    // A key that reaches xterm was not taken by the tab shortcuts (see TerminalView), so the program owns it.
+    return shortcutFor(event, { fullScreen: true }) === null;
   });
 
   return {

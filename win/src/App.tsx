@@ -59,7 +59,9 @@ export function App({ deps }: { deps?: ChatDeps }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && modeRef.current === "panel") show("pill", false);
+      // Esc belongs to the terminal (vim, completion, history search) while it has focus.
+      const inTerminal = e.target instanceof Element && e.target.closest("[data-terminal]") !== null;
+      if (e.key === "Escape" && modeRef.current === "panel" && !inTerminal) show("pill", false);
     };
     const onBlur = () => {
       if (modeRef.current === "panel" && !pendingPermission) show("pill", false);

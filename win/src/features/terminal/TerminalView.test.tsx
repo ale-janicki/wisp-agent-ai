@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildStore, type Preferences, type TerminalStore } from "./store";
 import { b64, headlessEngine, ScriptedBackend } from "./testSupport";
 import { TerminalView } from "./TerminalView";
@@ -77,7 +77,7 @@ describe("TerminalView", () => {
       backend.output(backend.mark(`cmd=${b64("echo oi")}`) + backend.mark("C") + "\r\noi\r\n");
       await store.workspace.selected!.whenIdle();
     });
-    expect(screen.getByLabelText("Linha de comando")).toBeDisabled();
+    expect(screen.getByLabelText("Linha de comando")).toHaveAttribute("placeholder", "Comando em execução: as teclas vão para o programa");
     await act(async () => {
       backend.output(backend.mark("D;0") + prompt(backend));
       await store.workspace.selected!.whenIdle();
@@ -143,6 +143,154 @@ describe("TerminalView", () => {
     expect(store.workspace.layout.tabs).toHaveLength(2);
     await user.keyboard("{Control>}1{/Control}");
     expect(store.workspace.layout.selectedTabId).toBe(store.workspace.layout.tabs[0]!.id);
+  });
+
+  it("Ctrl+T opens a tab and Ctrl+W closes it", async () => {
+    const { backend, store } = setup();
+    const user = userEvent.setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    await user.click(screen.getByLabelText("Linha de comando"));
+    await user.keyboard("{Control>}t{/Control}");
+    expect(store.workspace.layout.tabs).toHaveLength(2);
+    await user.keyboard("{Control>}w{/Control}");
+    expect(store.workspace.layout.tabs).toHaveLength(1);
+  });
+
+  it("Ctrl+Backspace deletes a word and Ctrl+A selects the whole line", async () => {
+    const { backend, store } = setup();
+    const user = userEvent.setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    const input = screen.getByLabelText("Linha de comando") as HTMLTextAreaElement;
+    await user.type(input, "echo Ada");
+    await user.keyboard("{Control>}{Backspace}{/Control}");
+    expect(input).toHaveValue("echo ");
+    await user.keyboard("{Control>}a{/Control}");
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(5);
+  });
+
+  it("while a command runs the editor asks for the answer and sends the keys to the program", async () => {
+    const { backend, store } = setup();
+    const user = userEvent.setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    await user.type(screen.getByLabelText("Linha de comando"), "ask{Enter}");
+    await act(async () => {
+      backend.output(backend.mark(`cmd=${b64("ask")}`) + backend.mark("C") + "\r\nNome: ");
+      await store.workspace.selected!.whenIdle();
+    });
+    const input = screen.getByLabelText("Linha de comando");
+    expect(input).toHaveAttribute("placeholder", "Digite a resposta para o programa");
+    backend.writes.length = 0;
+    await user.type(input, "Ada{Enter}");
+    expect(backend.writes.join("")).toBe("Ada\r");
+  });
+
+  async function runAsk(backend: ScriptedBackend, store: TerminalStore) {
+    const user = userEvent.setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    await user.type(screen.getByLabelText("Linha de comando"), "ask{Enter}");
+    await act(async () => {
+      backend.output(backend.mark(`cmd=${b64("ask")}`) + backend.mark("C") + "\r\nNome: ");
+      await store.workspace.selected!.whenIdle();
+    });
+    backend.writes.length = 0;
+    return { user, input: screen.getByLabelText("Linha de comando") };
+  }
+
+  it("while a command runs Ctrl+W and Ctrl+T go to the program, but Ctrl+Shift+T still opens a tab", async () => {
+    const { backend, store } = setup();
+    const { user } = await runAsk(backend, store);
+    await user.keyboard("{Control>}w{/Control}{Control>}t{/Control}");
+    expect(backend.writes.join("")).toBe("\x17\x14");
+    expect(store.workspace.layout.tabs).toHaveLength(1);
+    await user.keyboard("{Control>}{Shift>}t{/Shift}{/Control}");
+    expect(store.workspace.layout.tabs).toHaveLength(2);
+  });
+
+  it("forwards Ctrl+Left, Ctrl+Backspace and AltGr characters to the program", async () => {
+    const { backend, store } = setup();
+    const { input } = await runAsk(backend, store);
+    fireEvent.keyDown(input, { key: "ArrowLeft", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "ArrowRight", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "Backspace", ctrlKey: true });
+    fireEvent.keyDown(input, { key: "@", ctrlKey: true, altKey: true });
+    expect(backend.writes).toEqual(["\x1b[1;5D", "\x1b[1;5C", "\x17", "@"]);
+  });
+
+  it("sends a dead-key composition as one character", async () => {
+    const { backend, store } = setup();
+    const { input } = await runAsk(backend, store);
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { target: { value: "´" }, isComposing: true });
+    fireEvent.input(input, { target: { value: "á" }, isComposing: true });
+    fireEvent.compositionEnd(input, { data: "á" });
+    expect(backend.writes).toEqual(["á"]);
+  });
+
+  it("the answer hint follows the cursor", async () => {
+    const { backend, store } = setup();
+    const { input } = await runAsk(backend, store);
+    expect(input).toHaveAttribute("placeholder", "Digite a resposta para o programa");
+    await act(async () => {
+      backend.output("Ada\r\n");
+      await store.workspace.selected!.whenIdle();
+    });
+    await waitFor(() => expect(input).toHaveAttribute("placeholder", "Comando em execução: as teclas vão para o programa"));
+  });
+
+  it("Ctrl+click on a selected block deselects it and moves the anchor", async () => {
+    const { backend, store } = setup();
+    const session = store.workspace.selected!;
+    await ready(store, backend);
+    for (const name of ["one", "two"]) {
+      await act(async () => {
+        backend.output(backend.mark(`cmd=${b64(`echo ${name}`)}`) + backend.mark("C") + `\r\n${name}\r\n` + backend.mark("D;0") + prompt(backend));
+        await session.whenIdle();
+      });
+    }
+    const user = userEvent.setup();
+    render(<TerminalView store={store} />);
+    const rows = within(screen.getByTestId("blocks")).getAllByRole("article");
+    await user.click(rows[0]!);
+    await user.keyboard("{Control>}");
+    await user.click(rows[1]!);
+    expect(session.selectedIds.size).toBe(2);
+    await user.click(rows[1]!);
+    expect([...session.selectedIds]).toEqual([session.blocks.blocks[0]!.id]);
+    expect(session.selectedBlockId).toBe(session.blocks.blocks[0]!.id);
+    await user.click(rows[0]!);
+    await user.keyboard("{/Control}");
+    expect(session.selectedIds.size).toBe(0);
+    expect(session.selectedBlockId).toBeNull();
+  });
+
+  it("Shift+click selects a range of blocks and Ctrl+Shift+C copies them together", async () => {
+    const { backend, store } = setup();
+    const session = store.workspace.selected!;
+    await ready(store, backend);
+    for (const name of ["one", "two", "three"]) {
+      await act(async () => {
+        backend.output(backend.mark(`cmd=${b64(`echo ${name}`)}`) + backend.mark("C") + `\r\n${name}\r\n` + backend.mark("D;0") + prompt(backend));
+        await session.whenIdle();
+      });
+    }
+    const user = userEvent.setup();
+    const copied: string[] = [];
+    vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (t: string) => void copied.push(t));
+    render(<TerminalView store={store} />);
+    const rows = within(screen.getByTestId("blocks")).getAllByRole("article");
+    await user.click(rows[0]!);
+    await user.keyboard("{Shift>}");
+    await user.click(rows[2]!);
+    await user.keyboard("{/Shift}");
+    expect(session.selectedIds.size).toBe(3);
+    await user.keyboard("{Control>}{Shift>}c{/Shift}{/Control}");
+    expect(copied[0]).toContain("echo one");
+    expect(copied[0]).toContain("echo three");
   });
 
   it("splits the pane with Ctrl+Shift+D and closes it with Ctrl+Shift+W", async () => {

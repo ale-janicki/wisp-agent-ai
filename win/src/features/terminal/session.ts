@@ -19,6 +19,7 @@ export type TermLike = {
   resize(cols: number, rows: number): void;
   onData(listener: (data: string) => void): { dispose(): void };
   onTitleChange(listener: (title: string) => void): { dispose(): void };
+  onWriteParsed?(listener: () => void): { dispose(): void };
 };
 
 export type Engine = {
@@ -66,6 +67,7 @@ export class TerminalSession {
   isIntegrated = false;
   isNative = false;
   selectedBlockId: number | null = null;
+  private picked = new Set<number>();
   historyFile: string | null = null;
   readonly blocks = new BlockTracker();
   live: { id: number; lines: StyledLine[]; hidden: number } | null = null;
@@ -140,6 +142,7 @@ export class TerminalSession {
     this.engine = this.opts.createEngine(this.size);
     this.blocks.replace([]);
     this.selectedBlockId = null;
+    this.picked.clear();
     this.live = null;
     this.syncActivity();
     this.phase = { kind: "idle" };
@@ -412,14 +415,39 @@ export class TerminalSession {
   clearBlocks(): void {
     this.blocks.replace([]);
     this.selectedBlockId = null;
+    this.picked.clear();
     this.live = null;
     this.changed();
   }
 
-  selectBlock(id: number | null): void {
-    if (this.selectedBlockId === id) return;
-    this.selectedBlockId = id;
+  /** "replace" is a plain click, "toggle" is Ctrl+click, "range" is Shift+click from the last plain click. */
+  selectBlock(id: number | null, how: "replace" | "toggle" | "range" = "replace"): void {
+    if (id === null || how === "replace" || this.selectedBlockId === null) {
+      if (this.selectedBlockId === id && this.picked.size === 0) return;
+      this.selectedBlockId = id;
+      this.picked.clear();
+    } else if (how === "toggle") {
+      const all = new Set(this.selectedIds);
+      if (all.has(id)) all.delete(id);
+      else all.add(id);
+      this.picked = all;
+      // Toggling the anchor off hands it to another picked block, or clears it.
+      this.selectedBlockId = all.has(id) ? id : (([...all].pop() ?? null));
+    } else {
+      const ids = this.blocks.blocks.map((b) => b.id);
+      const from = ids.indexOf(this.selectedBlockId);
+      const to = ids.indexOf(id);
+      if (from < 0 || to < 0) return;
+      this.picked = new Set(ids.slice(Math.min(from, to), Math.max(from, to) + 1));
+    }
     this.changed();
+  }
+
+  /** Every selected block, in the order they appear. */
+  get selectedIds(): ReadonlySet<number> {
+    const all = new Set(this.picked);
+    if (this.selectedBlockId !== null) all.add(this.selectedBlockId);
+    return new Set(this.blocks.blocks.filter((b) => all.has(b.id)).map((b) => b.id));
   }
 
   get canSubmit(): boolean {

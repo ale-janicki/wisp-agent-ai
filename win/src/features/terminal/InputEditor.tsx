@@ -8,7 +8,35 @@ import styles from "./Pane.module.css";
 
 export const PLACEHOLDER_IDLE = "Digite um comando (⇧↩ para nova linha)";
 export const PLACEHOLDER_RUNNING = "Comando em execução: as teclas vão para o programa";
+export const PLACEHOLDER_WAITING = "Digite a resposta para o programa";
 export const PLACEHOLDER_ENDED = "Sessão encerrada";
+
+const CURSOR_KEYS: Record<string, string> = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F" };
+const TILDE_KEYS: Record<string, string> = { Delete: "3~", PageUp: "5~", PageDown: "6~", Insert: "2~" };
+
+/** The bytes a running program expects for a key, or null when the key is not one it takes. */
+function keyBytes(event: KeyboardEvent<HTMLTextAreaElement>, applicationCursor: boolean): string | null {
+  const { key, ctrlKey, altKey, shiftKey } = event;
+  // xterm modifier parameter: 1 + Shift(1) + Alt(2) + Ctrl(4).
+  const modifier = 1 + (shiftKey ? 1 : 0) + (altKey ? 2 : 0) + (ctrlKey ? 4 : 0);
+  if (key === "Enter") return "\r";
+  if (key === "Backspace") return ctrlKey ? "\x17" : altKey ? "\x1b\x7f" : "\x7f";
+  if (key === "Escape") return "\x1b";
+  if (key === "Tab") return shiftKey ? "\x1b[Z" : "\t";
+  const cursor = CURSOR_KEYS[key];
+  if (cursor) return modifier > 1 ? `\x1b[1;${modifier}${cursor}` : (applicationCursor ? "\x1bO" : "\x1b[") + cursor;
+  const tilde = TILDE_KEYS[key];
+  if (tilde) return modifier > 1 ? `\x1b[${tilde.slice(0, -1)};${modifier}~` : `\x1b[${tilde}`;
+  if (key.length !== 1) return null;
+  // AltGr (ABNT2 "@", "{" ...) arrives as Ctrl+Alt: the character itself is what was typed.
+  if ((ctrlKey && altKey) || event.getModifierState?.("AltGraph")) return key;
+  if (ctrlKey && !altKey) {
+    const code = key.toLowerCase().charCodeAt(0);
+    return code >= 97 && code <= 122 ? String.fromCharCode(code - 96) : null;
+  }
+  if (altKey) return `\x1b${key}`;
+  return key;
+}
 
 type Search = { query: string; results: string[]; selection: number };
 
@@ -33,8 +61,21 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
 
   const ended = session.phase.kind === "ended" || session.phase.kind === "failed";
   const running = session.isCommandRunning;
-  const disabled = ended || running || !session.isRunning;
-  const placeholder = ended ? PLACEHOLDER_ENDED : running ? PLACEHOLDER_RUNNING : PLACEHOLDER_IDLE;
+  // While a command runs the editor stays enabled but only forwards keys to the program.
+  const disabled = ended || !session.isRunning;
+  const [waiting, setWaiting] = useState(false);
+  const composed = useRef<string | null>(null);
+  const isWaiting = running && session.engine.term.buffer.normal.cursorX > 0;
+  if (isWaiting !== waiting) setWaiting(isWaiting);
+
+  // The cursor moves with every parsed write, which is not always a session change.
+  useEffect(() => {
+    const term = session.engine.term;
+    const sync = () => setWaiting(session.isCommandRunning && term.buffer.normal.cursorX > 0);
+    const sub = term.onWriteParsed?.(sync);
+    return () => sub?.dispose();
+  }, [session, session.engine]);
+  const placeholder = ended ? PLACEHOLDER_ENDED : running ? (waiting ? PLACEHOLDER_WAITING : PLACEHOLDER_RUNNING) : PLACEHOLDER_IDLE;
 
   useEffect(() => {
     if (active && !disabled) area.current?.focus();
@@ -139,8 +180,26 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
     event.preventDefault();
   };
 
+  const forwardKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.metaKey) return;
+    if (event.key === "Insert" && event.shiftKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      void window.navigator.clipboard.readText().then((clip) => session.paste(clip));
+      return;
+    }
+    if (event.ctrlKey && event.shiftKey) return;
+    const lower = event.key.toLowerCase();
+    // Ctrl+V pastes into the program; the paste event does the work.
+    if (event.ctrlKey && !event.altKey && lower === "v") return;
+    const bytes = keyBytes(event, session.engine.term.modes.applicationCursorKeysMode);
+    if (bytes === null) return;
+    event.preventDefault();
+    session.write(bytes);
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
+    if (running) return forwardKey(event);
     if (search) return onSearchKey(event);
     const el = event.currentTarget;
     const key = event.key;
@@ -166,12 +225,14 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
       }
       if (lower === "u") { handled(); close(); return replaceText([0, at], ""); }
       if (lower === "k") { handled(); close(); return replaceText([at, text.length], ""); }
-      if (lower === "w") {
-        handled();
-        close();
-        const start = text.slice(0, at).replace(/\S+\s*$/, "").length;
-        return replaceText([start, at], "");
-      }
+      if (lower === "a") { handled(); close(); return el.select(); }
+    }
+    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && key === "Backspace") {
+      event.preventDefault();
+      close();
+      const at = el.selectionStart;
+      const start = el.selectionStart === el.selectionEnd ? text.slice(0, at).replace(/\S+\s*$/, "").length : at;
+      return replaceText([start, el.selectionEnd], "");
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
 
@@ -255,7 +316,28 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
         autoCapitalize="off"
         autoCorrect="off"
         onKeyDown={onKeyDown}
-        onChange={(event) => onChange(event.target.value, event.target.selectionStart)}
+        onChange={(event) => {
+          if (!running) return onChange(event.target.value, event.target.selectionStart);
+          // Composition (dead keys, IME) is sent whole on compositionend, not piece by piece.
+          if ((event.nativeEvent as InputEvent).isComposing) return setText(event.target.value);
+          if (composed.current !== null && event.target.value === composed.current) {
+            composed.current = null;
+            return setText("");
+          }
+          session.write(event.target.value);
+          setText("");
+        }}
+        onCompositionEnd={(event) => {
+          if (!running) return;
+          composed.current = event.data;
+          if (event.data) session.write(event.data);
+          setText("");
+        }}
+        onPaste={(event) => {
+          if (!running) return;
+          event.preventDefault();
+          session.paste(event.clipboardData.getData("text"));
+        }}
         onMouseDown={() => {
           close();
           setSearch(null);

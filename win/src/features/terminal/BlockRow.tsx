@@ -12,7 +12,7 @@ export type BlockActions = {
   copy: (id: number, kind: CopyKind) => void;
   rerun: (id: number) => void;
   scrollTo: (id: number, where: "top" | "end") => void;
-  select: (id: number) => void;
+  select: (id: number, how: "replace" | "toggle" | "range") => void;
 };
 
 type Props = {
@@ -61,7 +61,11 @@ export const BlockRow = memo(function BlockRow({ block, selected, live, actions 
   };
 
   return (
-    <article className={styles.block} data-selected={selected} data-status={block.status.kind} data-block={block.id} onMouseDown={() => actions.select(block.id)}>
+    <article className={styles.block} data-selected={selected} data-status={block.status.kind} data-block={block.id} onMouseDown={(event) => {
+        const multi = event.shiftKey || event.ctrlKey;
+        if (multi) event.preventDefault();
+        actions.select(block.id, event.shiftKey ? "range" : event.ctrlKey ? "toggle" : "replace");
+      }}>
       <header className={styles.blockHead}>
         <span className={`${styles.glyph} ${g.className}`} title={g.label} aria-label={g.label}>
           {g.icon}
@@ -77,7 +81,7 @@ export const BlockRow = memo(function BlockRow({ block, selected, live, actions 
             <button type="button" role="menuitem" onClick={act(() => actions.copy(block.id, "output"))}>Copiar saída</button>
             <button type="button" role="menuitem" onClick={act(() => actions.copy(block.id, "commandAndOutput"))}>Copiar comando e saída</button>
             <hr />
-            <button type="button" role="menuitem" onClick={act(() => actions.rerun(block.id))}>Executar de novo</button>
+            <button type="button" role="menuitem" onClick={act(() => actions.rerun(block.id))}>Colar de novo</button>
             <hr />
             <button type="button" role="menuitem" onClick={act(() => actions.scrollTo(block.id, "top"))}>Ir para o topo do bloco</button>
             <button type="button" role="menuitem" onClick={act(() => actions.scrollTo(block.id, "end"))}>Ir para o fim do bloco</button>

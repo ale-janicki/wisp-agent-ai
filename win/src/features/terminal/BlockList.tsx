@@ -29,7 +29,7 @@ export function BlockList({ session, onNotice, findQuery, findIndex }: Props) {
         follows.current = false;
         scroller.current.scrollTop = where === "top" ? node.offsetTop : node.offsetTop + node.offsetHeight - scroller.current.clientHeight;
       },
-      select: (id: number) => session.selectBlock(id),
+      select: (id: number, how) => session.selectBlock(id, how),
     }),
     [session, onNotice],
   );
@@ -64,6 +64,7 @@ export function BlockList({ session, onNotice, findQuery, findIndex }: Props) {
   }, [matches, findIndex]);
 
   const { blocks, live } = session;
+  const selectedIds = session.selectedIds;
   return (
     <div className={styles.blocks} ref={scroller} onScroll={onScroll} data-testid="blocks">
       {blocks.blocks.map((block) => (
@@ -71,7 +72,7 @@ export function BlockList({ session, onNotice, findQuery, findIndex }: Props) {
           key={block.id}
           block={block}
           rev={block.rev}
-          selected={session.selectedBlockId === block.id}
+          selected={selectedIds.has(block.id)}
           live={live && live.id === block.id ? live : null}
           actions={actions}
         />

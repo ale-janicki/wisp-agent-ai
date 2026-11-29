@@ -35,7 +35,6 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
   const [focusKey, setFocusKey] = useState(0);
   const engine = session.engine;
   const grid = session.mode.kind === "grid";
-  const running = session.isCommandRunning;
   const note = endedNote(session);
   const finished = [...session.blocks.blocks].reverse().find((b) => b.status.kind !== "running")?.id ?? null;
   void version;
@@ -66,9 +65,10 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
 
   useEffect(() => {
     if (!focused) return;
-    if (grid || running) engine.focus?.();
+    // A running block command keeps the editor focused: it forwards the keys to the program.
+    if (grid) engine.focus?.();
     else setFocusKey((k) => k + 1);
-  }, [focused, grid, running, engine]);
+  }, [focused, grid, engine]);
 
   useEffect(() => {
     if (!notice) return;
@@ -98,8 +98,14 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
       onPointerDownCapture={(event) => {
         onFocus();
         if ((event.target as HTMLElement).closest('[role="search"]')) return;
-        if (!grid && !running) setFocusKey((k) => k + 1);
+        if (!grid) setFocusKey((k) => k + 1);
         else engine.focus?.();
+      }}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "F3" || !findOpen || event.ctrlKey || event.altKey || event.metaKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        step(event.shiftKey ? -1 : 1);
       }}
     >
       {findOpen && (

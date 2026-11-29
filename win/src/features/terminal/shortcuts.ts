@@ -19,11 +19,15 @@ export type Shortcut =
   | { type: "toggleTabs" }
   | { type: "find" }
   | { type: "toggleGrid" }
+  | { type: "jumpBlock"; offset: 1 | -1 }
   | { type: "copy"; what: "command" | "output" };
 
 const ARROWS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
 
-export function shortcutFor(e: KeyLike): Shortcut | null {
+/** fullScreen: a program owns the keys (vim, htop, less, or any running command), so plain Ctrl+letter and Ctrl+arrow belong to it. */
+export type ShortcutContext = { fullScreen?: boolean };
+
+export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut | null {
   if (e.metaKey) return null;
   const { ctrlKey: ctrl, shiftKey: shift, altKey: alt } = e;
   const letter = e.key.length === 1 ? e.key.toLowerCase() : "";
@@ -36,6 +40,11 @@ export function shortcutFor(e: KeyLike): Shortcut | null {
   if (!shift && !alt) {
     if (e.key === "Tab") return { type: "adjacentTab", offset: 1 };
     if (/^[1-9]$/.test(e.key)) return e.key === "9" ? { type: "lastTab" } : { type: "selectTab", index: Number(e.key) - 1 };
+    if (context.fullScreen) return null;
+    if (e.key === "ArrowUp") return { type: "jumpBlock", offset: -1 };
+    if (e.key === "ArrowDown") return { type: "jumpBlock", offset: 1 };
+    if (letter === "t") return { type: "newTab" };
+    if (letter === "w") return { type: "closePane" };
     return null;
   }
   if (shift && !alt) {
@@ -46,6 +55,7 @@ export function shortcutFor(e: KeyLike): Shortcut | null {
     switch (letter) {
       case "t": return { type: "newTab" };
       case "w": return { type: "closePane" };
+      case "r": return { type: "rename" };
       case "d": return { type: "split", axis: "horizontal" };
       case "b": return { type: "toggleTabs" };
       case "f": return { type: "find" };

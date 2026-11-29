@@ -27,6 +27,7 @@ export function runShortcut(store: TerminalStore, shortcut: Shortcut, ui: { togg
     case "find": ui.toggleFind(); return true;
     case "toggleGrid": workspace.selected?.toggleGrid(); return workspace.selected !== undefined;
     case "copy": return copySelection(store, shortcut.what);
+    case "jumpBlock": return jumpBlock(store, shortcut.offset);
   }
 }
 
@@ -38,9 +39,22 @@ function copySelection(store: TerminalStore, what: "command" | "output"): boolea
     void navigator.clipboard.writeText(text);
     return true;
   }
-  const block = session.blocks.block(session.selectedBlockId);
-  if (!block) return false;
-  void navigator.clipboard.writeText(blockText(block, what));
+  const chosen = session.blocks.blocks.filter((b) => session.selectedIds.has(b.id));
+  if (chosen.length === 0) return false;
+  void navigator.clipboard.writeText(chosen.map((b) => blockText(b, what)).join("\n\n"));
+  return true;
+}
+
+function jumpBlock(store: TerminalStore, offset: 1 | -1): boolean {
+  const session = store.workspace.selected;
+  if (!session || session.mode.kind === "grid") return false;
+  const ids = session.blocks.blocks.map((b) => b.id);
+  if (ids.length === 0) return false;
+  const at = session.selectedBlockId === null ? -1 : ids.indexOf(session.selectedBlockId);
+  const target = at < 0 ? (offset < 0 ? ids.length - 1 : 0) : Math.min(ids.length - 1, Math.max(0, at + offset));
+  const id = ids[target]!;
+  session.selectBlock(id);
+  document.querySelector(`[data-focused="true"] [data-block="${id}"]`)?.scrollIntoView?.({ block: "nearest" });
   return true;
 }
 
@@ -61,7 +75,7 @@ export function TerminalView({ store }: { store: TerminalStore }) {
   const toggleFind = useCallback(() => setFinding((was) => (was === null ? (workspace.selectedId ?? null) : null)), [workspace]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const shortcut = shortcutFor(event.nativeEvent);
+    const shortcut = shortcutFor(event.nativeEvent, { fullScreen: workspace.selected !== undefined && (workspace.selected.mode.kind === "grid" || workspace.selected.isCommandRunning) });
     if (!shortcut) return;
     if (runShortcut(store, shortcut, { toggleTabs, toggleFind })) {
       event.preventDefault();
@@ -70,7 +84,7 @@ export function TerminalView({ store }: { store: TerminalStore }) {
   };
 
   return (
-    <div className={styles.terminal} onKeyDownCapture={onKeyDown}>
+    <div className={styles.terminal} data-terminal onKeyDownCapture={onKeyDown}>
       <TabsColumn store={store} collapsed={collapsed} onToggle={toggleTabs} onShellChange={() => redraw((n) => n + 1)} />
       <section className={styles.content} aria-label="Terminal">
         {tab ? (
