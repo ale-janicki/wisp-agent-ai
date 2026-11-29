@@ -9,6 +9,10 @@ Entries are in descending chronological order (newest first).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-29
+
+- Version 0.6.1 (build 20).
+
 ### Added
 
 - Tapping Control twice quickly (⌃⌃) opens and closes the notch panel, like ⌥Space; in window mode it brings the window forward. Any other key, modifier, click or scroll in between cancels it, and so does holding Control. From another app it needs the Accessibility permission.
@@ -17,7 +21,7 @@ Entries are in descending chronological order (newest first).
 ### Changed
 
 - Terminal: a new tab (⌘T, "Nova aba") and the first tab at launch start in `~`. Splits (⌘D, ⇧⌘D) still open in the folder of the focused pane, and a reopened tab (⇧⌘T) returns to its folder.
-- Terminal: `exit` closes the pane instead of leaving "Sessão encerrada" with a Reabrir button; the last pane closes its tab and ⇧⌘T brings it back. A shell that fails to start still shows its error bar.
+- Terminal: `exit` closes the pane instead of leaving "Sessão encerrada" with a Reabrir button; the last pane closes its tab and ⇧⌘T brings it back. A shell that cannot be launched still shows its error bar; a shell that starts and then exits on its own (for example a `.zshrc` that runs `exit`) closes its pane too.
 - Notch panel: the "Abrir em janela" button sits inside the sidebar column, aligned with the menu rows, instead of spilling past its edge.
 
 ### Fixed
