@@ -360,3 +360,18 @@ def test_state_no_longer_carries_brain_sync_and_the_route_is_gone(client, env):
     (config / "wisp.json").write_text(json.dumps({"version": 1, "brain": str(home / "nope")}))
     assert "brain_sync" not in get(client, "/state").json()
     assert post(client, "/brain/sync", on=True).status_code in (404, 405)
+
+
+def test_pinned_conversations_keep_their_order_and_drop_junk(client, env):
+    assert get(client, "/pins").json() == {"pins": []}
+    answer = client.put("/api/settings/pins", headers=AUTH, json={"pins": ["b", "a", "b", 3, ""]}).json()
+    assert answer == {"pins": ["b", "a"]}
+    assert get(client, "/pins").json() == answer
+    assert client.put("/api/settings/pins", headers=AUTH, json={"pins": "nope"}).json() == {"pins": []}
+
+
+def test_pinned_conversations_are_capped(client, env):
+    ids = [f"id{n}" for n in range(300)]
+    answer = client.put("/api/settings/pins", headers=AUTH, json={"pins": ["x" * 201, *ids]}).json()
+    assert answer["pins"] == ids[:200]
+    assert get(client, "/pins").json() == answer

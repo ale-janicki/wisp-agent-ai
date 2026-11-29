@@ -26,6 +26,16 @@ export async function quit(): Promise<void> {
   if (inTauri()) await invoke("quit_app");
 }
 
+/** Opens a web link in the default browser, or a local file with its default app (programs are only revealed). */
+export async function openTarget(target: string): Promise<void> {
+  if (inTauri()) await invoke("open_target", { target });
+}
+
+/** Shows a local file selected in Explorer. */
+export async function revealPath(path: string): Promise<void> {
+  if (inTauri()) await invoke("reveal_path", { path });
+}
+
 export function readSidecar(): Promise<SidecarState> {
   return invoke<SidecarState>("sidecar_info");
 }

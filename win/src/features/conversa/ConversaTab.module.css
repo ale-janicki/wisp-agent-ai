@@ -63,6 +63,9 @@
   margin: 0 var(--space-l) var(--space-s);
   padding: 6px var(--space-m);
   border-radius: var(--radius-bubble);
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
   background: rgba(242, 85, 90, 0.1);
   color: var(--text-secondary);
   font-size: 11px;
@@ -70,4 +73,18 @@
 }
 .permission {
   padding: 0 var(--space-l) var(--space-s);
+}
+.reason {
+  flex: 1;
+  min-width: 0;
+}
+.retry {
+  flex: none;
+  height: 24px;
+  padding: 0 var(--space-m);
+  border: 0;
+  border-radius: 12px;
+  background: var(--error);
+  color: #fff;
+  font: var(--type-caption);
 }

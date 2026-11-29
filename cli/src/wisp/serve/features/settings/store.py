@@ -10,6 +10,8 @@ from wisp.serve.store import data_dir
 
 CHOICES = ("default", "auto", "bypassPermissions")
 MODE_CHOICE = {"default": "default", "manual": "default", "auto": "auto", "bypassPermissions": "bypassPermissions"}
+MAX_PINS = 200
+MAX_PIN_LENGTH = 200
 NOTICE_KINDS = ("reply", "telegram", "reminder", "update", "approval", "meeting", "invite")
 NOTICE_DEFAULTS = {**dict.fromkeys(NOTICE_KINDS, True), "doNotDisturb": False}
 
@@ -129,6 +131,22 @@ def set_notices(patch: dict) -> dict:
     current.update({key: value for key, value in patch.items() if key in NOTICE_DEFAULTS and isinstance(value, bool)})
     write_settings({"notices": current})
     return current
+
+
+def pinned_conversations() -> list[str]:
+    saved = read_settings().get("pinnedConversations")
+    return [k for k in saved if isinstance(k, str)] if isinstance(saved, list) else []
+
+
+def set_pinned_conversations(keys: object) -> list[str]:
+    clean: list[str] = []
+    for key in keys if isinstance(keys, list) else []:
+        if isinstance(key, str) and 0 < len(key) <= MAX_PIN_LENGTH and key not in clean:
+            clean.append(key)
+        if len(clean) >= MAX_PINS:
+            break
+    write_settings({"pinnedConversations": clean})
+    return clean
 
 
 def setup_finished() -> bool:

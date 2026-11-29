@@ -150,3 +150,45 @@
   color: var(--text-tertiary);
   font-size: 11px;
 }
+.lifted {
+  opacity: 0.5;
+}
+.pin {
+  flex: none;
+  display: inline-flex;
+  color: var(--text-tertiary);
+}
+.confirm {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: 6px 0;
+}
+.ask {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.confirmYes,
+.confirmNo {
+  flex: none;
+  height: 22px;
+  padding: 0 var(--space-s);
+  border: 0;
+  border-radius: 11px;
+  font-size: 11px;
+}
+.confirmYes {
+  background: var(--error);
+  color: #fff;
+}
+.confirmNo {
+  background: var(--surface-hi);
+  color: var(--text-secondary);
+}

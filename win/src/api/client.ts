@@ -101,5 +101,7 @@ export function createClient(info: SidecarInfo, fetchImpl: typeof fetch = (...a)
     engines: () => call<EngineOverview>("GET", "/engines"),
     setEngine: (engine: EngineId) => call<{ active: EngineId }>("PUT", "/engines/active", { engine }),
     usage: () => call<UsageWindows>("GET", "/usage"),
+    pins: async () => (await call<{ pins: string[] }>("GET", "/api/settings/pins")).pins,
+    setPins: async (pins: string[]) => (await call<{ pins: string[] }>("PUT", "/api/settings/pins", { pins })).pins,
   };
 }

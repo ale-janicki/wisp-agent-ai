@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Block, Message } from "../../api/types";
 import { attachmentsOf, summarize } from "../../state/attachments";
-import { collectTools, liveOnlyTools } from "../../state/chat";
 import { Markdown } from "../../components/Markdown";
 import { AttachmentStack, type LoadImage } from "./AttachmentViews";
-import { ToolBlock } from "./ToolBlock";
+import { ToolsGroup } from "./ToolBlock";
+import { buildRows } from "./rows";
 import styles from "./Transcript.module.css";
 
 type Props = {
@@ -18,22 +18,26 @@ type Props = {
 const noImage: LoadImage = () => Promise.reject(new Error("no image loader"));
 
 export function Transcript({ messages, streaming, liveTools, notes = [], loadImage = noImage }: Props) {
-  const tools = collectTools(messages, liveTools);
-  const extra = liveOnlyTools(messages, liveTools);
+  const rows = useMemo(() => buildRows(messages, liveTools), [messages, liveTools]);
   const end = useRef<HTMLDivElement>(null);
+  const toolCount = rows.reduce((n, r) => n + (r.kind === "tools" ? r.entries.length : 0), 0);
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "end" });
-  }, [messages.length, streaming, extra.length, notes.length]);
+  }, [messages.length, streaming, toolCount, notes.length]);
 
   return (
     <div className={styles.transcript} role="log">
-      {messages.map((m, i) => (
-        <MessageRow key={i} message={m} tools={tools} loadImage={loadImage} />
-      ))}
-      {extra.map((b) => {
-        const entry = tools.get(b.id);
-        return entry ? <ToolBlock key={b.id} entry={entry} /> : null;
+      {rows.map((row) => {
+        if (row.kind === "tools") return <ToolsGroup key={row.key} entries={row.entries} />;
+        if (row.kind === "text") {
+          return (
+            <div key={row.key} className={styles.assistant}>
+              <Markdown text={row.text} />
+            </div>
+          );
+        }
+        return <UserRow key={row.key} message={row.message} loadImage={loadImage} />;
       })}
       {streaming && (
         <div className={styles.assistant}>
@@ -50,38 +54,16 @@ export function Transcript({ messages, streaming, liveTools, notes = [], loadIma
   );
 }
 
-function MessageRow({
-  message,
-  tools,
-  loadImage,
-}: {
-  message: Message;
-  tools: ReturnType<typeof collectTools>;
-  loadImage: LoadImage;
-}) {
-  if (message.role === "user") {
-    const text = message.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
-    if (!text) return null;
-    const attached = attachmentsOf(text);
-    if (!attached) return <div className={styles.user}>{text}</div>;
-    if (attached.items.length === 0) return <div className={styles.user}>{summarize(attached)}</div>;
-    return (
-      <div className={styles.attached}>
-        <AttachmentStack attachments={attached} loadImage={loadImage} />
-        {attached.caption && <div className={styles.user}>{attached.caption}</div>}
-      </div>
-    );
-  }
+function UserRow({ message, loadImage }: { message: Message; loadImage: LoadImage }) {
+  const text = message.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
+  if (!text) return null;
+  const attached = attachmentsOf(text);
+  if (!attached) return <div className={styles.user}>{text}</div>;
+  if (attached.items.length === 0) return <div className={styles.user}>{summarize(attached)}</div>;
   return (
-    <div className={styles.assistant}>
-      {message.blocks.map((b, i) => {
-        if (b.type === "text") return <Markdown key={i} text={b.text} />;
-        if (b.type === "tool_use") {
-          const entry = tools.get(b.id);
-          return entry ? <ToolBlock key={b.id} entry={entry} /> : null;
-        }
-        return null;
-      })}
+    <div className={styles.attached}>
+      <AttachmentStack attachments={attached} loadImage={loadImage} />
+      {attached.caption && <div className={styles.user}>{attached.caption}</div>}
     </div>
   );
 }

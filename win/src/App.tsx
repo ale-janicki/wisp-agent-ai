@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createFeatureApi } from "./api/feature";
+import type { ServerEvent } from "./api/types";
 import { Pill, type PillTone } from "./components/Pill";
+import { NOTICE_MS, allows, noticeFor, offer, type Notice, type NoticeSettings } from "./notices";
 import { PanelShell } from "./shell/PanelShell";
+import { SELECTED_KEY } from "./shell/useSelectedFeature";
 import { listenShell, quit, readSidecar, setMode, type ShellMode, type SidecarState } from "./shell/bridge";
 import type { ChatDeps } from "./state/useChat";
 import { WispSession } from "./WispSession";
@@ -15,11 +19,15 @@ export function App({ deps }: { deps?: ChatDeps }) {
   const [draft, setDraft] = useState("");
   const [pendingPermission, setPendingPermission] = useState(false);
   const [thinking, setThinking] = useState(false);
+  const [notices, setNotices] = useState<Notice[]>([]);
 
   const open = useRef<ReturnType<typeof setTimeout> | null>(null);
   const close = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const sidecarRef = useRef(sidecar);
+  sidecarRef.current = sidecar;
+  const titles = useRef(new Map<string, string>());
   const blockedRef = useRef(false);
   blockedRef.current = draft.trim() !== "" || pendingPermission;
 
@@ -27,6 +35,36 @@ export function App({ deps }: { deps?: ChatDeps }) {
     setPendingPermission(s.pendingPermission);
     setThinking(s.thinking);
   }, []);
+
+  const fetchImpl = deps?.fetchImpl;
+
+  // A reply or an approval that arrives while only the pill is showing becomes a notice, if Ajustes lets it.
+  const onServerEvent = useCallback(
+    (event: ServerEvent) => {
+      if (event.type === "title") titles.current.set(event.conversation_id, event.title);
+      const notice = modeRef.current === "pill" ? noticeFor(event, (id) => titles.current.get(id)) : null;
+      const side = sidecarRef.current;
+      if (!notice || side.status !== "ready") return;
+      void createFeatureApi({ port: side.port, token: side.token }, "settings", fetchImpl)
+        .get<{ notices: NoticeSettings }>("/state")
+        .then(
+          (state) => state.notices,
+          () => null,
+        )
+        .then((settings) => {
+          if (settings && !allows(settings, notice.kind)) return;
+          if (modeRef.current === "pill") setNotices((queue) => offer(queue, notice));
+        });
+    },
+    [fetchImpl],
+  );
+
+  const shown = notices[0];
+  useEffect(() => {
+    if (!shown) return;
+    const timer = setTimeout(() => setNotices((queue) => queue.slice(1)), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
 
   const clearTimers = () => {
     if (open.current) clearTimeout(open.current);
@@ -36,6 +74,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
 
   const show = useCallback((next: ShellMode, byHover: boolean) => {
     clearTimers();
+    if (next !== "pill") setNotices([]);
     setFocusComposer(next === "panel" && !byHover);
     setModeState(next);
     void setMode(next, next !== "pill" && !byHover);
@@ -114,13 +153,14 @@ export function App({ deps }: { deps?: ChatDeps }) {
   const chatStatus = (s: { error: string | null }, busy: boolean) =>
     s.error ? ({ label: "Erro", tone: "error" } as const) : busy ? ({ label: "Pensando…", tone: "busy" } as const) : ({ label: "Pronto", tone: "ok" } as const);
 
-  const tone: PillTone = pendingPermission ? "attention" : thinking ? "busy" : "idle";
-  const label = pendingPermission ? "Esperando tua aprovação" : thinking ? "Pensando…" : "Wisp";
+  const tone: PillTone = shown || pendingPermission ? "attention" : thinking ? "busy" : "idle";
+  const noticeText = shown ? `${shown.title} · ${shown.preview}` : undefined;
+  const label = noticeText ?? (pendingPermission ? "Esperando tua aprovação" : thinking ? "Pensando…" : "Wisp");
 
   return (
     <WispSession
       info={info}
-      deps={deps}
+      deps={{ ...deps, onServerEvent }}
       onSummary={onSummary}
     >
       {(session, bus) =>
@@ -145,10 +185,19 @@ export function App({ deps }: { deps?: ChatDeps }) {
           <Pill
             label={label}
             tone={tone}
+            hint={noticeText}
             onMouseEnter={pillEnter}
             onMouseLeave={pillLeave}
             onDragStart={clearTimers}
-            onClick={() => show("panel", false)}
+            onClick={() => {
+              if (shown?.conversationId) {
+                try {
+                  localStorage.setItem(SELECTED_KEY, "conversa");
+                } catch {}
+                void session.open(shown.conversationId);
+              }
+              show("panel", false);
+            }}
           />
         )
       }

@@ -44,6 +44,7 @@ export type ChatState = {
   engines: EngineOverview | null;
   pending: StagedFile[];
   attachNotice: string | null;
+  pins: string[];
 };
 
 export const initialChat: ChatState = {
@@ -63,6 +64,7 @@ export const initialChat: ChatState = {
   engines: null,
   pending: [],
   attachNotice: null,
+  pins: [],
 };
 
 export type ChatAction =
@@ -75,6 +77,8 @@ export type ChatAction =
   | { type: "renamed"; id: string; title: string }
   | { type: "removed"; id: string }
   | { type: "reopened"; id: string }
+  | { type: "pins"; pins: string[] }
+  | { type: "retried" }
   | { type: "engines"; engines: EngineOverview }
   | { type: "usage"; usage: UsageWindows }
   | { type: "attached"; files: StagedFile[]; notice: string | null }
@@ -119,6 +123,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "removed":
       return {
         ...state,
+        pins: state.pins.filter((id) => id !== action.id),
         conversations: state.conversations.filter((c) => c.id !== action.id),
         permissions: state.permissions.filter((p) => p.conversationId !== action.id),
         unseen: state.unseen.filter((id) => id !== action.id),
@@ -131,6 +136,14 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ...state,
         closed: action.id === state.currentId ? false : state.closed,
         conversations: state.conversations.map((c) => (c.id === action.id ? { ...c, closed: false } : c)),
+      };
+    case "pins":
+      return { ...state, pins: action.pins };
+    case "retried":
+      return {
+        ...state,
+        error: null,
+        status: state.currentId ? { ...state.status, [state.currentId]: "idle" } : state.status,
       };
     case "engines":
       return { ...state, engines: action.engines };
@@ -218,6 +231,20 @@ function applyEvent(state: ChatState, event: ServerEvent): ChatState {
     case "usage":
       return { ...state, usage: { five_hour: event.five_hour, seven_day: event.seven_day } };
   }
+}
+
+export const togglePinned = (pins: string[], id: string): string[] =>
+  pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id];
+
+/** Moves a pinned conversation `delta` places inside the pinned block; anything else is left alone. */
+export function movePinned(pins: string[], id: string, delta: number): string[] {
+  const from = pins.indexOf(id);
+  if (from < 0) return pins;
+  const to = Math.min(Math.max(from + delta, 0), pins.length - 1);
+  if (to === from) return pins;
+  const next = pins.filter((p) => p !== id);
+  next.splice(to, 0, id);
+  return next;
 }
 
 export type ToolEntry = { use: ToolUseBlock; result?: ToolResultBlock };

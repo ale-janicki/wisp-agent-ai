@@ -43,6 +43,21 @@ export function PanelShell({ value, windowed, onToggleWindow, status, onMouseEnt
     select(id);
   };
 
+  const { newConversation } = value.session;
+  const hasConversa = registry.some((f) => f.id === "conversa");
+  useEffect(() => {
+    if (!hasConversa) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "n") return;
+      if (e.target instanceof Element && e.target.closest("[data-terminal]") !== null) return;
+      e.preventDefault();
+      newConversation();
+      select("conversa");
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [hasConversa, newConversation, select]);
+
   const Content = current.Component;
   return (
     <ShellContext.Provider value={{ ...value, navigate: onSelect }}>

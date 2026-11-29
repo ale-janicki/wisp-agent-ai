@@ -14,11 +14,13 @@ type Props = {
   onMouseLeave: () => void;
   onDragStart: () => void;
   onClick: () => void;
+  /** Full text of what the label shows when it is cut short, e.g. a notice. */
+  hint?: string;
 };
 
 type Press = { startX: number; grab: number; active: boolean; frame: number | null };
 
-export function Pill({ label, tone, onMouseEnter, onMouseLeave, onDragStart, onClick }: Props) {
+export function Pill({ label, tone, hint, onMouseEnter, onMouseLeave, onDragStart, onClick }: Props) {
   const press = useRef<Press | null>(null);
   const dragged = useRef(false);
   const [dragging, setDragging] = useState(false);
@@ -89,7 +91,7 @@ export function Pill({ label, tone, onMouseEnter, onMouseLeave, onDragStart, onC
       type="button"
       className={dragging ? `${styles.pill} ${styles.dragging}` : styles.pill}
       aria-label={label}
-      title="Arraste para mover"
+      title={hint ?? "Arraste para mover"}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onPointerDown={onPointerDown}

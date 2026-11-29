@@ -295,6 +295,14 @@ async def post_notices(request: Request) -> Response:
     return JSONResponse(await off_loop(store.set_notices, await body(request)))
 
 
+async def get_pins(request: Request) -> Response:
+    return JSONResponse({"pins": await off_loop(store.pinned_conversations)})
+
+
+async def put_pins(request: Request) -> Response:
+    return JSONResponse({"pins": await off_loop(store.set_pinned_conversations, (await body(request)).get("pins"))})
+
+
 async def get_routines(request: Request) -> Response:
     return JSONResponse(await off_loop(automations.routines))
 
@@ -367,6 +375,8 @@ routes = [
     Route("/setup/login", post_login, methods=["POST"]),
     Route("/setup/{step}", post_setup_step, methods=["POST"]),
     Route("/notices", post_notices, methods=["POST"]),
+    Route("/pins", get_pins, methods=["GET"]),
+    Route("/pins", put_pins, methods=["PUT"]),
     Route("/routines", get_routines, methods=["GET"]),
     Route("/routines/toggle", post_routine_toggle, methods=["POST"]),
     Route("/routines/log", get_routine_log, methods=["GET"]),

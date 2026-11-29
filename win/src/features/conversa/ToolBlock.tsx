@@ -34,3 +34,25 @@ export function ToolBlock({ entry }: { entry: ToolEntry }) {
     </div>
   );
 }
+
+/** One collapsible line for a whole run of tool calls, like the Mac's "ferramentas · N". */
+export function ToolsGroup({ entries }: { entries: ToolEntry[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={styles.group}>
+      <button type="button" className={styles.groupHead} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>ferramentas · {entries.length}</span>
+        <span className={`${styles.chevron} ${open ? styles.open : ""}`} aria-hidden>
+          <ChevronRightIcon size={10} />
+        </span>
+      </button>
+      {open && (
+        <div className={styles.groupBody}>
+          {entries.map((entry) => (
+            <ToolBlock key={entry.use.id} entry={entry} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

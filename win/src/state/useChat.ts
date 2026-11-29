@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { createClient } from "../api/client";
 import { connectEvents } from "../api/events";
-import type { EngineId, FeatureEvent, SidecarInfo } from "../api/types";
+import type { EngineId, FeatureEvent, ServerEvent, SidecarInfo } from "../api/types";
 import { composeAttachments } from "./attachments";
-import { ATTACHMENT_LIMIT, chatReducer, initialChat } from "./chat";
+import { ATTACHMENT_LIMIT, chatReducer, initialChat, movePinned, togglePinned } from "./chat";
 
 export type ChatDeps = {
   fetchImpl?: typeof fetch;
   createSource?: (url: string) => EventSource;
   onFeatureEvent?: (event: FeatureEvent) => void;
+  /** Every chat event as it arrives, for things that live outside the chat state (the pill's notices). */
+  onServerEvent?: (event: ServerEvent) => void;
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -21,6 +23,8 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
   currentRef.current = state.currentId;
   const pendingRef = useRef(state.pending);
   pendingRef.current = state.pending;
+  const pinsRef = useRef(state.pins);
+  pinsRef.current = state.pins;
   const images = useRef(new Map<string, Promise<string>>());
 
   const guard = useCallback(async (work: () => Promise<void>) => {
@@ -31,14 +35,89 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
     }
   }, []);
 
+  const wantedPins = useRef<string[] | null>(null);
+  const sentPins = useRef<string[] | null>(null);
+  const flushing = useRef(false);
+  const knownIds = useRef<Set<string> | null>(null);
+  const pinsLoaded = useRef(false);
+
+  // One PUT at a time; whatever was asked for last is sent after the one in flight, and a failure
+  // only reloads the server's list when nothing newer was asked for in the meantime.
+  const flushPins = useCallback(async () => {
+    if (flushing.current) return;
+    flushing.current = true;
+    try {
+      while (wantedPins.current && wantedPins.current.join("\n") !== (sentPins.current ?? []).join("\n")) {
+        const batch = wantedPins.current;
+        try {
+          await client.setPins(batch);
+          sentPins.current = batch;
+        } catch (e) {
+          dispatch({ type: "failed", message: message(e) });
+          if (wantedPins.current === batch) {
+            wantedPins.current = null;
+            const server = await client.pins().catch(() => null);
+            if (server && wantedPins.current === null) {
+              sentPins.current = server;
+              pinsRef.current = server;
+              dispatch({ type: "pins", pins: server });
+            }
+          }
+        }
+      }
+      wantedPins.current = null;
+    } finally {
+      flushing.current = false;
+    }
+  }, [client]);
+
+  const savePins = useCallback(
+    (pins: string[]) => {
+      pinsRef.current = pins;
+      wantedPins.current = pins;
+      dispatch({ type: "pins", pins });
+      void flushPins();
+    },
+    [flushPins],
+  );
+
+  const pruneStalePins = useCallback(() => {
+    const ids = knownIds.current;
+    if (!ids || !pinsLoaded.current) return;
+    const kept = pinsRef.current.filter((id) => ids.has(id));
+    if (kept.length !== pinsRef.current.length) savePins(kept);
+  }, [savePins]);
+
   const refreshList = useCallback(
-    () => guard(async () => dispatch({ type: "list", items: await client.listConversations() })),
-    [client, guard],
+    () =>
+      guard(async () => {
+        const items = await client.listConversations();
+        knownIds.current = new Set(items.map((c) => c.id));
+        dispatch({ type: "list", items });
+        pruneStalePins();
+      }),
+    [client, guard, pruneStalePins],
   );
 
   const open = useCallback(
     (id: string) => guard(async () => dispatch({ type: "opened", conversation: await client.getConversation(id) })),
     [client, guard],
+  );
+
+  const refreshPins = useCallback(
+    () =>
+      client.pins().then(
+        (pins) => {
+          if (flushing.current || wantedPins.current) return;
+          pinsLoaded.current = true;
+          sentPins.current = pins;
+          pinsRef.current = pins;
+          dispatch({ type: "pins", pins });
+          pruneStalePins();
+        },
+        () => undefined,
+      ),
+    [client, pruneStalePins],
   );
 
   const refreshUsage = useCallback(
@@ -54,6 +133,7 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
         onFeatureEvent: deps.onFeatureEvent,
         onEvent: (event) => {
           dispatch({ type: "event", event });
+          deps.onServerEvent?.(event);
           if (event.type === "status" && event.state === "idle") {
             void refreshList();
             if (event.conversation_id === currentRef.current) void open(event.conversation_id);
@@ -62,10 +142,11 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
         onOpen: () => {
           void refreshList();
           void refreshUsage();
+          void refreshPins();
           if (currentRef.current) void open(currentRef.current);
         },
       }),
-    [info, deps.createSource, deps.onFeatureEvent, refreshList, refreshUsage, open],
+    [info, deps.createSource, deps.onFeatureEvent, deps.onServerEvent, refreshList, refreshUsage, refreshPins, open],
   );
 
   const send = useCallback(
@@ -118,8 +199,9 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
       guard(async () => {
         await client.deleteConversation(id);
         dispatch({ type: "removed", id });
+        if (pinsRef.current.includes(id)) savePins(pinsRef.current.filter((p) => p !== id));
       }),
-    [client, guard],
+    [client, guard, savePins],
   );
 
   const reopen = useCallback(
@@ -130,6 +212,16 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
       }),
     [client, guard],
   );
+
+  const togglePin = useCallback((id: string) => savePins(togglePinned(pinsRef.current, id)), [savePins]);
+
+  const movePin = useCallback((id: string, delta: number) => savePins(movePinned(pinsRef.current, id, delta)), [savePins]);
+
+  /** "Retomar": drops the failed state so the next message starts a fresh run, then re-reads the conversation. */
+  const retry = useCallback(() => {
+    dispatch({ type: "retried" });
+    if (currentRef.current) void open(currentRef.current);
+  }, [open]);
 
   const room = () => ATTACHMENT_LIMIT - pendingRef.current.length;
 
@@ -210,6 +302,9 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
     rename,
     remove,
     reopen,
+    retry,
+    togglePin,
+    movePin,
     attachPaths,
     attachFiles,
     detach,

@@ -56,6 +56,7 @@ describe("Conversa against a fake sidecar", () => {
     expect(screen.getByText("listar").tagName).toBe("STRONG");
 
     expect(screen.queryByText("a.txt")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "ferramentas · 1" }));
     await userEvent.click(screen.getByRole("button", { name: /Bash/ }));
     expect(screen.getByText("a.txt")).toBeInTheDocument();
 
@@ -136,6 +137,8 @@ describe("Conversa list column", () => {
     await screen.findByText("Receita de bolo");
 
     await userEvent.click(screen.getByRole("button", { name: "Apagar conversa Receita de bolo" }));
+    expect(screen.getByText("Apagar «Receita de bolo»?")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Apagar" }));
     await waitFor(() => expect(screen.queryByText("Receita de bolo")).not.toBeInTheDocument());
     expect(calls.some((c) => c.method === "DELETE" && c.path === "/conversations/c2")).toBe(true);
 

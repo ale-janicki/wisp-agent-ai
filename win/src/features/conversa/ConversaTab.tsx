@@ -33,10 +33,13 @@ export function ConversaTab() {
         currentId={chat.currentId}
         status={chat.status}
         attention={attention}
+        pins={chat.pins}
         onOpen={(id) => void session.open(id)}
         onNew={session.newConversation}
         onDelete={(id) => void session.remove(id)}
         onRename={(id, title) => void session.rename(id, title)}
+        onTogglePin={session.togglePin}
+        onMovePin={session.movePin}
       />
       <section className={styles.chat}>
         <header className={styles.header}>
@@ -59,7 +62,10 @@ export function ConversaTab() {
         )}
         {chat.error && (
           <div className={styles.error} role="alert">
-            {chat.error}
+            <span className={styles.reason}>{chat.error}</span>
+            <button type="button" className={styles.retry} onClick={session.retry}>
+              Retomar
+            </button>
           </div>
         )}
         {request && (

@@ -1,5 +1,6 @@
 mod autostart;
 mod logging;
+mod opener;
 mod recording;
 mod shell;
 mod sidecar;
@@ -82,6 +83,8 @@ pub fn run() {
             autostart::autostart_status,
             autostart::autostart_set,
             recording::set_recording,
+            opener::open_target,
+            opener::reveal_path,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

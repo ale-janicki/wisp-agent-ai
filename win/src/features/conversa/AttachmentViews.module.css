@@ -95,3 +95,6 @@
 .remove:hover {
   background: var(--highlight);
 }
+.clickable {
+  cursor: pointer;
+}
