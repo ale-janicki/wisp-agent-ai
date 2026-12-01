@@ -9,6 +9,11 @@ Entries are in descending chronological order (newest first).
 
 ## [Unreleased]
 
+### Fixed
+
+- Setup: with `~/.claude` managed outside Wisp, the engine step stopped at "Harness gerenciado fora do Wisp." and "Tentar de novo" could never pass it. The wizard now treats a managed harness as done, the same way Ajustes > Modelo already did.
+- Setup: with an existing `~/.codex` whose `AGENTS.md` is a symlink (a shared rules file), choosing Claude or the local engine stopped at "O Codex não sincronizou.". A Codex sync failure only blocks when Codex is the active engine; otherwise it is reported as `codex: "unsynced"` with the reason in the details, and the Codex files stay untouched.
+
 ## [0.6.1] - 2026-11-29
 
 - Version 0.6.1 (build 20).

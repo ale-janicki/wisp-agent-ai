@@ -221,6 +221,36 @@ def test_config_set_engine_managed_elsewhere_codex_failure_is_failed(fake_home, 
     assert "o Codex não sincronizou" in out["summary"]
 
 
+def test_config_set_engine_managed_elsewhere_codex_failure_does_not_block_another_engine(fake_home, monkeypatch, capsys):
+    from wisp import cli
+    from wisp.setup.codex import CodexSync
+
+    _fake_runner(monkeypatch)
+    monkeypatch.setattr(
+        cli, "setup_harness", lambda *a, **k: cli.StepReport("harness", "failed", "harness gerenciado fora do Wisp", data={"harness": "managed_elsewhere"})
+    )
+    monkeypatch.setattr(cli, "sync_codex", lambda *a, **k: CodexSync("failed"))
+    code, out = _set("engine", "claude", capsys)
+    assert code == 0
+    assert out["status"] == "done"
+    assert out["data"]["codex"] == "unsynced"
+
+
+def test_setup_harness_managed_elsewhere_codex_failure_without_codex_engine_is_not_reported_as_failed(fake_home, monkeypatch, capsys):
+    from wisp import cli
+    from wisp.setup.codex import CodexSync
+
+    _fake_runner(monkeypatch)
+    monkeypatch.setattr(
+        cli, "setup_harness", lambda *a, **k: cli.StepReport("harness", "failed", "harness gerenciado fora do Wisp", data={"harness": "managed_elsewhere"})
+    )
+    monkeypatch.setattr(cli, "sync_codex", lambda *a, **k: CodexSync("failed"))
+    main(["setup", "harness", "--json"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["summary"] == "harness gerenciado fora do Wisp"
+    assert out["data"] == {"harness": "managed_elsewhere", "codex": "unsynced"}
+
+
 def test_config_set_engine_real_harness_failure_stays_failed(fake_home, monkeypatch, capsys):
     from wisp import cli
 
