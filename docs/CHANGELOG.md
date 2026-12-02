@@ -9,6 +9,10 @@ Entries are in descending chronological order (newest first).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-02
+
+- Version 0.6.2 (build 21).
+
 ### Fixed
 
 - Setup: with `~/.claude` managed outside Wisp, the engine step stopped at "Harness gerenciado fora do Wisp." and "Tentar de novo" could never pass it. The wizard now treats a managed harness as done, the same way Ajustes > Modelo already did.
