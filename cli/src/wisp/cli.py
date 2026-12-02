@@ -14,7 +14,7 @@ from wisp.arquivos import add_parser as add_arquivos_parser, run as run_arquivos
 from wisp.agenda import add_parser as add_agenda_parser, run as run_agenda
 from wisp.config import WispConfig, is_unreadable, load_config, save_config
 from wisp.doctor import run_doctor
-from wisp.engines import ENGINES, write_active
+from wisp.engines import ENGINES, read_active, write_active
 from wisp.local.backend import stop_server
 from wisp.fsops import OutsideHome, ensure_dir
 from wisp.local.cli import add_parser as add_local_parser, run as run_local
@@ -117,6 +117,9 @@ def _harness_and_codex(cfg: WispConfig, dry_run: bool) -> StepReport:
         return report
     synced = sync_codex(paths, cfg, dry_run=dry_run)
     report.details += synced.details
+    if synced.state == "failed" and read_active(wisp_root(cfg)) != "codex":
+        report.data["codex"] = "unsynced"
+        return report
     if managed and synced.state == "failed":
         report.summary = "o Codex não sincronizou"
     if synced.state != "skipped":

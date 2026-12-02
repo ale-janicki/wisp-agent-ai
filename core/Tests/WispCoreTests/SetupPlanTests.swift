@@ -206,6 +206,10 @@ import Testing
         #expect(SetupPlan.succeeded(.brain, report: report(.failed, data: ["step": "system"])))
         #expect(!SetupPlan.succeeded(.brain, report: report(.failed)))
         #expect(!SetupPlan.succeeded(.profile, report: report(.failed, data: ["step": "system"])))
+        #expect(SetupPlan.succeeded(.harness, report: report(.failed, data: ["harness": "managed_elsewhere"])))
+        #expect(SetupPlan.succeeded(.harness, report: report(.failed, data: ["harness": "managed_elsewhere", "codex": "unsynced"])))
+        #expect(!SetupPlan.succeeded(.harness, report: report(.failed, data: ["harness": "managed_elsewhere", "codex": "failed"])))
+        #expect(!SetupPlan.succeeded(.profile, report: report(.failed, data: ["harness": "managed_elsewhere"])))
     }
 
     @Test func readinessReadsTheDoctor() {
