@@ -9,6 +9,22 @@ Entries are in descending chronological order (newest first).
 
 ## [Unreleased]
 
+### Added
+
+- Tasks tab: a "Nova tarefa" field under the search creates a task with Enter. It shows when the profile's tasks block has an `add` command template (`{text}`, `{front}`, `{key}`, shell-quoted); `Front: title` sets the front, otherwise "Geral". The typed text is kept if the command fails.
+- Terminal: ⌘-click on a path to a note inside the brain opens it in the Brain tab (at the `:line` when given). Vault-relative paths like `/projects/x.md` resolve against the brain root, then the shell's directory. Other files and URLs keep opening in the default app.
+
+### Changed
+
+- The notch pill hides while the main window is open (windowed or full screen) and comes back when it closes or is minimized; it stays visible while a meeting records. Notices that arrive meanwhile wait and show when it returns.
+- Brain tab search refreshes about 2 s after a note changes on disk, so new notes are found without leaving the tab.
+
+### Fixed
+
+- The amber dot on the notch stayed lit after a permission request was answered; it now follows what is still queued.
+- ⌘V of a screenshot in the chat composer did nothing (the text view disabled Paste for image-only clipboards); it now attaches the image.
+- Clicking a vault-relative link in the terminal showed "Link blocked: the target is not an absolute URL with a scheme".
+
 ## [0.6.2] - 2026-12-02
 
 - Version 0.6.2 (build 21).
