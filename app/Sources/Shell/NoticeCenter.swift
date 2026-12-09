@@ -44,19 +44,20 @@ final class NoticeCenter {
 
     func hover(_ on: Bool) {
         guard on != queue.hovering else { return }
+        let before = queue
         queue.hover(on, now: Date())
-        changed()
+        if queue != before { changed() }
     }
 
     func dismiss() {
         queue.dismiss(now: Date())
-        if queue.current == nil { unseen = nil }
+        settleUnseen()
         changed()
     }
 
     func dismiss(sourceId: String) {
         queue.remove(sourceId: sourceId, now: Date())
-        if queue.current == nil { unseen = nil }
+        settleUnseen()
         changed()
     }
 
@@ -67,17 +68,24 @@ final class NoticeCenter {
         }
         let before = queue
         queue.prune(settings: settings, visible: visible, now: Date())
-        if queue != before { changed() }
+        if queue != before {
+            if unseen != nil { settleUnseen() }
+            changed()
+        }
     }
 
     func open() {
         guard let notice = queue.take(now: Date()) else { return }
-        if queue.current == nil { unseen = nil }
+        settleUnseen()
         changed()
         shell?.open(notice.target)
     }
 
     @ObservationIgnored private var shownKey: String?
+
+    private func settleUnseen() {
+        unseen = queue.loudest
+    }
 
     private static func louder(_ old: Notice.Tone?, _ new: Notice.Tone) -> Notice.Tone {
         func rank(_ tone: Notice.Tone) -> Int {
