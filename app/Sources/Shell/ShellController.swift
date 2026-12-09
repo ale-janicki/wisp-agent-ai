@@ -75,6 +75,16 @@ final class ShellController: ObservableObject {
 
     func openWindow() { windowController.show() }
 
+    func openBrainNote(_ path: String, line: Int?) {
+        BrainModel.shared.openSource(path, line: line, inRoot: MeetingLibraryModel.brainRoot())
+        tab = .brain
+        if windowOpen {
+            windowController.focus()
+        } else {
+            show(.panel)
+        }
+    }
+
     private func windowChanged() {
         dwellTask?.cancel()
         dwellTask = nil
@@ -176,6 +186,7 @@ final class ShellController: ObservableObject {
     }
 
     func start() {
+        TerminalStore.shared.openNote = { [weak self] path, line in self?.openBrainNote(path, line: line) }
         installMonitors()
         installDoubleTapMonitors()
         hotKey = HotKey { [weak self] in self?.toggle() }
