@@ -13,6 +13,8 @@ struct TerminalTab: View {
     @State private var dragging: UUID?
     @State private var dragOrigin: UUID?
     @State private var drop: PaneDrop?
+    @State private var draggedTab: UUID?
+    @State private var tabInsertion: Int?
     @FocusState private var renameFocused: Bool
 
     init(workspace: TerminalWorkspace = TerminalStore.shared.workspace) {
@@ -22,6 +24,8 @@ struct TerminalTab: View {
     private static let widthRange = 160.0...320.0
     private static let rowHeight: CGFloat = 44
     private static let dividerHit: CGFloat = 6
+    private static let rowSpacing: CGFloat = 2
+    private static let tabSpace = "terminal.tabs"
     private static let gripSize = CGSize(width: 36, height: 12)
 
     var body: some View {
@@ -67,18 +71,58 @@ struct TerminalTab: View {
                 sidebarToggle
             }
             ScrollView(.vertical) {
-                VStack(spacing: 2) {
+                VStack(spacing: Self.rowSpacing) {
                     ForEach(visibleTabs, id: \.tab.id) { entry in
                         row(entry.tab, index: entry.index)
+                            .opacity(draggedTab == entry.tab.id ? 0.4 : 1)
                     }
                     newTabRow
                 }
+                .coordinateSpace(name: Self.tabSpace)
+                .overlay(alignment: .top) { insertionMark }
             }
             .scrollIndicators(.hidden)
         }
         .padding(Theme.Space.s)
         .frame(width: clampedWidth)
         .overlay(alignment: .trailing) { resizeHandle }
+    }
+
+    private var reorderEnabled: Bool { query.isEmpty && workspace.layout.tabs.count > 1 }
+
+    @ViewBuilder
+    private var insertionMark: some View {
+        if let draggedTab, let tabInsertion, let source = workspace.layout.tabs.firstIndex(where: { $0.id == draggedTab }) {
+            let slot = tabInsertion > source ? tabInsertion + 1 : tabInsertion
+            Capsule()
+                .fill(Theme.accent)
+                .frame(height: 2)
+                .padding(.horizontal, Theme.Space.s)
+                .offset(y: CGFloat(slot) * (Self.rowHeight + Self.rowSpacing) - Self.rowSpacing / 2 - 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func tabReorderGesture(_ id: UUID) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.tabSpace))
+            .onChanged { value in
+                guard reorderEnabled else { return }
+                draggedTab = id
+                tabInsertion = insertionIndex(at: value.location.y)
+            }
+            .onEnded { value in
+                defer {
+                    draggedTab = nil
+                    tabInsertion = nil
+                }
+                guard reorderEnabled, draggedTab == id else { return }
+                workspace.moveTab(id, toIndex: insertionIndex(at: value.location.y))
+            }
+    }
+
+    private func insertionIndex(at y: CGFloat) -> Int {
+        let last = workspace.layout.tabs.count - 1
+        return min(max(Int(y / (Self.rowHeight + Self.rowSpacing)), 0), last)
     }
 
     private var sidebarToggle: some View {
@@ -192,6 +236,7 @@ struct TerminalTab: View {
                 }
                 .buttonStyle(RowButtonStyle(highlight: selected ? .accent : .none, height: Self.rowHeight, hovered: isHovered))
                 .simultaneousGesture(TapGesture(count: 2).onEnded { startRenaming(tab, title: info.title) })
+                .simultaneousGesture(tabReorderGesture(tab.id))
                 .help(rowHelp(tab, title: info.title, index: index))
             }
             if isHovered, renaming != tab.id {

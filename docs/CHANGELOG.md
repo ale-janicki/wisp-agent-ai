@@ -12,6 +12,7 @@ Entries are in descending chronological order (newest first).
 ### Added
 
 - Tasks tab: a "Nova tarefa" field under the search creates a task with Enter. It shows when the profile's tasks block has an `add` command template (`{text}`, `{front}`, `{key}`, shell-quoted); `Front: title` sets the front, otherwise "Geral". The typed text is kept if the command fails.
+- Terminal: drag a tab in the sidebar to reorder it; an accent line shows where it lands, ⌘1…⌘9 follow the new order. Off while the tab search has text.
 - Terminal: ⌘-click on a path to a note inside the brain opens it in the Brain tab (at the `:line` when given). Vault-relative paths like `/projects/x.md` resolve against the brain root, then the shell's directory. Other files and URLs keep opening in the default app.
 
 ### Changed

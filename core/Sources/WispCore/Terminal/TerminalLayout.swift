@@ -131,6 +131,11 @@ public struct TerminalLayout: Equatable, Sendable {
         tabs.insert(tabs.remove(at: source), at: destination)
     }
 
+    public mutating func moveTab(_ id: UUID, toIndex destination: Int) {
+        guard let source = tabs.firstIndex(where: { $0.id == id }) else { return }
+        moveTab(from: source, to: min(max(destination, 0), tabs.count - 1))
+    }
+
     @discardableResult
     public mutating func moveSelectedTab(_ offset: Int) -> Bool {
         guard let index = selectedIndex, tabs.indices.contains(index + offset), offset != 0 else { return false }
