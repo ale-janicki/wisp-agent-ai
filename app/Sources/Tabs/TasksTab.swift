@@ -7,17 +7,35 @@ struct TasksTab: View {
 
     private var tasks: TasksModel { TabSources.shared.tasks }
     private var file: String? { profile.blocks?.tasks?.file }
+    private var addTemplate: String? { profile.blocks?.tasks?.add.flatMap { $0.isEmpty ? nil : $0 } }
     @State private var query = ""
+    @State private var newTask = ""
 
     var body: some View {
         TabCard(title: "Tarefas", icon: PanelTab.tasks.icon, trailing: tasks.openCount.map { "\($0) em aberto" }) {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 SearchField(text: $query, placeholder: "Buscar tarefas")
+                if let addTemplate, let file { quickAdd(template: addTemplate, file: file) }
                 if let error = tasks.actionError { InlineError(text: error) }
                 list
             }
         }
         .onAppear { if let file { tasks.refresh(file: file) } }
+    }
+
+    private func quickAdd(template: String, file: String) -> some View {
+        HStack(spacing: Theme.Space.s) {
+            TextField("Nova tarefa — Enter para criar", text: $newTask)
+                .textFieldStyle(.plain)
+                .font(Theme.Font.body)
+                .foregroundStyle(Theme.textPrimary)
+                .disabled(tasks.adding)
+                .onSubmit { tasks.add(newTask, file: file, template: template) { newTask = "" } }
+            if tasks.adding { ProgressView().controlSize(.small) }
+        }
+        .padding(.horizontal, Theme.Space.m)
+        .frame(minHeight: 32)
+        .background(Theme.surfaceHi.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.Radius.nav, style: .continuous))
     }
 
     private func openSource(_ item: TaskItem) {

@@ -90,10 +90,12 @@ public struct AlertsBlock: Codable, Sendable, Equatable {
 public struct TasksBlock: Codable, Sendable, Equatable {
     public var file: String?
     public var lock: String?
+    public var add: String?
 
-    public init(file: String? = nil, lock: String? = nil) {
+    public init(file: String? = nil, lock: String? = nil, add: String? = nil) {
         self.file = file
         self.lock = lock
+        self.add = add
     }
 }
 
