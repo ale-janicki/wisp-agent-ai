@@ -40,11 +40,11 @@ final class ComposerPasteTests: XCTestCase {
 
     func testImageOnlyClipboardWithoutHandlerStaysDisabled() throws {
         board.setData(try pngData(), forType: .png)
-        XCTAssertFalse(makeView(withHandler: false).validateUserInterfaceItem(pasteItem()))
+        XCTAssertFalse(makeView(withHandler: false).attachesOnPaste)
     }
 
-    func testEmptyClipboardStaysDisabled() {
-        XCTAssertFalse(makeView().validateUserInterfaceItem(pasteItem()))
+    func testEmptyClipboardDoesNotAttach() {
+        XCTAssertFalse(makeView().attachesOnPaste)
     }
 
     func testPasteImageCallsOnPasteFiles() throws {

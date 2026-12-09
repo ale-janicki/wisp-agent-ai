@@ -205,9 +205,11 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(NSText.paste(_:)), isEditable, onPasteFiles != nil, hasAttachment() { return true }
+        if item.action == #selector(NSText.paste(_:)), attachesOnPaste { return true }
         return super.validateUserInterfaceItem(item)
     }
+
+    var attachesOnPaste: Bool { isEditable && onPasteFiles != nil && hasAttachment() }
 
     private func hasFiles() -> Bool {
         pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
