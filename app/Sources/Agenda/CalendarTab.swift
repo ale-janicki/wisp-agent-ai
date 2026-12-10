@@ -309,22 +309,20 @@ private struct ScopeSheet: View {
     let pending: CalendarModel.PendingScope
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.4).onTapGesture { model.pendingScope = nil }
-            VStack(spacing: Theme.Space.s) {
-                Text(isDelete ? "Apagar evento recorrente" : "Alterar evento recorrente").font(Theme.Font.title).foregroundStyle(Theme.textPrimary)
-                Text(pending.event.title).font(Theme.Font.caption).foregroundStyle(Theme.textTertiary).lineLimit(1)
+        AgendaDialog(
+            icon: isDelete ? "trash" : "repeat", tint: isDelete ? Theme.error : Theme.accent,
+            title: isDelete ? "Apagar evento recorrente" : "Alterar evento recorrente",
+            detail: "\"\(pending.event.title)\" se repete. O que \(isDelete ? "apagar" : "alterar")?",
+            onCancel: { model.pendingScope = nil; model.invalidate() }
+        ) {
+            VStack(spacing: 6) {
                 ForEach(RecurrenceScope.allCases, id: \.self) { scope in
-                    Button(scope.label) { model.resolve(scope) }
-                        .buttonStyle(CapsuleButtonStyle(kind: scope == .thisOnly ? .accent : .ghost))
-                        .frame(width: 200)
+                    Button { model.resolve(scope) } label: {
+                        Text(scope.label).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(CapsuleButtonStyle(kind: scope == .thisOnly ? (isDelete ? .error : .accent) : .ghost))
                 }
-                Button("Cancelar") { model.pendingScope = nil; model.invalidate() }
-                    .buttonStyle(CapsuleButtonStyle(kind: .ghost, size: .compact))
             }
-            .padding(Theme.Space.l)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 1))
         }
     }
 
@@ -337,24 +335,67 @@ private struct DeleteSheet: View {
 
     var body: some View {
         let prompt = DeletePrompt.make(for: event)
-        ZStack {
-            Color.black.opacity(0.4).onTapGesture { model.pendingDelete = nil }
-            VStack(spacing: Theme.Space.s) {
-                Text(prompt.title).font(Theme.Font.title).foregroundStyle(Theme.textPrimary).lineLimit(2).multilineTextAlignment(.center)
-                Text(prompt.detail)
-                    .font(Theme.Font.caption)
-                    .foregroundStyle(prompt.notifiesGuests ? Theme.error : Theme.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 280)
-                Button("Apagar") { model.confirmDelete() }
-                    .buttonStyle(CapsuleButtonStyle(kind: .error))
-                    .frame(width: 200)
+        AgendaDialog(
+            icon: "trash", tint: Theme.error, title: prompt.title, detail: prompt.detail,
+            detailTint: prompt.notifiesGuests ? Theme.error : Theme.textSecondary,
+            onCancel: { model.pendingDelete = nil }
+        ) {
+            HStack(spacing: Theme.Space.s) {
+                Spacer(minLength: 0)
                 Button("Cancelar") { model.pendingDelete = nil }
-                    .buttonStyle(CapsuleButtonStyle(kind: .ghost, size: .compact))
+                    .buttonStyle(CapsuleButtonStyle(kind: .ghost))
+                    .keyboardShortcut(.cancelAction)
+                if prompt.notifiesGuests {
+                    Button("Apagar") { model.confirmDelete() }.buttonStyle(CapsuleButtonStyle(kind: .error))
+                } else {
+                    Button("Apagar") { model.confirmDelete() }
+                        .buttonStyle(CapsuleButtonStyle(kind: .error))
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+    }
+}
+
+private struct AgendaDialog<Actions: View>: View {
+    let icon: String
+    let tint: Color
+    let title: String
+    let detail: String
+    var detailTint: Color = Theme.textSecondary
+    let onCancel: () -> Void
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.4).onTapGesture(perform: onCancel)
+            VStack(alignment: .leading, spacing: Theme.Space.m) {
+                HStack(alignment: .top, spacing: Theme.Space.m) {
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(tint.opacity(0.15)))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(Theme.Font.title)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(detail)
+                            .font(Theme.Font.body)
+                            .foregroundStyle(detailTint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                actions
             }
             .padding(Theme.Space.l)
+            .frame(width: 380)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.stroke, lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+            .onExitCommand(perform: onCancel)
         }
     }
 }

@@ -19,6 +19,7 @@ Entries are in descending chronological order (newest first).
 
 ### Changed
 
+- Agenda: the delete and recurring-event dialogs are a fixed-width card with an icon, left-aligned text and the actions side by side. Esc or a click outside cancels; Return confirms a delete only when Cmd+Z can undo it (not when guests get a cancellation).
 - The notch pill hides while the main window is open (windowed or full screen) and comes back when it closes or is minimized; it stays visible while a meeting records. Notices that arrive meanwhile wait and show when it returns.
 - Brain tab search refreshes about 2 s after a note changes on disk, so new notes are found without leaving the tab.
 
