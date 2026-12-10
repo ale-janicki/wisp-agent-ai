@@ -164,6 +164,14 @@ final class LinkGraphTests: XCTestCase {
         XCTAssertEqual(graph.folders().first?.name, "", "root notes are the largest group here")
     }
 
+    func testExcalidrawNoteTitleKeepsTheFileStemSoSearchFindsIt() throws {
+        try write("projects/acme/ticket-42-architecture-overview.excalidraw.md", "# desenho")
+        let graph = try LinkGraphScanner.scan(root: root.path).graph
+        let title = try XCTUnwrap(graph.nodes.first).title
+        XCTAssertEqual(title, "ticket-42-architecture-overview.excalidraw")
+        XCTAssertNotNil(title.range(of: "ticket-42-architecture", options: [.caseInsensitive, .diacriticInsensitive]))
+    }
+
     func testLiveVaultScanTimings() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["WISP_LIVE"] == "1")
         let vault = "/tmp/brain"

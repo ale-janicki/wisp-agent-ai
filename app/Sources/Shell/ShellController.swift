@@ -43,6 +43,8 @@ final class ShellController: ObservableObject {
     private var screenObserver: NSObjectProtocol?
     private var previousApp: NSRunningApplication?
     private var keepsNoticeFrame = false
+    private var recording = false
+    private var recordingObserver: AnyCancellable?
 
     private static let dwell: Duration = .milliseconds(300)
     private static let animationDuration: TimeInterval = 0.25
@@ -56,6 +58,10 @@ final class ShellController: ObservableObject {
         conversation.shell = self
         notices.shell = self
         notices.onChange = { [weak self] in self?.noticesChanged() }
+        recordingObserver = meetings.$startedAt.dropFirst().sink { [weak self] startedAt in
+            self?.recording = startedAt != nil
+            self?.syncPillVisibility()
+        }
         panel.onInactiveMouseDown = { [weak self] in
             guard let self, self.state == .panel else { return }
             self.openedByHover = false
@@ -69,10 +75,36 @@ final class ShellController: ObservableObject {
 
     func openWindow() { windowController.show() }
 
+    func openBrainNote(_ path: String, line: Int?) {
+        BrainModel.shared.openSource(path, line: line, inRoot: MeetingLibraryModel.brainRoot())
+        tab = .brain
+        if windowOpen {
+            windowController.focus()
+        } else {
+            show(.panel)
+        }
+    }
+
     private func windowChanged() {
         dwellTask?.cancel()
         dwellTask = nil
         if windowOpen, state == .panel { show(restTarget()) }
+        syncPillVisibility()
+    }
+
+    private var pillVisible: Bool {
+        ShellSurface.pillVisible(windowOpen: windowOpen, windowMinimized: windowController.isMiniaturized, recording: recording)
+    }
+
+    private func syncPillVisibility() {
+        if pillVisible {
+            guard !panel.isVisible else { return }
+            notices.hover(false)
+            apply(animated: false, reason: "pill shown")
+        } else {
+            panel.orderOut(nil)
+            notices.hover(true)
+        }
     }
 
     // MARK: Notices
@@ -85,6 +117,10 @@ final class ShellController: ObservableObject {
     var pillRadius: CGFloat { presentsNotice ? Theme.Radius.card : Theme.Radius.pill }
 
     private func noticesChanged() {
+        guard pillVisible else {
+            notices.hover(true)
+            return
+        }
         if presentsNotice {
             if keepsNoticeFrame {
                 updateMouseTransparency()
@@ -136,6 +172,7 @@ final class ShellController: ObservableObject {
     }
 
     private func updateMouseTransparency() {
+        guard pillVisible else { return }
         guard state != .panel else {
             panel.ignoresMouseEvents = false
             return
@@ -149,6 +186,7 @@ final class ShellController: ObservableObject {
     }
 
     func start() {
+        TerminalStore.shared.openNote = { [weak self] path, line in self?.openBrainNote(path, line: line) }
         installMonitors()
         installDoubleTapMonitors()
         hotKey = HotKey { [weak self] in self?.toggle() }
@@ -214,7 +252,7 @@ final class ShellController: ObservableObject {
         defer { previousApp = nil }
         guard panel.isKeyWindow else { return }
         panel.orderOut(nil)
-        panel.orderFrontRegardless()
+        if pillVisible { panel.orderFrontRegardless() }
         let front = NSWorkspace.shared.frontmostApplication
         if let previousApp,
            front == nil || front?.bundleIdentifier == Bundle.main.bundleIdentifier || front == previousApp {
@@ -298,7 +336,7 @@ final class ShellController: ObservableObject {
 
         if !panel.isVisible {
             panel.setFrame(target, display: true)
-            panel.orderFrontRegardless()
+            if pillVisible { panel.orderFrontRegardless() }
         } else if animated, sameScreen {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = Self.animationDuration

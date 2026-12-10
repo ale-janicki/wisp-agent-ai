@@ -42,4 +42,18 @@ final class ShellSurfaceTests: XCTestCase {
         let data = try JSONEncoder().encode(settings)
         XCTAssertTrue(try JSONDecoder().decode(WispSettings.self, from: data).windowMode)
     }
+
+    func testPillHidesWhileWindowIsOpen() {
+        XCTAssertTrue(ShellSurface.pillVisible(windowOpen: false, windowMinimized: false, recording: false))
+        XCTAssertFalse(ShellSurface.pillVisible(windowOpen: true, windowMinimized: false, recording: false))
+    }
+
+    func testPillReturnsWhenWindowIsMinimized() {
+        XCTAssertTrue(ShellSurface.pillVisible(windowOpen: true, windowMinimized: true, recording: false))
+    }
+
+    func testPillStaysWhileRecording() {
+        XCTAssertTrue(ShellSurface.pillVisible(windowOpen: true, windowMinimized: false, recording: true))
+        XCTAssertTrue(ShellSurface.pillVisible(windowOpen: false, windowMinimized: false, recording: true))
+    }
 }

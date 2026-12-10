@@ -9,6 +9,26 @@ Entries are in descending chronological order (newest first).
 
 ## [Unreleased]
 
+### Added
+
+- Agenda: an invitation you have not answered yet shows translucent with diagonal stripes in the day, week and month views. An answer just sent clears the stripes right away.
+- Agenda: the event panel has a "Vai participar?" row with Aceitar / Talvez / Recusar right under the title. When no connected Google account matches the invite, the buttons are disabled and the row says which account to connect, with a "Conectar Google" button; while that login waits on the browser it offers "Abrir login de novo" and "Cancelar".
+- Tasks tab: a "Nova tarefa" field under the search creates a task with Enter. It shows when the profile's tasks block has an `add` command template (`{text}`, `{front}`, `{key}`, shell-quoted); `Front: title` sets the front, otherwise "Geral". The typed text is kept if the command fails.
+- Terminal: drag a tab in the sidebar to reorder it; an accent line shows where it lands, ⌘1…⌘9 follow the new order. Off while the tab search has text.
+- Terminal: ⌘-click on a path to a note inside the brain opens it in the Brain tab (at the `:line` when given). Vault-relative paths like `/projects/x.md` resolve against the brain root, then the shell's directory. Other files and URLs keep opening in the default app.
+
+### Changed
+
+- Agenda: the delete and recurring-event dialogs are a fixed-width card with an icon, left-aligned text and the actions side by side. Esc or a click outside cancels; Return confirms a delete only when Cmd+Z can undo it (not when guests get a cancellation).
+- The notch pill hides while the main window is open (windowed or full screen) and comes back when it closes or is minimized; it stays visible while a meeting records. Notices that arrive meanwhile wait and show when it returns.
+- Brain tab search refreshes about 2 s after a note changes on disk, so new notes are found without leaving the tab.
+
+### Fixed
+
+- The amber dot on the notch stayed lit after a permission request was answered; it now follows what is still queued.
+- ⌘V of a screenshot in the chat composer did nothing (the text view disabled Paste for image-only clipboards); it now attaches the image.
+- Clicking a vault-relative link in the terminal showed "Link blocked: the target is not an absolute URL with a scheme".
+
 ## [0.6.2] - 2026-12-02
 
 - Version 0.6.2 (build 21).

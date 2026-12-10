@@ -10,6 +10,7 @@ Developer notes: traps, invariants and external-system quirks, grouped by module
 - `BlockCommand`: runs through `zsh -c` with the login shell's PATH (a GUI app inherits a minimal one); blocking, call off main. The shell leads its own process group so a timeout signals it and everything it started (SIGTERM, then SIGKILL shortly after; always reaped). The parent closes its copies of the child's pipe ends, or the readers never see EOF. Both pipes are drained while the process runs, so a large output cannot stall it; after exit it waits at most a second for readers (a background child may hold the pipe).
 - `AlertList`: `nivel` is `red` or `yellow` (anything else reads as yellow); open time is `aberto_ts`, else `ts`; red first, then newest. Dates accept ISO 8601 with or without fractional seconds and `Z` or `-03:00` / `+0530` offsets.
 - `AgendaList`: `allDay` events carry dates, not times; a `declined` response is excluded from now / next / count; all-day first, then by start.
+- `TaskList.splitFront`: `Frente: título` splits at the first `: `; the front is at most 30 characters, and an empty front or title (or no `: `) keeps the whole text under `Geral`. `addCommand` fills the profile's `tasks.add` template with `{text}`, `{front}`, `{key}`, each shell-quoted.
 
 ## core / Agenda (native Calendar and Reminders)
 
@@ -143,6 +144,8 @@ Developer notes: traps, invariants and external-system quirks, grouped by module
 - `ConversationRuntime`: the session lock is held for the whole turn on a session that already has an id and released when the last queued turn ends. The warm process is dropped for a fresh `--resume` when someone else may have spoken (the conversation is in Telegram, the lock was contended, or the session file changed after our last turn) or when it was started for another topic; never while a turn is in flight. A turn of ours is the source of truth while it runs; the transcript follower only fills in what the bot did meanwhile. The Telegram mirror holds the runtime strongly on purpose: the runtime may be dropped right after the turn and the mirror must still go out. If the guards cannot be installed the turn is refused, never run unguarded.
 - `scripts/embed-runtime.sh`: `WISP_RUNTIME_OUT` overrides the destination so it can run outside Xcode. Only tracked files ship, minus the ones deleted on disk, so the `VERSION` hash never depends on local junk.
 - `ComposerNSTextView` (`declineFileDrags`): NSTextView registers for file drops and, being the deepest registered view, swallows a Finder drag meant for an ancestor; dropping the file types (`fileURL`, `NSFilenamesPboardType`, `URL`) lets the drag bubble up while text drags keep their string types. Re-applied on every drag-type re-registration and when the view enters a window.
+- `ComposerNSTextView` (paste): a plain-text NSTextView only enables paste for text types, so an image-only clipboard never reached `paste(_:)`; `validateUserInterfaceItem` enables it when the clipboard holds files or png/tiff.
+- `ShellController` (pill): the pill steps aside while the window is open (windowed or full screen); a minimized window counts as closed and a running recording keeps the pill up (`ShellSurface.pillVisible`). While hidden, notices wait on hold (the queue's hover hold stops their timer) and resume when the pill returns; the unseen dot is kept either way.
 
 ## bot
 
@@ -232,6 +235,7 @@ Developer notes: traps, invariants and external-system quirks, grouped by module
 - Esc closes an open Brain overlay before it closes the panel.
 - Real-brain measurements (2,762 notes, release build, read-only): cold scan 203 ms, rescan with everything unchanged 103 ms, tree index 29 ms, tree with every folder expanded 5 ms, switcher 0.3 to 3 ms per keystroke, largest note (369 KB) to render model 48 ms, backlinks with context for the most linked note (167) 31 ms, rename preview of that note 82 ms; `wisp brain search` 0.4 s warm. The debug numbers are about three times higher. They come from `BrainPerfTests`, which runs only when `WISP_BRAIN_PERF_ROOT` is set.
 - Not verified at runtime: the app was built, not launched, so the completion popup, drag and drop in the tree, the FSEvents reload and the keyboard shortcuts inside the notch panel have not been seen on screen.
+- Graph reload: `BrainWatcher.touchesNotes` is true for a `.md` path or a path with no extension (a folder moved or removed with notes inside); only those schedule a graph reload (2 s debounce). `GraphReloadGate` runs at most one scan in flight and collapses any requests made during it into one re-run; `reloadAfterVaultChange` does nothing until the graph was loaded once.
 
 ## Recall and brain harvest
 
@@ -455,6 +459,7 @@ Verified 20/11/2026 against `openai/codex` `main` and developers.openai.com/code
 - Meeting to event link: "Gravar e transcrever" calls the current `MeetingRecorder` through `MeetingRecordingModel.start(linkedTo:)`; once the folder exists it writes `event.json` inside it (event key, title, start, calendar) and an entry in `~/.local/state/wisp/agenda-links.json` (0600). The recorder, `RecordingMeta` and the audio path are not changed; a later transcript step reads `event.json` for the title. The recording has no transcript note yet in main, so the event shows "Gravação: <pasta>" and the note link only exists after "Criar nota da reunião". A corrupt or missing link file reads as empty.
 - Brain note: `meetings/YYYY-MM-DD-HHhMMm-<slug>.md` under the profile's memory root (the naming of the brain's own meetings folder), with frontmatter (date, tags, context, attendees, status, created, aliases) and TL;DR, Context, Attendees and Notes sections; it never overwrites an existing note. The note's name is appended to the event notes as `[[name]]` when the calendar is writable. A `[[name]]` (alias and heading stripped) in the notes or the link entry shows an "open note" button that opens it with the same Obsidian URL the Memory tab uses.
 - Preferences (`WispSettings.agenda`): hide titles in notifications and the menu bar (off by default; shows "Reunião"; Ajustes > Agenda), view mode (default week), hidden calendars and hidden accounts, secondary zones, working hours, availability language, alert lead (0-120 min), alerts on/off, menu bar on/off, Google hint dismissed, sidebar open. Hiding is applied when reading, so a toggle is instant and nothing is refetched. "Restaurar padrões" keeps them.
+- `CalEvent.iCalUID` is EventKit's `calendarItemExternalIdentifier`; every occurrence of a series shares it, and Google calls it `iCalUID`.
 
 ## app / Agenda tab
 
@@ -464,6 +469,8 @@ Verified 20/11/2026 against `openai/codex` `main` and developers.openai.com/code
 - Keys (only when no text field has focus): T today, J/K or arrows next/previous, D W M A (day, week, month, agenda), / search, N quick create, Delete deletes the open event, Cmd+Z undo (Esc stays with the panel, which closes it), Cmd+J joins the next meeting (also in the menu bar item and the notification action). Cmd+J is local to the tab, there is no global hotkey.
 - Notifications use `UNUserNotificationCenter` (asks for permission the first time an alert is scheduled); the pending requests are replaced when the plan changes and fire even if the app is closed. The menu bar item (`NSStatusItem`) shows the next event within 12 h with a countdown; its menu offers "Entrar" and "Abrir na Agenda".
 - Access card: shown when the app's own Calendar status is not granted: "Permitir acesso" when undetermined, "Abrir Ajustes do Sistema" otherwise. A hint card appears when no calendar's account name mentions Google or Gmail (a Workspace account with a custom address can trigger it; "Dispensar" hides it for good) and opens Internet Accounts.
+- Confirmation cards (`AgendaDialog`): Esc or a click outside cancels; Return confirms a delete only when Cmd+Z can bring the event back, so a delete that sends a cancellation to guests needs a click.
+- Unanswered invitations (`CalEvent.awaitingReply`: me as attendee, not organizer, status pending; the organizer never has to answer their own event) are drawn with a hatch, dimmed; `isUnanswered` drops the hatch while a just-sent answer is still syncing (`GoogleModel.syncing`) and EventKit has not caught up.
 
 ## Meetings: brain sync
 
@@ -608,6 +615,7 @@ Terminal tab, native blocks (app/Sources/Terminal). Not in behavior-notes.md yet
 - `TerminalStore`: the shell is `$SHELL`, else the login shell the system lists for the user; the shell hooks come from the app's resources, and when the bundle lacks them the terminal is a plain one.
 - `TerminalPerf`: nanoseconds per stage of a flood of output, `read` (the read thread's work on a chunk, which holds `capture` at each mark) and `live` (main's live tick); two clock reads per call; the performance test prints them.
 - `AppSettings.persists`: false under the DEBUG setup walkthrough's fake HOME, so nothing reaches the real settings file.
+- `WispTerminalView` links: a link that resolves to a markdown file inside the brain (roots compared with symlinks resolved) opens in the Brain tab at its `:line` through `onOpenNote`; when no handler takes it (returns false) or the file is elsewhere, it opens in the default app.
 
 ## app / Terminal shell integration
 

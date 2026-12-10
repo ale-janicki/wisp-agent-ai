@@ -367,6 +367,44 @@ final class TerminalLayoutTests: XCTestCase {
         XCTAssertEqual(layout.tabs.map(\.focused), [c, a, b], "a destination past the end moves nothing")
     }
 
+    private func threeTabs() -> (layout: TerminalLayout, ids: [UUID]) {
+        var layout = TerminalLayout()
+        layout.addTab(session: a)
+        layout.addTab(session: b)
+        layout.addTab(session: c)
+        return (layout, layout.tabs.map(\.id))
+    }
+
+    func testMoveTabByIdUp() {
+        var (layout, ids) = threeTabs()
+        layout.moveTab(ids[2], toIndex: 0)
+        XCTAssertEqual(layout.tabs.map(\.focused), [c, a, b])
+    }
+
+    func testMoveTabByIdDown() {
+        var (layout, ids) = threeTabs()
+        layout.moveTab(ids[0], toIndex: 1)
+        XCTAssertEqual(layout.tabs.map(\.focused), [b, a, c])
+    }
+
+    func testMoveTabByIdToEndClampsThePastTheEndIndex() {
+        var (layout, ids) = threeTabs()
+        layout.moveTab(ids[0], toIndex: 3)
+        XCTAssertEqual(layout.tabs.map(\.focused), [b, c, a])
+    }
+
+    func testMoveTabByIdToSameIndexChangesNothing() {
+        var (layout, ids) = threeTabs()
+        layout.moveTab(ids[1], toIndex: 1)
+        XCTAssertEqual(layout.tabs.map(\.focused), [a, b, c])
+    }
+
+    func testMoveTabByIdUnknownIdChangesNothing() {
+        var (layout, _) = threeTabs()
+        layout.moveTab(UUID(), toIndex: 0)
+        XCTAssertEqual(layout.tabs.map(\.focused), [a, b, c])
+    }
+
     func testRenameTrimsAndABlankNameRestoresTheAutomaticTitle() throws {
         var layout = TerminalLayout()
         layout.addTab(session: a)

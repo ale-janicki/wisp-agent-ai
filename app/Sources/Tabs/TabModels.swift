@@ -28,6 +28,7 @@ final class TasksModel {
     private(set) var state: State = .loading
     private(set) var actionError: String?
     private(set) var completing: String?
+    private(set) var adding = false
 
     @ObservationIgnored private var generation = 0
     @ObservationIgnored var onLoaded: (([TaskItem]) -> Void)?
@@ -57,6 +58,25 @@ final class TasksModel {
                 self.onLoaded?(groups.flatMap(\.items).filter(\.urgent))
             case .failure: self.state = .failed("Não consegui ler \(url.lastPathComponent)")
             }
+        }
+    }
+
+    func add(_ input: String, file: String, template: String, created: @escaping @MainActor () -> Void = {}) {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !adding else { return }
+        adding = true
+        actionError = nil
+        let key = "manual-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6).lowercased())"
+        let command = TaskList.addCommand(template: template, input: text, key: key)
+        Task { [weak self] in
+            let result = await Task.detached { BlockCommand.run(command, timeout: 15) }.value
+            guard let self else { return }
+            self.adding = false
+            switch result {
+            case .success: created()
+            case .failure(let error): self.actionError = "Não consegui criar a tarefa: \(error.localizedDescription)"
+            }
+            self.refresh(file: file)
         }
     }
 

@@ -72,6 +72,8 @@ public final class TerminalWorkspace {
 
     public func moveTab(from source: Int, to destination: Int) { layout.moveTab(from: source, to: destination) }
 
+    public func moveTab(_ id: UUID, toIndex destination: Int) { layout.moveTab(id, toIndex: destination) }
+
     @discardableResult
     public func moveSelectedTab(_ offset: Int) -> Bool { layout.moveSelectedTab(offset) }
 

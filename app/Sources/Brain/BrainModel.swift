@@ -149,6 +149,7 @@ final class BrainModel {
     @ObservationIgnored private lazy var quitRegistration = BrainQuitRegistration { [weak self] in self?.flushForQuit() }
     @ObservationIgnored private var saveTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var rescanTask: Task<Void, Never>?
+    @ObservationIgnored private var graphReloadTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var backlinkTask: Task<Void, Never>?
     @ObservationIgnored private var scanGeneration = 0
@@ -181,8 +182,9 @@ final class BrainModel {
         expanded = Set(UserDefaults.standard.stringArray(forKey: "brain.expanded.\(resolved)") ?? [])
         Task.detached(priority: .utility) { BrainFiles.removeStaleTemps(root: resolved) }
         scan(restoring: true)
-        watcher = BrainWatcher(root: resolved) { [weak self] in
-            Task { @MainActor in self?.scheduleRescan() }
+        watcher = BrainWatcher(root: resolved) { [weak self] paths in
+            let notes = BrainWatcher.touchesNotes(paths)
+            Task { @MainActor in self?.scheduleRescan(graph: notes) }
         }
     }
 
@@ -191,6 +193,7 @@ final class BrainModel {
         watcher?.stop()
         watcher = nil
         rescanTask?.cancel()
+        graphReloadTask?.cancel()
         quitRegistration.update(hasOpenNotes: false)
     }
 
@@ -237,7 +240,17 @@ final class BrainModel {
         }
     }
 
-    private func scheduleRescan() {
+    static let graphReloadDelay: Duration = .seconds(2)
+
+    private func scheduleRescan(graph notesChanged: Bool) {
+        if notesChanged {
+            graphReloadTask?.cancel()
+            graphReloadTask = Task {
+                try? await Task.sleep(for: Self.graphReloadDelay)
+                guard !Task.isCancelled else { return }
+                MemoryGraphModel.shared.reloadAfterVaultChange()
+            }
+        }
         rescanTask?.cancel()
         rescanTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
