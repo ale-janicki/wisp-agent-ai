@@ -9,6 +9,10 @@ Entries are in descending chronological order (newest first).
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-10
+
+- Version 0.6.3 (build 22).
+
 ### Added
 
 - Agenda: an invitation you have not answered yet shows translucent with diagonal stripes in the day, week and month views. An answer just sent clears the stripes right away.
