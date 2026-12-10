@@ -134,7 +134,6 @@ public struct CalEvent: Identifiable, Equatable, Sendable {
     public var declined: Bool
     public var modified: Date?
     public var recurrenceRuleCount: Int
-    /// The iCalendar UID (`calendarItemExternalIdentifier`); every occurrence of a series shares it, and Google calls it `iCalUID`.
     public var iCalUID: String?
 
     public init(
@@ -166,6 +165,10 @@ public struct CalEvent: Identifiable, Equatable, Sendable {
     }
 
     public var hasMultipleRules: Bool { recurrenceRuleCount > 1 }
+
+    public var awaitingReply: Bool {
+        attendees.contains { $0.isMe && !$0.isOrganizer && $0.status == .pending }
+    }
 
     public var uid: String { isRecurring ? "\(id)@\(Int(start.timeIntervalSince1970))" : id }
     public var ref: EventRef { EventRef(id: id, start: isRecurring ? start : nil) }
