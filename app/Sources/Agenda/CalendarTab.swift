@@ -322,6 +322,11 @@ private struct ScopeSheet: View {
                     }
                     .buttonStyle(CapsuleButtonStyle(kind: scope == .thisOnly ? (isDelete ? .error : .accent) : .ghost))
                 }
+                Button { model.pendingScope = nil; model.invalidate() } label: {
+                    Text("Cancelar").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(CapsuleButtonStyle(kind: .ghost, size: .compact))
+                .keyboardShortcut(.cancelAction)
             }
         }
     }
