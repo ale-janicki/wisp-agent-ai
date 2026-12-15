@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { applyCompletion, completionAt, matchTags, type CompletionContext } from "./completion";
 import { rank } from "./rank";
+import { FULL_LIMIT, segments, spans } from "./syntax";
 import type { NoteSummary } from "./types";
 import styles from "./Editor.module.css";
 
@@ -15,6 +16,9 @@ type Props = {
   onChange: (text: string) => void;
 };
 
+/** Up to this size the highlight is computed inside the keystroke itself. */
+const SYNC_LIMIT = 20_000;
+
 type Suggestion = { label: string; insert: string };
 
 export function insertAt(text: string, start: number, end: number, insert: string): { text: string; cursor: number } {
@@ -25,6 +29,7 @@ export function Editor({ text, readOnly, notes, tags, focusLine, insertion, onCh
   const area = useRef<HTMLTextAreaElement>(null);
   const [context, setContext] = useState<CompletionContext | null>(null);
   const [active, setActive] = useState(0);
+  const mirror = useRef<HTMLPreElement>(null);
   const pending = useRef<number | null>(null);
   const inserted = useRef<number | null>(null);
 
@@ -53,6 +58,16 @@ export function Editor({ text, readOnly, notes, tags, focusLine, insertion, onCh
       pending.current = null;
     }
   });
+
+  // Small notes are painted on every keystroke. Large ones are tokenized off the typing path (deferred render): until the colours catch up
+  // the mirror shows the live text uncoloured, so it never drifts from the textarea.
+  const deferred = useDeferredValue(text);
+  const lagging = text.length > SYNC_LIMIT && deferred !== text;
+  const highlighted = useMemo(() => {
+    if (text.length > FULL_LIMIT) return null;
+    if (lagging) return [{ text, kinds: [] }];
+    return segments(text, spans(text));
+  }, [text, lagging]);
 
   const suggestions = useMemo<Suggestion[]>(() => {
     if (!context) return [];
@@ -93,9 +108,20 @@ export function Editor({ text, readOnly, notes, tags, focusLine, insertion, onCh
 
   return (
     <div className={styles.wrap}>
+      {highlighted && (
+        <pre ref={mirror} className={styles.mirror} aria-hidden="true">
+          {highlighted.map((piece, i) => (
+            <span key={i} className={piece.kinds.map((kind) => styles[kind]).join(" ") || undefined}>
+              {piece.text}
+            </span>
+          ))}
+          {"\n"}
+        </pre>
+      )}
       <textarea
         ref={area}
-        className={styles.area}
+        className={`${styles.area} ${highlighted ? styles.over : ""}`}
+        onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
         aria-label="Texto da nota"
         value={text}
         readOnly={readOnly}

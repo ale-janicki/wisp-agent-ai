@@ -108,6 +108,61 @@ def test_backlinks_outgoing_graph_tags_recent_and_resolve(client):
     assert client.get("/api/brain/resolve", params={"name": "ana", "from": "Inicio.md"}, headers=AUTH).json() == {"path": "pessoas/Ana.md"}
 
 
+def test_graph_adds_ghost_nodes_for_missing_notes_only_when_asked(client):
+    client.post("/api/brain/note", headers=AUTH, json={"path": "Solta.md", "text": "[[Fantasma]] e [[fantasma]] e ![[foto.png]]\n"})
+    plain = client.get("/api/brain/graph", headers=AUTH).json()
+    assert not any(n.get("ghost") for n in plain["nodes"])
+    graph = client.get("/api/brain/graph", params={"ghosts": "1"}, headers=AUTH).json()
+    ghosts = [n for n in graph["nodes"] if n.get("ghost")]
+    assert ghosts == [{"id": "ghost:fantasma", "title": "Fantasma", "degree": 1, "ghost": True}]
+    assert ["Solta.md", "ghost:fantasma"] in graph["edges"]
+    assert [n for n in graph["nodes"] if not n.get("ghost")] == plain["nodes"]
+
+
+def test_saving_a_drawing_turns_a_pasted_image_into_a_vault_file(client, vault_root):
+    path = client.post("/api/brain/drawing/new", headers=AUTH, json={"kind": "excalidraw", "folder": ""}).json()["path"]
+    opened = client.get("/api/brain/drawing", params={"path": path}, headers=AUTH).json()
+    scene = json.loads(opened["scene"])
+    scene["elements"] = [{"id": "e1", "type": "image", "fileId": "img1", "isDeleted": False}]
+    scene["files"] = {"img1": {"id": "img1", "mimeType": "image/png", "dataURL": "data:image/png;base64,iVBORw0KGgo="}}
+    saved = client.put("/api/brain/drawing", headers=AUTH, json={"path": path, "scene": json.dumps(scene), "hash": opened["hash"]})
+    assert saved.status_code == 200
+    pasted = [p for p in vault_root.iterdir() if p.name.startswith("Pasted Image ")]
+    assert len(pasted) == 1 and pasted[0].suffix == ".png" and pasted[0].read_bytes().startswith(b"\x89PNG")
+    text = (vault_root / path).read_text(encoding="utf-8")
+    assert f"img1: [[{pasted[0].name}]]" in text and "dataURL" not in text
+    reopened = client.get("/api/brain/drawing", params={"path": path}, headers=AUTH).json()
+    assert reopened["files"]["img1"]["dataURL"].startswith("data:image/png;base64,")
+
+
+def test_a_failed_drawing_save_removes_the_images_it_just_wrote(client, vault_root, monkeypatch):
+    from wisp.serve.features.brain.vault import Vault
+
+    path = client.post("/api/brain/drawing/new", headers=AUTH, json={"kind": "excalidraw", "folder": ""}).json()["path"]
+    opened = client.get("/api/brain/drawing", params={"path": path}, headers=AUTH).json()
+    scene = json.loads(opened["scene"])
+    scene["elements"] = [{"id": "e1", "type": "image", "fileId": "a", "isDeleted": False}, {"id": "e2", "type": "image", "fileId": "b", "isDeleted": False}]
+    url = "data:image/png;base64,iVBORw0KGgo="
+    scene["files"] = {"a": {"id": "a", "mimeType": "image/png", "dataURL": url}, "b": {"id": "b", "mimeType": "image/png", "dataURL": url}}
+    before = (vault_root / path).read_text(encoding="utf-8")
+
+    def refuse(self, rel, text):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Vault, "write", refuse)
+    failed = client.put("/api/brain/drawing", headers=AUTH, json={"path": path, "scene": json.dumps(scene), "hash": opened["hash"]})
+    assert failed.status_code >= 400
+    assert [p.name for p in vault_root.iterdir() if p.name.startswith("Pasted Image ")] == []
+    assert (vault_root / path).read_text(encoding="utf-8") == before
+
+
+def test_tree_flags_online_only_files_and_the_rename_preview_lists_them(client):
+    entries = client.get("/api/brain/tree", headers=AUTH).json()["entries"]
+    assert all(e["cloud_only"] is False for e in entries if not e["is_folder"])
+    preview = client.post("/api/brain/rename/preview", headers=AUTH, json={"from": "Inicio.md", "to": "Novo.md"}).json()
+    assert preview["undownloaded"] == [] and preview["is_complete"] is True
+
+
 def test_search_by_text_and_by_tag(client):
     found = client.get("/api/brain/search", params={"q": "volta"}, headers=AUTH).json()["items"]
     assert [i["path"] for i in found] == ["pessoas/Ana.md"]

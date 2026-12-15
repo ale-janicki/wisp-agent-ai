@@ -1,4 +1,5 @@
-import type { LNode } from "./layout";
+import { DEFAULT_FORCES, type Forces, type LNode } from "./layout";
+import type { GraphData } from "./types";
 
 const KEY = "wisp.brain.graph.layout";
 const MAX_SAVED = 6000;
@@ -40,4 +41,73 @@ export function saveLayout(nodes: LNode[], view: { x: number; y: number; k: numb
   } catch {
     // Storage full or blocked: the next open lays the graph out again.
   }
+}
+
+/** Every control of the "Forças e exibição" panel, with the Mac's ranges and defaults. */
+export type Controls = Forces & { nodeSize: number; linkThickness: number; textFade: number };
+export const DEFAULT_CONTROLS: Controls = { ...DEFAULT_FORCES, nodeSize: 1, linkThickness: 1, textFade: 0 };
+export const CONTROL_RANGES: Record<keyof Controls, [number, number]> = {
+  center: [0, 1],
+  repel: [0, 20],
+  link: [0, 1],
+  linkDistance: [10, 200],
+  nodeSize: [0.5, 3],
+  linkThickness: [0.25, 4],
+  textFade: [-3, 3],
+};
+const CONTROLS_KEY = "wisp.brain.graph.controls";
+
+export function loadControls(storage: Pick<Storage, "getItem"> = localStorage): Controls {
+  try {
+    const raw = JSON.parse(storage.getItem(CONTROLS_KEY) ?? "null") as Partial<Record<keyof Controls, unknown>> | null;
+    const out = { ...DEFAULT_CONTROLS };
+    for (const key of Object.keys(CONTROL_RANGES) as (keyof Controls)[]) {
+      const value = raw?.[key];
+      const [low, high] = CONTROL_RANGES[key];
+      if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.min(high, Math.max(low, value));
+    }
+    return out;
+  } catch {
+    return { ...DEFAULT_CONTROLS };
+  }
+}
+
+export function saveControls(controls: Controls, storage: Pick<Storage, "setItem"> = localStorage): void {
+  try {
+    storage.setItem(CONTROLS_KEY, JSON.stringify(controls));
+  } catch {
+    // Not saved: the next open starts from the defaults.
+  }
+}
+
+/** The note and everything within `depth` links of it (the local graph looks two steps out). */
+export function neighborhood(data: GraphData, center: string, depth = 2): GraphData {
+  if (!data.nodes.some((n) => n.id === center)) return data;
+  const around = new Map<string, string[]>();
+  for (const [a, b] of data.edges) {
+    (around.get(a) ?? around.set(a, []).get(a)!).push(b);
+    (around.get(b) ?? around.set(b, []).get(b)!).push(a);
+  }
+  const reached = new Set([center]);
+  let edge = [center];
+  for (let d = 0; d < depth; d++) {
+    const next: string[] = [];
+    for (const id of edge)
+      for (const other of around.get(id) ?? [])
+        if (!reached.has(other)) {
+          reached.add(other);
+          next.push(other);
+        }
+    edge = next;
+  }
+  return { nodes: data.nodes.filter((n) => reached.has(n.id)), edges: data.edges.filter(([a, b]) => reached.has(a) && reached.has(b)) };
+}
+
+/** Labels appear once the zoom passes this; "Limiar do texto" moves it (higher = text sooner). */
+export const labelZoom = (textFade: number): number => 1.4 * 2 ** -textFade;
+
+/** Pan inertia: the speed (pixels per frame) shrinks each frame until the pan comes to rest (null). */
+export function nextGlide(velocity: { x: number; y: number }): { x: number; y: number } | null {
+  const next = { x: velocity.x * 0.92, y: velocity.y * 0.92 };
+  return Math.hypot(next.x, next.y) < 0.15 ? null : next;
 }

@@ -19,6 +19,14 @@ REPLACE_TRIES = 3
 REPLACE_PAUSE = 0.1
 
 
+# Windows file attributes of a OneDrive "online-only" placeholder: the bytes are not on this disk yet.
+_CLOUD_ONLY = 0x400000 | 0x40000 | 0x1000
+
+
+def _cloud_only(info: os.stat_result) -> bool:
+    return bool(getattr(info, "st_file_attributes", 0) & _CLOUD_ONLY)
+
+
 class VaultError(Exception):
     pass
 
@@ -150,7 +158,8 @@ class Vault:
                 if not stat.S_ISREG(info.st_mode):
                     continue
                 entries.append({"path": full.relative_to(self.root).as_posix(), "is_folder": False,
-                                "modified": info.st_mtime, "size": info.st_size, "symlink": full.is_symlink()})
+                                "modified": info.st_mtime, "size": info.st_size, "symlink": full.is_symlink(),
+                                "cloud_only": _cloud_only(info)})
         return entries
 
     def _real_inside(self, rel: str) -> Path:

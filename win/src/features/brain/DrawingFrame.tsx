@@ -22,6 +22,8 @@ type Props = {
   onOpenNote: (target: string) => void;
   onExternal?: (url: string) => void;
   onReadOnly: (reason: string | null) => void;
+  /** A drawing shown inside a note: view only, and it never writes the file back. */
+  inline?: boolean;
 };
 
 /** The drawing follows the app's background: dark unless the page paints a light one. */
@@ -32,7 +34,7 @@ export function appIsDark(): boolean {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
 }
 
-export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNote, onExternal, onReadOnly }: Props) {
+export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNote, onExternal, onReadOnly, inline = false }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const origin = baseUrl(info);
   const hash = useRef("");
@@ -120,7 +122,7 @@ export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNo
           dirty.current = true;
           break;
         case "changed":
-          if (message.scene && editingRef.current) {
+          if (message.scene && editingRef.current && !inline) {
             clearTimeout(timer.current);
             const scene = message.scene;
             pendingScene.current = scene;
@@ -128,7 +130,7 @@ export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNo
           }
           break;
         case "save":
-          if (message.scene) {
+          if (message.scene && !inline) {
             clearTimeout(timer.current);
             void write(message.scene);
           }
@@ -156,13 +158,13 @@ export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNo
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [origin, api, path, load, write, onOpenNote, onExternal]);
+  }, [origin, api, path, load, write, onOpenNote, onExternal, inline]);
 
   useEffect(() => {
     if (!ready) return;
     send({ type: "setViewMode", viewMode: !editing || !!readOnly.current });
-    if (!editing) send({ type: "requestSave" });
-  }, [editing, ready, send]);
+    if (!editing && !inline) send({ type: "requestSave" });
+  }, [editing, ready, send, inline]);
 
   useEffect(() => {
     if (ready && exportRequest) send({ type: "export", format: exportRequest.format });

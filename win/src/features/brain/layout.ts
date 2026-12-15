@@ -1,4 +1,8 @@
-export type LNode = { id: string; x: number; y: number; vx: number; vy: number; degree: number };
+export type LNode = { id: string; x: number; y: number; vx: number; vy: number; degree: number; fixed?: boolean };
+
+/** The forces the panel adjusts (the Mac's "Forças"); the defaults reproduce the layout the graph always had. */
+export type Forces = { center: number; repel: number; link: number; linkDistance: number };
+export const DEFAULT_FORCES: Forces = { center: 0.5, repel: 10, link: 1, linkDistance: 30 };
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 const LINK_DISTANCE = 44;
@@ -21,7 +25,10 @@ export function initLayout(ids: string[], degrees: Record<string, number>, seeds
   });
 }
 
-export function step(nodes: LNode[], edges: [number, number][], alpha: number): void {
+export function step(nodes: LNode[], edges: [number, number][], alpha: number, forces: Forces = DEFAULT_FORCES): void {
+  const repulsion = REPULSION * (forces.repel / DEFAULT_FORCES.repel);
+  const distance = LINK_DISTANCE * (forces.linkDistance / DEFAULT_FORCES.linkDistance);
+  const gravity = 0.01 * (forces.center / DEFAULT_FORCES.center);
   const grid = new Map<string, number[]>();
   nodes.forEach((n, i) => {
     const key = `${Math.floor(n.x / CELL)},${Math.floor(n.y / CELL)}`;
@@ -45,7 +52,7 @@ export function step(nodes: LNode[], edges: [number, number][], alpha: number): 
             vy = 0.01;
             d2 = vx * vx + vy * vy;
           }
-          const force = (REPULSION * alpha) / d2;
+          const force = (repulsion * alpha) / d2;
           const d = Math.sqrt(d2);
           a.vx += (vx / d) * force;
           a.vy += (vy / d) * force;
@@ -60,15 +67,19 @@ export function step(nodes: LNode[], edges: [number, number][], alpha: number): 
     const vy = b.y - a.y;
     const d = Math.hypot(vx, vy) || 0.01;
     const strength = 1 / Math.max(1, Math.min(a.degree, b.degree));
-    const pull = ((d - LINK_DISTANCE) / d) * strength * 0.3 * alpha;
+    const pull = ((d - distance) / d) * strength * 0.3 * forces.link * alpha;
     a.vx += vx * pull;
     a.vy += vy * pull;
     b.vx -= vx * pull;
     b.vy -= vy * pull;
   }
   for (const n of nodes) {
-    n.vx -= n.x * 0.01 * alpha;
-    n.vy -= n.y * 0.01 * alpha;
+    if (n.fixed) {
+      n.vx = n.vy = 0;
+      continue;
+    }
+    n.vx -= n.x * gravity * alpha;
+    n.vy -= n.y * gravity * alpha;
     n.x += n.vx;
     n.y += n.vy;
     n.vx *= DECAY;

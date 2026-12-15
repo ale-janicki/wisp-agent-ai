@@ -4,6 +4,9 @@ import type { BrainApi } from "./api";
 import type { Backlink } from "./types";
 import styles from "./Panels.module.css";
 
+/** The Mac lists at most three contexts per note. */
+export const CONTEXT_LIMIT = 3;
+
 type Props = { api: BrainApi; path: string; version: string; onOpen: (path: string, line: number) => void };
 
 export function Backlinks({ api, path, version, onOpen }: Props) {
@@ -34,7 +37,7 @@ export function Backlinks({ api, path, version, onOpen }: Props) {
               <button type="button" className={styles.linkTitle} onClick={() => onOpen(item.path, item.contexts[0]?.line ?? 0)}>
                 {item.title}
               </button>
-              {item.contexts.map((c) => (
+              {item.contexts.slice(0, CONTEXT_LIMIT).map((c) => (
                 <button key={c.line} type="button" className={styles.context} onClick={() => onOpen(item.path, c.line)}>
                   {c.text}
                 </button>

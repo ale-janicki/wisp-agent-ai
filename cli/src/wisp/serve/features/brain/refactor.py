@@ -34,10 +34,11 @@ class MovePlan:
     edits: tuple[Edit, ...]
     skipped: tuple[str, ...] = ()
     drawings: tuple[str, ...] = ()
+    undownloaded: tuple[str, ...] = ()
 
     @property
     def is_complete(self) -> bool:
-        return not self.skipped
+        return not self.skipped and not self.undownloaded
 
     @property
     def link_count(self) -> int:
@@ -46,7 +47,7 @@ class MovePlan:
     def to_dict(self) -> dict:
         return {"from": self.source, "to": self.target, "is_folder": self.is_folder, "is_complete": self.is_complete,
                 "link_count": self.link_count, "file_count": len(self.edits), "skipped": list(self.skipped),
-                "drawings": list(self.drawings), "edits": [{"path": e.old_path, "count": e.count} for e in self.edits]}
+                "drawings": list(self.drawings), "undownloaded": list(self.undownloaded), "edits": [{"path": e.old_path, "count": e.count} for e in self.edits]}
 
 
 class FileResolver:
@@ -148,6 +149,7 @@ def plan(vault: Vault, catalog: Catalog, source: str, target: str) -> MovePlan:
             candidates.add(rel)
             examined[rel] = text
 
+    undownloaded = tuple(sorted(p for p, e in by_path.items() if e.get("cloud_only") and p.lower().endswith(".md")))
     edits: list[Edit] = []
     for path in sorted(candidates):
         if by_path.get(path, {}).get("symlink") or vault.is_hard_linked(path):
@@ -175,7 +177,7 @@ def plan(vault: Vault, catalog: Catalog, source: str, target: str) -> MovePlan:
             changed += 1
         if changed:
             edits.append(Edit(path, new_source, text, out, changed))
-    return MovePlan(source, target, bool(by_path[source]["is_folder"]), tuple(edits), tuple(sorted(set(skipped))), tuple(sorted(drawings)))
+    return MovePlan(source, target, bool(by_path[source]["is_folder"]), tuple(edits), tuple(sorted(set(skipped))), tuple(sorted(drawings)), undownloaded)
 
 
 def _safe_bytes(vault: Vault, rel: str) -> bytes:

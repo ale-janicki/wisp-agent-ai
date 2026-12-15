@@ -1,8 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Children, createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChevronDownIcon, ChevronRightIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
+import { useShell } from "../../shell/context";
+import { DrawingFrame } from "./DrawingFrame";
 import { calloutIcon, headingSection, parseHref, prepare } from "./markdown";
 import type { Outgoing } from "./types";
 import styles from "./Reader.module.css";
@@ -43,6 +45,46 @@ function AttachmentImage({ api, name, from, width }: { api: BrainApi; name: stri
   if (missing) return <span className={styles.missing}>Não encontrei {name}</span>;
   return src ? <img src={src} alt={name} style={width ? { width } : undefined} className={styles.image} /> : <span className={styles.missing}>…</span>;
 }
+
+/** A drawing embedded in a note (`![[x.excalidraw]]`): shown right there, view only, with a button to open it. */
+function DrawingEmbed({ api, name, from, props }: { api: BrainApi; name: string; from: string; props: Props }) {
+  const { info } = useShell();
+  const [found, setFound] = useState<string | "missing" | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api
+      .attachmentInfo(name, from)
+      .then((file) => alive && setFound(file.path))
+      .catch(() => alive && setFound("missing"));
+    return () => {
+      alive = false;
+    };
+  }, [api, name, from]);
+  if (found === "missing") return <span className={styles.missing}>Não encontrei {name}</span>;
+  const canvas = name.toLowerCase().endsWith(".canvas");
+  return (
+    <span className={styles.drawingEmbed}>
+      {found && !canvas && (
+        <span className={styles.drawingBox}>
+          <DrawingFrame
+            inline
+            api={api}
+            info={info}
+            path={found}
+            editing={false}
+            onOpenNote={(target) => props.onLink(target.split("#")[0] ?? "", target.split("#").slice(1).join("#"), from, false)}
+            onExternal={props.onExternal}
+            onReadOnly={noop}
+          />
+        </span>
+      )}
+      <button type="button" className={styles.embedOpen} onClick={() => props.onOpenDrawing(name, from)}>
+        Abrir {name}
+      </button>
+    </span>
+  );
+}
+const noop = () => undefined;
 
 function Embed({ api, target, from, depth, props }: { api: BrainApi; target: string; from: string; depth: number; props: Props }) {
   const [open, setOpen] = useState(true);
@@ -98,6 +140,53 @@ function calloutOf(node: HastNode | undefined): { kind: string; fold: string } |
   if (typeof href !== "string" || !href.startsWith("wisp-callout:")) return null;
   const value = decodeURIComponent(href.slice("wisp-callout:".length));
   return { kind: value.replace(/[+-]$/, ""), fold: /[+-]$/.test(value) ? value.slice(-1) : "" };
+}
+
+type HastChild = HastNode & { value?: string; position?: { start: { line: number } } };
+
+/**
+ * Splits the first paragraph of a callout at its first line break, so the title line is a block of its own and a foldable callout can hide
+ * everything under it. (`prepare` keeps one markdown line per source line, so the title and the first body line arrive in one paragraph.)
+ */
+export function splitCalloutTitles() {
+  const walk = (node: HastChild) => {
+    const kids = node.children as HastChild[] | undefined;
+    if (!kids) return;
+    kids.forEach(walk);
+    if (node.tagName !== "blockquote" || calloutOf(node) === null) return;
+    const at = kids.findIndex((c) => c.type === "element");
+    const paragraph = kids[at];
+    const parts = paragraph?.children as HastChild[] | undefined;
+    const cut = parts?.findIndex((c) => c.tagName === "br") ?? -1;
+    if (!paragraph || !parts || cut < 0) return;
+    let rest = parts.slice(cut + 1);
+    if (rest[0]?.type === "text" && /^\s*$/.test(rest[0].value ?? "")) rest = rest.slice(1);
+    paragraph.children = parts.slice(0, cut);
+    if (rest.length === 0) return;
+    const start = paragraph.position?.start;
+    kids.splice(at + 1, 0, { type: "element", tagName: "p", properties: {}, children: rest, ...(start ? { position: { start: { line: start.line + 1 } } } : {}) });
+  };
+  return walk;
+}
+
+/** A callout box; with a `+` or `-` after the kind the title folds the body (`-` starts folded), as on the Mac. */
+function Callout({ kind, fold, line, children }: { kind: string; fold: string; line?: number; children?: ReactNode }) {
+  const [folded, setFolded] = useState(fold === "-");
+  const [title, ...body] = Children.toArray(children).filter((c) => c !== "\n");
+  const foldable = fold !== "";
+  return (
+    <blockquote className={styles.callout} data-callout={kind.toLowerCase()} data-line={line}>
+      {foldable ? (
+        <div className={styles.calloutHead} role="button" tabIndex={0} aria-expanded={!folded} onClick={() => setFolded(!folded)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setFolded(!folded)}>
+          {title}
+          {folded ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+        </div>
+      ) : (
+        title
+      )}
+      {!folded && body}
+    </blockquote>
+  );
 }
 
 const LineContext = createContext<number | undefined>(undefined);
@@ -191,9 +280,9 @@ export function Reader(props: Props) {
       blockquote: ({ node, children }: { node?: Positioned & HastNode; children?: ReactNode }) => {
         const callout = calloutOf(node);
         return callout ? (
-          <blockquote className={styles.callout} data-callout={callout.kind.toLowerCase()} data-line={node?.position?.start.line}>
+          <Callout kind={callout.kind} fold={callout.fold} line={node?.position?.start.line}>
             {children}
-          </blockquote>
+          </Callout>
         ) : (
           <blockquote data-line={node?.position?.start.line}>{children}</blockquote>
         );
@@ -257,12 +346,7 @@ export function Reader(props: Props) {
               {children}
             </button>
           );
-        if (target.kind === "draw")
-          return (
-            <button type="button" className={styles.tag} onClick={() => latest.current.onOpenDrawing(target.value, path)}>
-              {children}
-            </button>
-          );
+        if (target.kind === "draw") return <DrawingEmbed api={api} name={target.value} from={path} props={latest.current} />;
         if (target.kind === "embed") return <Embed api={api} target={target.value} from={path} depth={depth} props={latest.current} />;
         if (target.kind === "web")
           return (
@@ -288,7 +372,7 @@ export function Reader(props: Props) {
   return (
     <div ref={root} className={styles.reader} data-depth={depth}>
       <UnresolvedContext.Provider value={unresolved}>
-        <ReactMarkdown remarkPlugins={REMARK} urlTransform={keepUrl} components={components}>
+        <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} urlTransform={keepUrl} components={components}>
           {prepared}
         </ReactMarkdown>
       </UnresolvedContext.Provider>
@@ -297,4 +381,5 @@ export function Reader(props: Props) {
 }
 
 const REMARK = [remarkGfm];
+const REHYPE = [splitCalloutTitles];
 const keepUrl = (url: string) => url;

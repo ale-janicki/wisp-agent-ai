@@ -32,11 +32,14 @@ export function brainApi(api: FeatureApi) {
     backlinks: async (path: string) => (await api.get<{ items: Backlink[] }>("/backlinks", { path })).items,
     outgoing: async (path: string) => (await api.get<{ items: Outgoing[] }>("/outgoing", { path })).items,
     resolve: async (name: string, from?: string) => (await api.get<{ path: string | null }>("/resolve", { name, from })).path,
-    graph: () => api.get<GraphData>("/graph"),
+    graph: (ghosts = false) => api.get<GraphData>("/graph", ghosts ? { ghosts: "1" } : undefined),
     tags: async () => (await api.get<{ tags: Record<string, number> }>("/tags")).tags,
     toggleTask: (path: string, line: number, expected: string) =>
       api.post<{ text: string; mtime: number }>("/task", { path, line, expected }),
-    properties: async (path: string) => (await api.get<{ has_frontmatter: boolean; items: Property[] }>("/properties", { path })).items,
+    properties: async (path: string) => {
+      const found = await api.get<{ has_frontmatter: boolean; items: Property[] }>("/properties", { path });
+      return { has: found.has_frontmatter, items: found.items };
+    },
     setProperty: (path: string, key: string, value: string | string[]) => api.post<{ text: string }>("/property", { path, key, value }),
     removeProperty: (path: string, key: string) => api.post<{ text: string }>("/property", { path, key, remove: true }),
     merge: (base: string, mine: string, theirs: string) => api.post<{ kind: string; text: string }>("/merge", { base, mine, theirs }),

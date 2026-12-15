@@ -14,6 +14,39 @@
   outline: none;
 }
 .area:focus { border-color: var(--accent); }
+/* Highlighting: the textarea keeps the caret and selection over a transparent text, a mirror of the same metrics paints the colours below it. */
+.area, .mirror { overflow-y: scroll; box-sizing: border-box; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; tab-size: 4; }
+.over { position: relative; background: transparent; color: transparent; caret-color: var(--text-primary); }
+.over::selection { background: var(--accent-fill); color: transparent; }
+.mirror {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: var(--space-m);
+  border: 1px solid transparent;
+  border-radius: var(--radius-nav);
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 19px;
+  pointer-events: none;
+  scrollbar-color: transparent transparent;
+}
+.mirror::-webkit-scrollbar { background: transparent; }
+.mirror::-webkit-scrollbar-thumb { background: transparent; }
+/* Colour and decorations only: weight or style would change glyph widths and let the mirror wrap differently from the textarea. */
+.heading { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--stroke); text-underline-offset: 3px; }
+.bold { color: var(--text-primary); text-shadow: 0 0 0.6px currentColor; }
+.italic { color: var(--text-secondary); }
+.strike { text-decoration: line-through; }
+.highlight { background: rgba(245, 184, 61, 0.3); }
+.code, .codeBlock { background: var(--surface-hi); }
+.fence, .comment { color: var(--text-tertiary); }
+.frontmatter { color: var(--text-tertiary); }
+.wikilink, .link, .marker { color: var(--accent); }
+.tag { color: var(--accent-teal); }
+.quote { color: var(--text-secondary); }
 .popup {
   position: absolute;
   left: var(--space-l);

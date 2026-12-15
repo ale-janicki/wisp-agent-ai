@@ -11,23 +11,31 @@ type Props = {
   version: string;
   beforeEdit: () => Promise<void>;
   onText: (text: string) => void;
-  onTag: (tag: string) => void;
 };
 
-export function Properties({ api, path, disabled, version, beforeEdit, onText, onTag }: Props) {
-  const [items, setItems] = useState<Property[]>([]);
+/** Keys offered by the "+" menu, as on the Mac: aliases and tags start as lists, the rest as empty text. */
+export const SUGGESTED_KEYS = ["aliases", "tags", "status", "date"] as const;
+const LIST_KEYS = new Set<string>(["aliases", "tags"]);
+export const splitList = (draft: string): string[] =>
+  draft
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+const shown = (prop: Property): string => (Array.isArray(prop.value) ? prop.value.join(", ") : String(prop.value));
+
+export function Properties({ api, path, disabled, version, beforeEdit, onText }: Props) {
+  const [state, setState] = useState<{ has: boolean; items: Property[] }>({ has: false, items: [] });
   const [open, setOpen] = useState(true);
-  const [adding, setAdding] = useState(false);
-  const [key, setKey] = useState("");
-  const [value, setValue] = useState("");
+  const [menu, setMenu] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { has, items } = state;
 
   const load = useCallback(() => {
     let alive = true;
     api
       .properties(path)
-      .then((list) => alive && setItems(list))
-      .catch(() => alive && setItems([]));
+      .then((found) => alive && setState(found))
+      .catch(() => alive && setState({ has: false, items: [] }));
     return () => {
       alive = false;
     };
@@ -44,7 +52,8 @@ export function Properties({ api, path, disabled, version, beforeEdit, onText, o
     }
   };
 
-  const setList = (prop: Property, next: string[]) => run(() => api.setProperty(path, prop.key, next));
+  if (!has) return null;
+  const missing = SUGGESTED_KEYS.filter((key) => !items.some((prop) => prop.key === key));
 
   return (
     <section className={styles.panel} aria-label="Propriedades">
@@ -52,66 +61,46 @@ export function Properties({ api, path, disabled, version, beforeEdit, onText, o
         <button type="button" className={styles.toggle} onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />} Propriedades
         </button>
-        {!disabled && (
-          <button type="button" className={styles.small} onClick={() => setAdding(!adding)} aria-label="Adicionar propriedade">
-            +
-          </button>
+        {!disabled && missing.length > 0 && (
+          <span className={styles.menuHost}>
+            <button type="button" className={styles.small} onClick={() => setMenu(!menu)} aria-label="Adicionar propriedade" aria-expanded={menu}>
+              +
+            </button>
+            {menu && (
+              <ul className={styles.menu} role="menu" onClick={() => setMenu(false)}>
+                {missing.map((key) => (
+                  <li key={key}>
+                    <button type="button" role="menuitem" onClick={() => void run(() => api.setProperty(path, key, LIST_KEYS.has(key) ? [] : ""))}>
+                      {key}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </span>
         )}
       </header>
       {open && (
         <div className={styles.body}>
           {error && <p className={styles.error}>{error}</p>}
-          {items.length === 0 && !adding && <p className={styles.muted}>Adicionar propriedades à nota</p>}
           {items.map((prop) => (
             <div key={prop.key} className={styles.prop}>
               <span className={styles.key}>{prop.key}</span>
-              {prop.kind === "list" && Array.isArray(prop.value) ? (
-                <span className={styles.chips}>
-                  {prop.value.map((item) => (
-                    <span key={item} className={styles.chip}>
-                      <button
-                        type="button"
-                        className={styles.chipText}
-                        onClick={() => prop.key === "tags" && onTag(item.replace(/^#/, ""))}
-                      >
-                        {item}
-                      </button>
-                      {!disabled && (
-                        <button
-                          type="button"
-                          className={styles.chipX}
-                          aria-label={`Remover ${item}`}
-                          onClick={() => void setList(prop, (prop.value as string[]).filter((v) => v !== item))}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                  {!disabled && (
-                    <input
-                      className={styles.inline}
-                      aria-label={`Adicionar a ${prop.key}`}
-                      placeholder="+"
-                      onKeyDown={(e) => {
-                        const next = e.currentTarget.value.trim();
-                        if (e.key === "Enter" && next) {
-                          void setList(prop, [...(prop.value as string[]), next]);
-                          e.currentTarget.value = "";
-                        }
-                      }}
-                    />
-                  )}
-                </span>
-              ) : prop.kind === "complex" ? (
+              {prop.kind === "complex" ? (
                 <pre className={styles.complex}>{String(prop.value)}</pre>
               ) : (
                 <input
                   className={styles.value}
                   aria-label={prop.key}
-                  defaultValue={String(prop.value)}
+                  placeholder="vazio"
+                  defaultValue={shown(prop)}
+                  key={`${prop.key}:${shown(prop)}`}
                   disabled={disabled}
-                  onBlur={(e) => e.target.value !== prop.value && void run(() => api.setProperty(path, prop.key, e.target.value))}
+                  onBlur={(e) => {
+                    const draft = e.target.value;
+                    if (draft === shown(prop)) return;
+                    void run(() => api.setProperty(path, prop.key, prop.kind === "list" ? splitList(draft) : draft.trim()));
+                  }}
                   onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
                 />
               )}
@@ -128,25 +117,6 @@ export function Properties({ api, path, disabled, version, beforeEdit, onText, o
               )}
             </div>
           ))}
-          {adding && (
-            <form
-              className={styles.prop}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!key.trim()) return;
-                void run(() => api.setProperty(path, key.trim(), value));
-                setKey("");
-                setValue("");
-                setAdding(false);
-              }}
-            >
-              <input className={styles.key} aria-label="Nome da propriedade" placeholder="chave" value={key} onChange={(e) => setKey(e.target.value)} />
-              <input className={styles.value} aria-label="Valor da propriedade" placeholder="valor" value={value} onChange={(e) => setValue(e.target.value)} />
-              <button type="submit" className={styles.small}>
-                OK
-              </button>
-            </form>
-          )}
         </div>
       )}
     </section>

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { MinusIcon, PlusIcon } from "../../shell/icons";
 import { addNode, bounds, connect, facing, moveNode, newId, placeAt, removeNode, resizeNode, updateNode, zoomAt } from "./canvasOps";
 import { PromptDialog } from "./Overlays";
@@ -8,6 +10,46 @@ import styles from "./Drawing.module.css";
 const PRESET: Record<string, string> = { "1": "#f2555a", "2": "#f5a03d", "3": "#f5d23d", "4": "#5bd66e", "5": "#4cc9d6", "6": "#a98bf0" };
 const color = (value?: string) => (value ? (PRESET[value] ?? value) : undefined);
 const HANDLE = 14;
+const IMAGE_FILE = /\.(png|jpe?g|gif|svg|webp|bmp)$/i;
+const REMARK = [remarkGfm];
+/** Links inside a card are plain text, as on the Mac: clicking a card opens what the card points to, not what its text links to. */
+const CARD_MARKDOWN = { a: ({ children }: { children?: React.ReactNode }) => <span>{children}</span> };
+
+/** A text card shows its Markdown (headings, lists, emphasis, code), not the raw source. */
+export function CardMarkdown({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={REMARK} components={CARD_MARKDOWN}>
+      {text}
+    </ReactMarkdown>
+  );
+}
+
+/** A card that points at an image file shows the image; every other file shows its kind and name. */
+function FileCard({ node, loadImage }: { node: CanvasNode; loadImage?: (path: string) => Promise<string | null> }) {
+  const file = node.file ?? "";
+  const image = IMAGE_FILE.test(file);
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!image || !loadImage) return;
+    let alive = true;
+    setFailed(false);
+    loadImage(file)
+      .then((url) => alive && (url ? setSrc(url) : setFailed(true)))
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, [file, image, loadImage]);
+  if (image && src) return <img className={styles.nodeImage} src={src} alt={file} />;
+  return (
+    <div className={styles.nodeText}>
+      <span className={styles.nodeKind}>{image && !failed ? "Imagem" : "Nota"}</span>
+      <strong>{file.slice(file.lastIndexOf("/") + 1)}</strong>
+      {node.subpath && <span className={styles.nodeKind}>{node.subpath}</span>}
+    </div>
+  );
+}
 
 type Point = { x: number; y: number };
 type View = { x: number; y: number; k: number };
@@ -79,12 +121,14 @@ type Props = {
   onExternal?: (url: string) => void;
   /** Turns what the user typed into a vault path for a note card; null when no note matches. */
   resolveNote?: (name: string) => Promise<string | null>;
+  /** Reads an image of the vault as a data URL (file cards that point at images). */
+  loadImage?: (path: string) => Promise<string | null>;
 };
 
 type Drag = { kind: "pan"; last: Point } | { kind: "node"; id: string; origin: Point; base: CanvasData } | { kind: "resize"; id: string; origin: Point; base: CanvasData };
 type Ask = { kind: "file" | "link" | "group" | "rename"; title: string; label: string; id?: string; initial?: string } | null;
 
-export function CanvasView({ data, editing = false, onChange, onOpenNote, onExternal, resolveNote }: Props) {
+export function CanvasView({ data, editing = false, onChange, onOpenNote, onExternal, resolveNote, loadImage }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   const [selected, setSelected] = useState<string | null>(null);
@@ -322,7 +366,18 @@ export function CanvasView({ data, editing = false, onChange, onOpenNote, onExte
                         }}
                       />
                     ) : (
-                      <div className={styles.nodeText}>{n.type === "text" ? n.text : n.type === "file" ? n.file : n.url}</div>
+                      n.type === "text" ? (
+                        <div className={`${styles.nodeText} ${styles.nodeMarkdown}`}>
+                          <CardMarkdown text={n.text ?? ""} />
+                        </div>
+                      ) : n.type === "file" ? (
+                        <FileCard node={n} loadImage={loadImage} />
+                      ) : (
+                        <div className={styles.nodeText}>
+                          <span className={styles.nodeKind}>Link</span>
+                          <span className={styles.nodeLink}>{n.url}</span>
+                        </div>
+                      )
                     )}
                   </foreignObject>
                   {mutable && isSelected && (
