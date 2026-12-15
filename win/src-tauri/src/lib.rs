@@ -61,6 +61,33 @@ fn avatar_image(path: String) -> Option<String> {
     shell::avatar_image(&path)
 }
 
+/// Writes a line from the page into app.log (a failed save must leave a trace even when the sidecar is down).
+#[tauri::command]
+fn log_line(log: State<Arc<Logger>>, message: String) {
+    log.line(&format!("page: {message}"));
+}
+
+/// Last resort for an edit nothing else could take (sidecar down, disk refused): the text goes to
+/// %LOCALAPPDATA%/wisp/state/recovered. Returns the file written.
+/// Recovery copies never overwrite and stay bounded: a page bug cannot fill the disk.
+const KEEP_UNSAVED_LIMIT: usize = 64 * 1024 * 1024;
+
+#[tauri::command]
+fn keep_unsaved(app: AppHandle, log: State<Arc<Logger>>, name: String, text: String) -> Result<String, String> {
+    let dir = app.path().local_data_dir().map_err(|e| e.to_string())?.join("wisp").join("state").join("recovered");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    if text.len() > KEEP_UNSAVED_LIMIT {
+        return Err(format!("unsaved edit too large to keep ({} bytes)", text.len()));
+    }
+    let safe: String = name.chars().take(120).map(|c| if c.is_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
+    let target = dir.join(format!("{stamp}-{safe}"));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| e.to_string())?;
+    log.line(&format!("unsaved edit of {name} kept at {}", target.display()));
+    Ok(target.display().to_string())
+}
+
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     app.state::<SidecarHost>().kill();
@@ -155,6 +182,8 @@ pub fn run() {
             toggle_fullscreen,
             avatar_image,
             quit_app,
+            log_line,
+            keep_unsaved,
             terminal::terminal_spawn,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -186,6 +215,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let log_dir = app.path().local_data_dir()?.join("wisp").join("logs");
             let log = Arc::new(Logger::open(&log_dir)?);
+            app.manage(log.clone());
             log.line("wisp started");
 
             for hotkey in HOTKEYS {

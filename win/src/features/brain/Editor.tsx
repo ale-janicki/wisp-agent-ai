@@ -10,16 +10,33 @@ type Props = {
   notes: NoteSummary[];
   tags: Record<string, number>;
   focusLine?: number;
+  /** Text to put at the cursor (a template); a new `key` is a new insertion. */
+  insertion?: { key: number; text: string } | null;
   onChange: (text: string) => void;
 };
 
 type Suggestion = { label: string; insert: string };
 
-export function Editor({ text, readOnly, notes, tags, focusLine, onChange }: Props) {
+export function insertAt(text: string, start: number, end: number, insert: string): { text: string; cursor: number } {
+  return { text: text.slice(0, start) + insert + text.slice(end), cursor: start + insert.length };
+}
+
+export function Editor({ text, readOnly, notes, tags, focusLine, insertion, onChange }: Props) {
   const area = useRef<HTMLTextAreaElement>(null);
   const [context, setContext] = useState<CompletionContext | null>(null);
   const [active, setActive] = useState(0);
   const pending = useRef<number | null>(null);
+  const inserted = useRef<number | null>(null);
+
+  useEffect(() => {
+    const node = area.current;
+    if (!node || !insertion || readOnly || inserted.current === insertion.key) return;
+    inserted.current = insertion.key;
+    const next = insertAt(node.value, node.selectionStart, node.selectionEnd, insertion.text);
+    pending.current = next.cursor;
+    onChange(next.text);
+    node.focus();
+  }, [insertion]);
 
   useEffect(() => {
     const node = area.current;

@@ -52,6 +52,16 @@ export async function revealPath(path: string): Promise<void> {
   if (inTauri()) await invoke("reveal_path", { path });
 }
 
+/** Leaves a line in the app log. */
+export async function logLine(message: string): Promise<void> {
+  if (inTauri()) await invoke("log_line", { message });
+}
+
+/** Writes an edit nothing else could take into the local recovered folder; returns the file, or null outside the app. */
+export async function keepUnsaved(name: string, text: string): Promise<string | null> {
+  return inTauri() ? invoke<string>("keep_unsaved", { name, text }) : null;
+}
+
 export function readSidecar(): Promise<SidecarState> {
   return invoke<SidecarState>("sidecar_info");
 }

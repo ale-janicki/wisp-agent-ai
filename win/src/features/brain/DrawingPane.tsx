@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError } from "../../api/client";
 import { useShell } from "../../shell/context";
+import { useOpenExternal } from "../home/external";
 import type { BrainApi } from "./api";
 import { CanvasView } from "./CanvasView";
-import { DrawingFrame } from "./DrawingFrame";
-import type { CanvasData } from "./types";
+import { DrawingFrame, type ExportRequest } from "./DrawingFrame";
+import { useCanvasDoc } from "./useCanvasDoc";
 import styles from "./NotePane.module.css";
 
 type Props = { api: BrainApi; path: string; onOpenNote: (target: string, from: string) => void };
@@ -13,27 +13,13 @@ export function DrawingPane({ api, path, onOpenNote }: Props) {
   const { info } = useShell();
   const isCanvas = path.toLowerCase().endsWith(".canvas");
   const [editing, setEditing] = useState(false);
-  const [readOnly, setReadOnly] = useState<string | null>(null);
-  const [canvas, setCanvas] = useState<CanvasData | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [frameReadOnly, setFrameReadOnly] = useState<string | null>(null);
+  const [exportRequest, setExportRequest] = useState<ExportRequest>(null);
+  const openExternal = useOpenExternal();
   const open = useCallback((target: string) => onOpenNote(target, path), [onOpenNote, path]);
-
-  useEffect(() => {
-    if (!isCanvas) return;
-    let alive = true;
-    setError(null);
-    api
-      .drawing(path)
-      .then((doc) => {
-        if (!alive || doc.kind !== "canvas") return;
-        setCanvas(doc.canvas);
-        setReadOnly(doc.read_only);
-      })
-      .catch((e) => alive && setError(e instanceof ApiError && e.status === 422 ? `Não consegui desenhar ${path}` : `Não consegui ler ${path}.`));
-    return () => {
-      alive = false;
-    };
-  }, [api, path, isCanvas]);
+  const doc = useCanvasDoc(api, isCanvas ? path : "");
+  const readOnly = isCanvas ? doc.readOnly : frameReadOnly;
+  const resolveNote = useCallback((name: string) => api.resolve(name, path), [api, path]);
 
   return (
     <div className={styles.pane}>
@@ -41,20 +27,50 @@ export function DrawingPane({ api, path, onOpenNote }: Props) {
         <h3 className={styles.title} title={path}>
           {path.slice(path.lastIndexOf("/") + 1)}
         </h3>
-        {!isCanvas && (
-          <span className={styles.actions}>
-            <button type="button" disabled={readOnly !== null} onClick={() => setEditing(!editing)}>
-              {editing ? "Ler" : "Editar"}
-            </button>
-          </span>
-        )}
+        <span className={styles.actions}>
+          {!isCanvas && (
+            <>
+              <button type="button" onClick={() => setExportRequest({ format: "png", key: Date.now() })} title="Salva uma imagem PNG ao lado do desenho">
+                Exportar PNG
+              </button>
+              <button type="button" onClick={() => setExportRequest({ format: "svg", key: Date.now() })} title="Salva um arquivo SVG ao lado do desenho">
+                Exportar SVG
+              </button>
+            </>
+          )}
+          <button type="button" disabled={readOnly !== null} onClick={() => setEditing(!editing)}>
+            {editing ? "Ler" : "Editar"}
+          </button>
+        </span>
       </header>
       {readOnly && <p className={styles.warn}>Somente leitura: {readOnly}</p>}
-      {error && <p className={styles.warn}>{error}</p>}
+      {isCanvas && doc.error && <p className={styles.warn}>{doc.error}</p>}
+      {isCanvas && doc.external && (
+        <div className={styles.banner} role="alert">
+          <span>O canvas mudou fora do Wisp enquanto você editava.</span>
+          <button type="button" onClick={() => void doc.reload()}>
+            Recarregar do disco
+          </button>
+          <button type="button" onClick={() => void doc.keepMine()}>
+            Manter o meu
+          </button>
+        </div>
+      )}
       {isCanvas ? (
-        canvas && <CanvasView data={canvas} onOpenNote={open} />
+        doc.canvas && (
+          <CanvasView data={doc.canvas} editing={editing} onChange={doc.change} onOpenNote={open} onExternal={openExternal} resolveNote={resolveNote} />
+        )
       ) : (
-        <DrawingFrame api={api} info={info} path={path} editing={editing} onOpenNote={open} onReadOnly={setReadOnly} />
+        <DrawingFrame
+          api={api}
+          info={info}
+          path={path}
+          editing={editing}
+          exportRequest={exportRequest}
+          onOpenNote={open}
+          onExternal={openExternal}
+          onReadOnly={setFrameReadOnly}
+        />
       )}
     </div>
   );

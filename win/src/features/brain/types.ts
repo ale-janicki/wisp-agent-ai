@@ -37,5 +37,5 @@ export type CanvasNode = {
   label?: string;
   color?: string;
 };
-export type CanvasEdge = { id: string; fromNode: string; toNode: string; fromSide?: string; toSide?: string; label?: string; color?: string };
+export type CanvasEdge = { id: string; fromNode: string; toNode: string; fromSide?: string; toSide?: string; fromEnd?: string; toEnd?: string; label?: string; color?: string };
 export type CanvasData = { nodes: CanvasNode[]; edges: CanvasEdge[] };

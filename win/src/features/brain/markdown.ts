@@ -1,4 +1,4 @@
-export const SCHEMES = { note: "wisp-note:", embed: "wisp-embed:", file: "wisp-file:", draw: "wisp-draw:", tag: "wisp-tag:" } as const;
+export const SCHEMES = { note: "wisp-note:", embed: "wisp-embed:", file: "wisp-file:", draw: "wisp-draw:", tag: "wisp-tag:", callout: "wisp-callout:", mark: "wisp-mark:", attach: "wisp-attach:" } as const;
 
 export type Href = { kind: keyof typeof SCHEMES; value: string; width?: number } | { kind: "web"; value: string };
 
@@ -15,8 +15,22 @@ export function parseHref(href: string | undefined): Href | null {
   return /^(https?:|mailto:)/i.test(href) ? { kind: "web", value: href } : null;
 }
 
+const CALLOUT_ICON: Record<string, string> = {
+  note: "✎", info: "ℹ", todo: "☐", tip: "★", hint: "★", important: "★", success: "✓", check: "✓", done: "✓", question: "?", help: "?", faq: "?",
+  warning: "⚠", caution: "⚠", attention: "⚠", failure: "✕", fail: "✕", missing: "✕", danger: "⚡", error: "⚡", bug: "✱", example: "☰", quote: "❝", cite: "❝",
+  abstract: "☰", summary: "☰", tldr: "☰",
+};
+export const calloutIcon = (kind: string): string => CALLOUT_ICON[kind.toLowerCase()] ?? "✎";
+
+/** "> [!tip]+ Title": the kind and optional fold sign come in the href, the title is the link text (a default one when empty). */
+const calloutTitle = (kind: string, title: string) =>
+  title.replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_m, target: string, alias?: string) => alias ?? target).replace(/[[\]]/g, "").trim() ||
+  kind.charAt(0).toUpperCase() + kind.slice(1).toLowerCase();
+
 const IMAGE = /\.(png|jpe?g|gif|svg|webp|bmp)$/i;
 const DRAWING = /\.(excalidraw(\.md)?|canvas)$/i;
+/** A file that is neither a note nor an image nor a drawing (pdf, zip...): embeds open it in the default app. */
+const ATTACHMENT = /\.(pdf|zip|docx?|xlsx?|pptx?|key|pages|numbers|csv|txt|json|mp3|m4a|wav|mp4|mov|mkv|webm|rar|7z)$/i;
 const enc = encodeURIComponent;
 
 export function frontmatterEnd(lines: string[]): number {
@@ -35,6 +49,7 @@ function inline(segment: string): string {
       const name = target.trim();
       if (IMAGE.test(name)) return `![${name}](${SCHEMES.file}${enc(name)}${size && /^\d+$/.test(size.trim()) ? `#w=${size.trim()}` : ""})`;
       if (DRAWING.test(name)) return `[${name}](${SCHEMES.draw}${enc(name)})`;
+      if (ATTACHMENT.test(name)) return `[${name}](${SCHEMES.attach}${enc(name)})`;
       return `[${name}](${SCHEMES.embed}${enc(name)})`;
     })
     .replace(/\[\[([^\]\n|]*?)(?:\|([^\]\n]*))?\]\]/g, (_m, target: string, alias?: string) => {
@@ -42,6 +57,7 @@ function inline(segment: string): string {
       const shown = (alias ?? name).replace(/[[\]]/g, "") || name;
       return `[${shown}](${SCHEMES.note}${enc(name)})`;
     })
+    .replace(/==([^=\n]+?)==/g, (all, inner: string) => (inner.includes("](") ? all : `[${inner}](${SCHEMES.mark}x)`))
     .replace(/(^|[\s(])#([\w/-]*[\p{L}][\w/\p{L}-]*)/gu, (_m, lead: string, tag: string) => `${lead}[#${tag}](${SCHEMES.tag}${enc(tag)})`);
 }
 
@@ -59,10 +75,13 @@ export function prepare(text: string): string {
       return line;
     }
     if (fence !== null) return line;
-    const converted = line
-      .split(/(`+[^`]*`+)/)
-      .map((part, i) => (i % 2 === 1 ? part : inline(part)))
-      .join("");
+    const callout = /^(\s{0,3}(?:>\s?)+)\[!([\w-]+)\]([+-]?)[ \t]*(.*)$/.exec(line);
+    const converted = callout
+      ? `${callout[1]}[${calloutTitle(callout[2]!, callout[4]!)}](${SCHEMES.callout}${enc(callout[2]!.toLowerCase() + callout[3]!)})`
+      : line
+          .split(/(`+[^`]*`+)/)
+          .map((part, i) => (i % 2 === 1 ? part : inline(part)))
+          .join("");
     const next = lines[index + 1];
     const softBreak = converted.trim() !== "" && next !== undefined && next.trim() !== "" && !/^\s{0,3}(`{3,}|~{3,})/.test(next);
     return softBreak && !converted.endsWith("  ") ? `${converted}  ` : converted;

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon, DrawingIcon, FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, NoteIcon, PlusIcon, SidebarIcon, StarFilledIcon } from "../../shell/icons";
+import { ChevronDownIcon, ChevronRightIcon, DrawingIcon, FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, MoreIcon, NoteIcon, PlusIcon, SidebarIcon, StarFilledIcon } from "../../shell/icons";
 import { displayName, kindOf, parentOf, treeRows } from "./treeRows";
 import type { TreeEntry } from "./types";
 import styles from "./Tree.module.css";
@@ -22,6 +22,8 @@ type Props = {
   entries: TreeEntry[];
   expanded: ReadonlySet<string>;
   active: string | null;
+  /** Folder of the open note: where the header's "new" actions create things (the Mac's behaviour). */
+  currentFolder?: string;
   bookmarks: string[];
   onToggle: (folder: string) => void;
   onCollapseAll: () => void;
@@ -30,9 +32,10 @@ type Props = {
   onMove: (from: string, to: string) => void;
 };
 
-export function Tree({ entries, expanded, active, bookmarks, onToggle, onCollapseAll, onOpen, onAction, onMove }: Props) {
+export function Tree({ entries, expanded, active, currentFolder = "", bookmarks, onToggle, onCollapseAll, onOpen, onAction, onMove }: Props) {
   const rows = useMemo(() => treeRows(entries, expanded), [entries, expanded]);
-  const [menu, setMenu] = useState<{ path: string; isFolder: boolean; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ path: string; isFolder: boolean; x: number; y: number; header?: boolean } | null>(null);
+  const [overRoot, setOverRoot] = useState(false);
   const [over, setOver] = useState<string | null>(null);
   const stars = new Set(bookmarks);
 
@@ -47,15 +50,43 @@ export function Tree({ entries, expanded, active, bookmarks, onToggle, onCollaps
       <div className={styles.head}>
         <span>Pastas e notas</span>
         <span className={styles.tools}>
-          <button type="button" title="Nova nota" aria-label="Nova nota" onClick={() => onAction({ kind: "new-note", folder: "" })}>
+          <button type="button" title="Nova nota" aria-label="Nova nota" onClick={() => onAction({ kind: "new-note", folder: currentFolder })}>
             <PlusIcon size={14} />
+          </button>
+          <button
+            type="button"
+            title="Novo desenho, canvas ou pasta"
+            aria-label="Mais ações de criar"
+            onClick={(e) => {
+              e.stopPropagation();
+              const box = e.currentTarget.getBoundingClientRect();
+              setMenu({ path: currentFolder, isFolder: true, x: box.left, y: box.bottom, header: true });
+            }}
+          >
+            <MoreIcon size={14} />
           </button>
           <button type="button" title="Recolher tudo" aria-label="Recolher tudo" onClick={onCollapseAll}>
             <SidebarIcon size={14} />
           </button>
         </span>
       </div>
-      <div className={styles.rows} role="tree">
+      <div
+        className={`${styles.rows} ${overRoot ? styles.over : ""}`}
+        role="tree"
+        onDragOver={(e) => {
+          if (e.target !== e.currentTarget) return;
+          e.preventDefault();
+          setOverRoot(true);
+        }}
+        onDragLeave={() => setOverRoot(false)}
+        onDrop={(e) => {
+          if (e.target !== e.currentTarget) return;
+          e.preventDefault();
+          setOverRoot(false);
+          const from = e.dataTransfer.getData("text/wisp-path");
+          if (from && parentOf(from) !== "") onMove(from, from.split("/").pop() ?? from);
+        }}
+      >
         {bookmarks.length > 0 && (
           <div className={styles.group}>
             <span className={styles.caption}>Favoritos</span>
@@ -115,7 +146,14 @@ export function Tree({ entries, expanded, active, bookmarks, onToggle, onCollaps
       </div>
       {menu && (
         <ul className={styles.menu} style={{ left: menu.x, top: menu.y }} role="menu">
-          {[
+          {(menu.header
+            ? [
+                ["Nova nota", () => choose({ kind: "new-note", folder: currentFolder })],
+                ["Nova pasta", () => choose({ kind: "new-folder", folder: currentFolder })],
+                ["Novo desenho", () => choose({ kind: "new-drawing", folder: currentFolder })],
+                ["Novo canvas", () => choose({ kind: "new-canvas", folder: currentFolder })],
+              ]
+            : [
             ...(menu.isFolder ? [] : [["Abrir em nova aba", () => choose({ kind: "open-tab", path: menu.path, isFolder: false })] as const]),
             ["Nova nota aqui", () => choose({ kind: "new-note", folder: folderFor(menu.path, menu.isFolder) })],
             [menu.isFolder ? "Nova subpasta" : "Nova pasta", () => choose({ kind: "new-folder", folder: folderFor(menu.path, menu.isFolder) })],
@@ -125,7 +163,7 @@ export function Tree({ entries, expanded, active, bookmarks, onToggle, onCollaps
             ...(menu.isFolder ? [] : [[stars.has(menu.path) ? "Remover dos favoritos" : "Favoritar", () => choose({ kind: "bookmark", path: menu.path, isFolder: false })] as const]),
             ["Mostrar no Explorer", () => choose({ kind: "reveal", path: menu.path, isFolder: menu.isFolder })],
             ["Mover para o Lixo", () => choose({ kind: "delete", path: menu.path, isFolder: menu.isFolder })],
-          ].map(([label, run]) => (
+          ]).map(([label, run]) => (
             <li key={String(label)} role="none">
               <button type="button" role="menuitem" onClick={run as () => void}>
                 {String(label)}

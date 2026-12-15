@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
 import { CheckIcon, CircleIcon, TasksIcon, TrashIcon } from "../../shell/icons";
-import { useFeatureApi, useShell } from "../../shell/context";
+import { revealPath } from "../../shell/bridge";
+import { useFeatureApi, useFeatureEvents, useShell } from "../../shell/context";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { filterGroups, itemKey, urgentFirst, type TaskGroup, type TaskItem } from "./filter";
 import styles from "./TasksTab.module.css";
@@ -102,6 +103,13 @@ export function TasksTab() {
     return () => clearInterval(timer);
   }, [load]);
 
+  // The tasks file usually lives in the brain: an edit made outside (the agent, git, Obsidian) shows up without waiting for the poll.
+  useFeatureEvents("brain", (event) => {
+    const changed = event.paths;
+    if (event.type !== "changed" || !Array.isArray(changed)) return;
+    if (state.kind === "loaded" && state.listing.brain_path && changed.includes(state.listing.brain_path)) void load();
+  });
+
   const complete = async (item: TaskItem) => {
     if (busy) return;
     setBusy(itemKey(item));
@@ -120,7 +128,9 @@ export function TasksTab() {
     if (listing.brain_path) {
       localStorage.setItem(BRAIN_OPEN_KEY, JSON.stringify({ path: listing.brain_path, line: item.index }));
       navigate("brain");
-    } else if (listing.file) setOutside(`O arquivo ${listing.file} está fora do brain; abra-o pelo Explorador de Arquivos.`);
+    } else if (listing.file) {
+      void revealPath(listing.file.replace(/\//g, "\\")).catch(() => setOutside(`O arquivo ${listing.file} está fora do brain; abra-o pelo Explorador de Arquivos.`));
+    }
   };
 
   const count = state.kind === "loaded" && state.listing.configured ? `${state.listing.open_count} em aberto` : undefined;

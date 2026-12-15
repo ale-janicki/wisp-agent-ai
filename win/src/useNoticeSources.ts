@@ -5,7 +5,7 @@ import { appVersion } from "./appVersion";
 import type { TaskItem } from "./features/tasks/filter";
 import { preview, type Notice } from "./notices";
 
-const POLL_MS = 60_000;
+const POLL_MS = 30_000;
 const UPDATE_FIRST_MS = 20_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
 export const UPDATE_SEEN_KEY = "wisp.update.noticed";
@@ -39,7 +39,7 @@ export function updateNotice(version: string, time: number): Notice {
 /** `post` answers whether the notice was actually queued (false: settings or the screen suppressed it). */
 type Options = { info: SidecarInfo | null; fetchImpl?: typeof fetch; post: (notice: Notice) => unknown };
 
-/** Notices that come from the user's own files and the release feed: new urgent tasks (polled every 60 s) and a new Windows release. */
+/** Notices that come from the user's own files and the release feed: new urgent tasks (polled every 30 s, the Mac's rhythm) and a new Windows release. */
 export function useNoticeSources({ info, fetchImpl, post }: Options): void {
   const latest = useRef(post);
   latest.current = post;
