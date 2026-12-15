@@ -179,13 +179,9 @@ final class TerminalWorkspaceTests: XCTestCase {
         XCTAssertTrue(workspace.sessions[0].isRunning)
     }
 
-    func testStartsInTheRememberedDirectoryWhenItStillExists() {
-        let kept = workspace(remembered: "/home/dev/code", existing: ["/home/dev/code"])
-        kept.openFirstIfNeeded()
-        XCTAssertEqual(directories, ["/home/dev/code"])
-        directories = []
-        let gone = workspace(remembered: "/home/dev/deleted", existing: [])
-        gone.openFirstIfNeeded()
+    func testTheFirstTabStartsInHomeEvenWithARememberedDirectory() {
+        let workspace = workspace(remembered: "/home/dev/code", existing: ["/home/dev/code"])
+        workspace.openFirstIfNeeded()
         XCTAssertEqual(directories, ["/home/dev"])
     }
 
@@ -204,12 +200,12 @@ final class TerminalWorkspaceTests: XCTestCase {
         XCTAssertEqual(saved, "/home/dev/live")
     }
 
-    func testNewSessionStartsWhereTheSelectedOneIs() {
+    func testANewTabStartsInHomeNotWhereTheSelectedOneIs() {
         let workspace = workspace()
         workspace.openFirstIfNeeded()
         engines[0].onDirectory?("/home/dev/repo")
         workspace.openSession()
-        XCTAssertEqual(directories.last, "/home/dev/repo")
+        XCTAssertEqual(directories.last, "/home/dev")
         XCTAssertEqual(workspace.sessions.count, 2)
         XCTAssertEqual(workspace.selectedID, workspace.sessions[1].id)
     }
@@ -225,6 +221,19 @@ final class TerminalWorkspaceTests: XCTestCase {
         XCTAssertTrue(engines[1].terminated)
         XCTAssertEqual(workspace.sessions.map(\.id), [ids[0], ids[2]])
         XCTAssertEqual(workspace.selectedID, ids[2])
+    }
+
+    func testAShellThatExitsClosesItsPaneAndCanBeReopened() {
+        let workspace = workspace()
+        workspace.openFirstIfNeeded()
+        XCTAssertTrue(workspace.split(.horizontal))
+        let exited = workspace.sessions[1].id
+        engines[1].onExit?(0)
+        XCTAssertEqual(workspace.sessions.map(\.id), [workspace.sessions[0].id])
+        XCTAssertNil(workspace.session(exited), "exit closes the pane instead of leaving a Reabrir bar")
+        engines[0].onExit?(0)
+        XCTAssertTrue(workspace.sessions.isEmpty, "the last pane closes its tab")
+        XCTAssertTrue(workspace.reopenClosedTab())
     }
 
     func testClosingTheLastSessionLeavesTheTabEmptyAndTheNextCloseFree() {

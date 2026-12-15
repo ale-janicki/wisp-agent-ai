@@ -23,10 +23,12 @@ final class ConversationRuntime {
     @ObservationIgnored private var deliveryTail: Task<Void, Never>?
     @ObservationIgnored private var deliveries: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var lastTurnEnded: Date?
+    @ObservationIgnored private var approvalNoticed = false
     private var turnsInFlight: Int { ledger.inFlight }
 
     private func syncPending() {
         state.pendingTurns = ledger.pending
+        settleApprovalNotice()
     }
     @ObservationIgnored private var followedSession: String?
     @ObservationIgnored private var earlierMessages: [ConversationMessage] = []
@@ -693,6 +695,7 @@ final class ConversationRuntime {
             &state, event, statusPrefix: host.profile.agent.statusPrefix, pendingAfterResult: ledger.pending,
             turnInFlight: ledger.inFlight > 0)
         noteTranscript(event)
+        settleApprovalNotice()
         if case .claude(.initialized) = event { persist() }
         if case .claude(.usage(let limit)) = event { host.setRateLimit(limit) }
 
@@ -860,6 +863,7 @@ final class ConversationRuntime {
                 self.answerFailed(failure.localizedDescription)
             } else {
                 ConversationReducer.approvalAnswered(&self.state, id: request.id, decision: decision)
+                self.settleApprovalNotice()
                 self.host.syncPill(for: self)
             }
         }
@@ -963,9 +967,18 @@ final class ConversationRuntime {
         ))
     }
 
+    private func settleApprovalNotice() {
+        guard approvalNoticed, state.approvals.isEmpty else { return }
+        approvalNoticed = false
+        host.shell?.notices.dismiss(sourceId: approvalSourceId)
+    }
+
+    private var approvalSourceId: String { "approval:\(id.uuidString)" }
+
     private func noticeApproval(_ request: PermissionRequest) {
+        approvalNoticed = true
         host.shell?.notices.post(Notice(
-            sourceId: "approval:\(id.uuidString)",
+            sourceId: approvalSourceId,
             kind: .approval,
             title: "O \(request.asker) precisa da tua aprovação",
             preview: Notices.preview("Quer \(request.summary)"),

@@ -145,10 +145,12 @@ final class WispTerminalView: TerminalView, TerminalViewDelegate {
 
     var onTitle: ((String) -> Void)?
     var onDirectory: ((String?) -> Void)?
+    var onOpenNote: ((String, Int?) -> Bool)?
     var onScrolled: (() -> Void)?
     var onResized: ((_ columns: Int, _ rows: Int) -> Void)?
     var copyOnSelect = true
     private var selectionBeforePress: String?
+    private var shellDirectory: String?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -235,7 +237,41 @@ final class WispTerminalView: TerminalView, TerminalViewDelegate {
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
+        shellDirectory = TerminalDirectory.path(fromReport: directory)
         onDirectory?(directory)
+    }
+
+    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        let resolved = Self.resolveLocalLink(
+            request.link, shellDirectory: shellDirectory, brainRoot: MeetingLibraryModel.brainRoot(),
+            fileExists: { FileManager.default.fileExists(atPath: $0) })
+        if let resolved, let onOpenNote,
+           let note = Self.brainNote(file: resolved.path, link: request.link, brainRoot: MeetingLibraryModel.brainRoot()),
+           onOpenNote(note.path, note.line) {
+            return
+        }
+        request.openDefault(resolved?.absoluteString)
+    }
+
+    nonisolated static func brainNote(file: String, link: String, brainRoot: String) -> (path: String, line: Int?)? {
+        guard file.lowercased().hasSuffix(".md"),
+              let relative = MemorySearch.relativePath(ofFile: file, inRoot: brainRoot) else { return nil }
+        let line = link.range(of: #"(?<=:)\d+(?=(:\d+)?$)"#, options: .regularExpression).flatMap { Int(link[$0]) }
+        return (relative, line)
+    }
+
+    nonisolated static func resolveLocalLink(_ link: String, shellDirectory: String?, brainRoot: String, fileExists: (String) -> Bool) -> URL? {
+        guard !link.contains("://"), !link.hasPrefix("mailto:") else { return nil }
+        let path = link.replacingOccurrences(of: #"(:\d+){1,2}$"#, with: "", options: .regularExpression)
+        guard !path.isEmpty else { return nil }
+        var candidates: [String] = []
+        if path.hasPrefix("/") {
+            candidates.append(path)
+        } else if let shellDirectory {
+            candidates.append((shellDirectory as NSString).appendingPathComponent(path))
+        }
+        candidates.append((brainRoot as NSString).appendingPathComponent(String(path.drop { $0 == "/" })))
+        return candidates.first(where: fileExists).map { URL(fileURLWithPath: $0) }
     }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {

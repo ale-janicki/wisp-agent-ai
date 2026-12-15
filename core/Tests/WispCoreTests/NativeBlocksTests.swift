@@ -148,6 +148,32 @@ final class NativeSessionTests: XCTestCase {
         XCTAssertEqual(engines[0].written, InputSender.bytes(text: "ls -G", bracketedPaste: true))
     }
 
+    func testAShellThatAsksBeforeTheFirstPromptShowsTheGridThenBlocks() {
+        let session = session()
+        session.start()
+        XCTAssertEqual(session.mode, .blocks)
+        session.showStartupIfStalled()
+        XCTAssertEqual(session.mode, .grid(.startup))
+        engines[0].onShellEvents?([stamp(.promptStart), stamp(.promptEnd, capture: lines("~ %"))])
+        XCTAssertEqual(session.mode, .blocks)
+        XCTAssertTrue(session.submit("ls"))
+    }
+
+    func testAPromptThatArrivesFirstIgnoresTheStartupGrace() {
+        let session = session()
+        session.start()
+        engines[0].onShellEvents?([stamp(.promptStart), stamp(.promptEnd, capture: lines("~ %"))])
+        session.showStartupIfStalled()
+        XCTAssertEqual(session.mode, .blocks)
+    }
+
+    func testStartupGraceLeavesAPlainShellInTheGrid() {
+        let session = session(native: false)
+        session.start()
+        session.showStartupIfStalled()
+        XCTAssertEqual(session.mode, .grid(.plainShell))
+    }
+
     func testAContinuationPromptWithNoMarksStillTakesTheNextLine() {
         let session = session()
         session.start()

@@ -23,7 +23,17 @@ public enum NoticeTarget: Hashable, Sendable {
 }
 
 public struct Notice: Identifiable, Equatable, Sendable {
-    public enum Tone: Sendable, Equatable { case normal, warning, alert }
+    public enum Tone: Sendable, Equatable {
+        case normal, warning, alert
+
+        var rank: Int {
+            switch self {
+            case .normal: 0
+            case .warning: 1
+            case .alert: 2
+            }
+        }
+    }
 
     public var sourceId: String
     public var kind: NoticeKind
@@ -119,6 +129,10 @@ public struct NoticeQueue: Equatable, Sendable {
     public init() {}
 
     public var badge: Int { pending.count }
+
+    public var loudest: Notice.Tone? {
+        ([current].compactMap { $0 } + pending).map(\.tone).max { $0.rank < $1.rank }
+    }
 
     public var deadline: Date? {
         guard current != nil, let runningSince else { return nil }

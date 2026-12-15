@@ -41,8 +41,7 @@ public final class TerminalWorkspace {
 
     @discardableResult
     public func openSession(size: TerminalSize = .standard) -> TerminalSession {
-        selected?.refreshDirectory()
-        let session = launch(in: selected.map { $0.directory } ?? memory.startDirectory(home: home), size: size)
+        let session = launch(in: home, size: size)
         layout.addTab(session: session.id)
         return session
     }
@@ -72,6 +71,8 @@ public final class TerminalWorkspace {
     public func selectAdjacentTab(_ offset: Int) -> Bool { layout.selectAdjacentTab(offset) }
 
     public func moveTab(from source: Int, to destination: Int) { layout.moveTab(from: source, to: destination) }
+
+    public func moveTab(_ id: UUID, toIndex destination: Int) { layout.moveTab(id, toIndex: destination) }
 
     @discardableResult
     public func moveSelectedTab(_ offset: Int) -> Bool { layout.moveSelectedTab(offset) }
@@ -178,6 +179,7 @@ public final class TerminalWorkspace {
         openedFirst = true
         let session = makeSession(directory)
         session.onDirectory = { [memory] path in memory.remember(path) }
+        session.onExit = { [weak self, id = session.id] in self?.close(id) }
         sessions.append(session)
         session.start(size: size)
         return session

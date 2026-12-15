@@ -3,22 +3,30 @@ import Foundation
 
 final class BrainWatcher: @unchecked Sendable {
     private final class Box: @unchecked Sendable {
-        let handler: @Sendable () -> Void
-        init(_ handler: @escaping @Sendable () -> Void) { self.handler = handler }
+        let handler: @Sendable ([String]) -> Void
+        init(_ handler: @escaping @Sendable ([String]) -> Void) { self.handler = handler }
+    }
+
+    static func touchesNotes(_ paths: [String]) -> Bool {
+        paths.contains { path in
+            let name = (path as NSString).lastPathComponent
+            return name.lowercased().hasSuffix(".md") || !name.contains(".")
+        }
     }
 
     private var stream: FSEventStreamRef?
     private var box: Unmanaged<Box>?
     private let queue = DispatchQueue(label: "ai.wisp.brain-watcher", qos: .utility)
 
-    init(root: String, handler: @escaping @Sendable () -> Void) {
+    init(root: String, handler: @escaping @Sendable ([String]) -> Void) {
         let retained = Unmanaged.passRetained(Box(handler))
         var context = FSEventStreamContext(version: 0, info: retained.toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
             guard let info else { return }
             let box = Unmanaged<Box>.fromOpaque(info).takeUnretainedValue()
             let list = (Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as NSArray) as? [String] ?? []
-            if list.prefix(count).contains(where: { !$0.contains("/.git/") && !$0.hasSuffix("/.git") }) { box.handler() }
+            let changed = list.prefix(count).filter { !$0.contains("/.git/") && !$0.hasSuffix("/.git") }
+            if !changed.isEmpty { box.handler(changed) }
         }
         let flags = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagUseCFTypes
         guard let created = FSEventStreamCreate(

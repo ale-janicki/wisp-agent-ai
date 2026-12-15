@@ -358,4 +358,19 @@ final class NoticeQueueTests: XCTestCase {
         XCTAssertTrue(all.contains { $0?.target == .event("b") })
         XCTAssertLessThanOrEqual(queue.pending.count, NoticeQueue.maxPending)
     }
+
+    // MARK: Loudest
+
+    func testLoudestFollowsWhatIsStillQueued() {
+        var queue = NoticeQueue()
+        XCTAssertNil(queue.loudest)
+        queue.offer(Notice(sourceId: "approval:x", kind: .approval, title: "t", preview: "p", time: t0, target: .conversation(conversation), tone: .warning),
+                    settings: all, visible: [], now: t0)
+        queue.offer(notice(.topic(thread)), settings: all, visible: [], now: t0)
+        XCTAssertEqual(queue.loudest, .warning)
+        queue.remove(sourceId: "approval:x", now: t0)
+        XCTAssertEqual(queue.loudest, .normal)
+        queue.dismiss(now: t0)
+        XCTAssertNil(queue.loudest)
+    }
 }

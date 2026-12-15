@@ -25,6 +25,10 @@ public enum ShellSurface {
     /// Resting on the notch never opens the panel over a window.
     public static func allowsHoverOpen(windowOpen: Bool) -> Bool { !windowOpen }
 
+    public static func pillVisible(windowOpen: Bool, windowMinimized: Bool, recording: Bool) -> Bool {
+        recording || !windowOpen || windowMinimized
+    }
+
     /// The window needs a Dock icon, ⌘Tab and keyboard focus; without it the app stays out of the Dock.
     public static func activation(windowOpen: Bool) -> Activation { windowOpen ? .regular : .accessory }
 

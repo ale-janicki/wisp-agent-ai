@@ -83,6 +83,7 @@ final class TerminalPaneView: NSView {
         gridHint.alphaValue = 0
         gridHint.stringValue = Self.gridHintText
         addSubview(gridHint)
+        registerForDraggedTypes([.fileURL])
     }
 
     required init?(coder: NSCoder) { nil }
@@ -99,6 +100,7 @@ final class TerminalPaneView: NSView {
             grid.frame = bounds
             addSubview(grid, positioned: .below, relativeTo: nil)
         }
+        grid.unregisterDraggedTypes()
         resolveShellPath()
         seedHistory(session)
         Self.sessionOwners.setObject(paneID as NSUUID, forKey: session)
@@ -181,6 +183,29 @@ final class TerminalPaneView: NSView {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    // MARK: File drop
+
+    private func droppedPaths(_ sender: NSDraggingInfo) -> [String] {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return (urls ?? []).map(\.path)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        session?.isRunning == true && !droppedPaths(sender).isEmpty ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let text = ShellQuote.pathList(droppedPaths(sender))
+        guard let session, !text.isEmpty else { return false }
+        if showsGrid {
+            session.paste(text)
+        } else {
+            editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        focus()
+        return true
     }
 
     // MARK: Refresh

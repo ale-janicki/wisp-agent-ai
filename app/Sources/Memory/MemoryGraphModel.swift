@@ -21,6 +21,27 @@ struct GraphFade {
     var started: Double
 }
 
+struct GraphReloadGate: Equatable {
+    private(set) var inFlight = false
+    private(set) var pending = false
+
+    mutating func begin() { inFlight = true }
+
+    mutating func request() -> Bool {
+        if inFlight {
+            pending = true
+            return false
+        }
+        return true
+    }
+
+    mutating func finish() -> Bool {
+        inFlight = false
+        defer { pending = false }
+        return pending
+    }
+}
+
 @MainActor @Observable
 final class MemoryGraphModel {
     static let shared = MemoryGraphModel()
@@ -86,6 +107,7 @@ final class MemoryGraphModel {
     @ObservationIgnored private var localSim: GraphSimulator?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastLoad: Date?
+    @ObservationIgnored private var reloadGate = GraphReloadGate()
 
     private enum CameraGoal {
         case free
@@ -124,6 +146,7 @@ final class MemoryGraphModel {
         lastLoad = Date()
         generation += 1
         let current = generation
+        reloadGate.begin()
         if graph.nodes.isEmpty { phase = .scanning(0) }
         let ghosts = showGhosts
         let shown = fullSim?.frame.positions ?? []
@@ -145,6 +168,9 @@ final class MemoryGraphModel {
                 }
             }.value
             guard let self, self.generation == current else { return }
+            defer {
+                if self.reloadGate.finish(), let root = self.root { self.load(root: root, force: true) }
+            }
             switch outcome {
             case .success(let (scan, prepared)):
                 #if DEBUG
@@ -157,6 +183,11 @@ final class MemoryGraphModel {
                 self.phase = .failed("Não consegui ler as notas: \(error.localizedDescription)")
             }
         }
+    }
+
+    func reloadAfterVaultChange() {
+        guard let root, reloadGate.request() else { return }
+        load(root: root, force: true)
     }
 
     private func progressed(_ count: Int, generation current: Int) {

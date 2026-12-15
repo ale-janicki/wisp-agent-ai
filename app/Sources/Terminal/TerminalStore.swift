@@ -8,6 +8,8 @@ final class TerminalStore {
 
     let workspace: TerminalWorkspace
 
+    var openNote: ((String, Int?) -> Void)?
+
     private static let integration = Bundle.main.url(forResource: "ShellIntegration", withExtension: nil)
         .map { ShellIntegration(directory: $0) }
 

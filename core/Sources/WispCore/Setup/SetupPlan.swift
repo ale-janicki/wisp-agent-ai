@@ -177,11 +177,15 @@ public enum SetupPlan {
         report.status == .failed && report.data["step"] == "system"
     }
 
+    public static func harnessManagedElsewhere(_ report: SetupReport) -> Bool {
+        report.status == .failed && report.data["harness"] == "managed_elsewhere" && report.data["codex"] != "failed"
+    }
+
     public static func succeeded(_ action: SetupAction, report: SetupReport) -> Bool {
         switch report.status {
         case .done, .skipped: true
         case .needsUser: false
-        case .failed: action == .brain && brainDeferred(report)
+        case .failed: (action == .brain && brainDeferred(report)) || (action == .harness && harnessManagedElsewhere(report))
         }
     }
 }

@@ -68,6 +68,7 @@ final class WispWindowController: NSObject, NSWindowDelegate {
     }
 
     var isOpen: Bool { window != nil }
+    var isMiniaturized: Bool { window?.isMiniaturized ?? false }
 
     func markQuitting() { quitting = true }
 
@@ -132,6 +133,11 @@ final class WispWindowController: NSObject, NSWindowDelegate {
         let floor = sender.frameRect(forContentRect: CGRect(origin: .zero, size: Self.minimumSize)).size
         return NSSize(width: max(frameSize.width, floor.width), height: max(frameSize.height, floor.height))
     }
+
+    func windowDidMiniaturize(_ notification: Notification) { onChange?() }
+    func windowDidDeminiaturize(_ notification: Notification) { onChange?() }
+    func windowDidEnterFullScreen(_ notification: Notification) { onChange?() }
+    func windowDidExitFullScreen(_ notification: Notification) { onChange?() }
 
     func windowWillClose(_ notification: Notification) {
         window = nil

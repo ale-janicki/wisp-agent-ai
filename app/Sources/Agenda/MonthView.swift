@@ -133,19 +133,21 @@ private struct MonthChip: View {
 
     var body: some View {
         let color = model.color(for: event)
+        let unanswered = event.isUnanswered
         HStack(spacing: 4) {
             if event.allDay {
-                Text(event.title).foregroundStyle(Theme.textPrimary)
+                Text(event.title).foregroundStyle(unanswered ? Theme.textSecondary : Theme.textPrimary)
             } else {
                 Circle().fill(color).frame(width: 6, height: 6)
-                Text(event.title).foregroundStyle(event.declined ? Theme.textTertiary : Theme.textPrimary)
+                Text(event.title).foregroundStyle(event.declined ? Theme.textTertiary : (unanswered ? Theme.textSecondary : Theme.textPrimary))
             }
         }
         .font(.system(size: 10, weight: .medium))
         .lineLimit(1)
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(event.allDay ? color.opacity(0.35) : (model.selection == event.uid ? Theme.accentFill : .clear)))
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(event.allDay ? color.opacity(unanswered ? 0.12 : 0.35) : (model.selection == event.uid ? Theme.accentFill : .clear)))
+        .overlay { if unanswered { HatchOverlay(color: color, cornerRadius: 4) } }
         .contentShape(Rectangle())
         .onTapGesture { model.select(event) }
         .help("\(event.title)")

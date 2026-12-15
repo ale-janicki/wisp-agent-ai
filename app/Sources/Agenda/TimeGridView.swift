@@ -163,13 +163,15 @@ struct AllDayChip: View {
 
     var body: some View {
         let color = model.color(for: event)
+        let unanswered = event.isUnanswered
         Text(event.title)
             .font(Theme.Font.caption)
-            .foregroundStyle(Theme.textPrimary)
+            .foregroundStyle(unanswered ? Theme.textSecondary : Theme.textPrimary)
             .lineLimit(1)
             .padding(.horizontal, 5)
             .frame(maxWidth: .infinity, minHeight: 17, maxHeight: 17, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(color.opacity(event.declined ? 0.1 : 0.3)))
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(color.opacity(event.declined ? 0.1 : (unanswered ? 0.12 : 0.3))))
+            .overlay { if unanswered { HatchOverlay(color: color, cornerRadius: 4) } }
             .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: 3) }
             .overlay {
                 if model.selection == event.uid { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Theme.accent, lineWidth: 1.5) }
@@ -329,11 +331,12 @@ struct EventBlock: View {
         let top = CGFloat(placement.startMinute) / 60 * hourH
         let height = max(16, CGFloat(placement.endMinute - placement.startMinute) / 60 * hourH - 1)
         let selected = model.selection == event.uid
+        let unanswered = event.isUnanswered
         VStack(alignment: .leading, spacing: 1) {
             Text(event.title.isEmpty ? "Sem título" : event.title)
                 .font(Theme.Font.caption)
                 .fontWeight(.semibold)
-                .foregroundStyle(event.declined ? Theme.textTertiary : Theme.textPrimary)
+                .foregroundStyle(event.declined ? Theme.textTertiary : (unanswered ? Theme.textSecondary : Theme.textPrimary))
                 .strikethrough(event.declined)
                 .lineLimit(height > 40 && width >= 90 ? 2 : 1)
                 .truncationMode(.tail)
@@ -350,7 +353,8 @@ struct EventBlock: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .frame(width: width, height: height + growBottom - growTop, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.opacity(event.declined ? 0.1 : 0.28)))
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.opacity(event.declined ? 0.1 : (unanswered ? 0.12 : 0.28))))
+        .overlay { if unanswered { HatchOverlay(color: color, cornerRadius: 6) } }
         .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: 3).padding(.vertical, 1) }
         .overlay {
             if selected { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.accent, lineWidth: 1.5) }
@@ -417,5 +421,36 @@ struct EventBlock: View {
                         model.resize(event, edge: edge, deltaMinutes: Double(value.translation.height) / Double(hourH) * 60)
                     }
             )
+    }
+}
+
+extension CalEvent {
+    @MainActor var isUnanswered: Bool { awaitingReply && GoogleModel.shared.syncing(self) == nil }
+}
+
+struct HatchStripes: Shape {
+    var spacing: CGFloat = 5
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        var x = -rect.height
+        while x < rect.width {
+            path.move(to: CGPoint(x: x, y: rect.height))
+            path.addLine(to: CGPoint(x: x + rect.height, y: 0))
+            x += spacing
+        }
+        return path
+    }
+}
+
+struct HatchOverlay: View {
+    let color: Color
+    var cornerRadius: CGFloat
+
+    var body: some View {
+        HatchStripes()
+            .stroke(color.opacity(0.35), lineWidth: 1)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .allowsHitTesting(false)
     }
 }

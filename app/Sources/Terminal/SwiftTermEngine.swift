@@ -39,6 +39,11 @@ final class SwiftTermEngine: NSObject, TerminalEngine {
             guard let path = TerminalDirectory.path(fromReport: directory) else { return }
             self?.onDirectory?(path)
         }
+        view.onOpenNote = { path, line in
+            guard let open = TerminalStore.shared.openNote else { return false }
+            open(path, line)
+            return true
+        }
         view.onScrolled = { [weak self] in self?.viewportMayHaveChanged() }
         view.onResized = { [weak self] columns, _ in
             guard let self else { return }

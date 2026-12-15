@@ -71,6 +71,59 @@ Entries are in descending chronological order (newest first).
 - Windows: an npm-installed Claude Code (`claude.cmd`) is no longer run through cmd.exe, which cut the command line at the first newline of the instructions and dropped the permission prompt and the guard settings. Wisp reads the npm launcher and starts node with the Claude Code script, or the `.exe` it points to, directly. A launcher it cannot read refuses the turn and asks for the native install.
 - Windows: `wisp setup shim` no longer crashes on the path type. A second run recognises its own `wisp.cmd` instead of reporting it as a foreign file, and detects an unchanged shim despite CRLF line endings.
 
+## [0.6.3] - 2026-12-10
+
+- Version 0.6.3 (build 22).
+
+### Added
+
+- Agenda: an invitation you have not answered yet shows translucent with diagonal stripes in the day, week and month views. An answer just sent clears the stripes right away.
+- Agenda: the event panel has a "Vai participar?" row with Aceitar / Talvez / Recusar right under the title. When no connected Google account matches the invite, the buttons are disabled and the row says which account to connect, with a "Conectar Google" button; while that login waits on the browser it offers "Abrir login de novo" and "Cancelar".
+- Tasks tab: a "Nova tarefa" field under the search creates a task with Enter. It shows when the profile's tasks block has an `add` command template (`{text}`, `{front}`, `{key}`, shell-quoted); `Front: title` sets the front, otherwise "Geral". The typed text is kept if the command fails.
+- Terminal: drag a tab in the sidebar to reorder it; an accent line shows where it lands, ⌘1…⌘9 follow the new order. Off while the tab search has text.
+- Terminal: ⌘-click on a path to a note inside the brain opens it in the Brain tab (at the `:line` when given). Vault-relative paths like `/projects/x.md` resolve against the brain root, then the shell's directory. Other files and URLs keep opening in the default app.
+
+### Changed
+
+- Agenda: the delete and recurring-event dialogs are a fixed-width card with an icon, left-aligned text and the actions side by side. Esc or a click outside cancels; Return confirms a delete only when Cmd+Z can undo it (not when guests get a cancellation).
+- The notch pill hides while the main window is open (windowed or full screen) and comes back when it closes or is minimized; it stays visible while a meeting records. Notices that arrive meanwhile wait and show when it returns.
+- Brain tab search refreshes about 2 s after a note changes on disk, so new notes are found without leaving the tab.
+
+### Fixed
+
+- The amber dot on the notch stayed lit after a permission request was answered; it now follows what is still queued.
+- ⌘V of a screenshot in the chat composer did nothing (the text view disabled Paste for image-only clipboards); it now attaches the image.
+- Clicking a vault-relative link in the terminal showed "Link blocked: the target is not an absolute URL with a scheme".
+
+## [0.6.2] - 2026-12-02
+
+- Version 0.6.2 (build 21).
+
+### Fixed
+
+- Setup: with `~/.claude` managed outside Wisp, the engine step stopped at "Harness gerenciado fora do Wisp." and "Tentar de novo" could never pass it. The wizard now treats a managed harness as done, the same way Ajustes > Modelo already did.
+- Setup: with an existing `~/.codex` whose `AGENTS.md` is a symlink (a shared rules file), choosing Claude or the local engine stopped at "O Codex não sincronizou.". A Codex sync failure only blocks when Codex is the active engine; otherwise it is reported as `codex: "unsynced"` with the reason in the details, and the Codex files stay untouched.
+
+## [0.6.1] - 2026-11-29
+
+- Version 0.6.1 (build 20).
+
+### Added
+
+- Tapping Control twice quickly (⌃⌃) opens and closes the notch panel, like ⌥Space; in window mode it brings the window forward. Any other key, modifier, click or scroll in between cancels it, and so does holding Control. From another app it needs the Accessibility permission.
+- Drag and drop files from Finder: anywhere on the chat card they become attachments (the composer no longer swallows the drop); on a terminal pane they insert their shell-quoted paths, into the input line in blocks mode or pasted into the shell in the raw grid.
+
+### Changed
+
+- Terminal: a new tab (⌘T, "Nova aba") and the first tab at launch start in `~`. Splits (⌘D, ⇧⌘D) still open in the folder of the focused pane, and a reopened tab (⇧⌘T) returns to its folder.
+- Terminal: `exit` closes the pane instead of leaving "Sessão encerrada" with a Reabrir button; the last pane closes its tab and ⇧⌘T brings it back. A shell that cannot be launched still shows its error bar; a shell that starts and then exits on its own (for example a `.zshrc` that runs `exit`) closes its pane too.
+- Notch panel: the "Abrir em janela" button sits inside the sidebar column, aligned with the menu rows, instead of spilling past its edge.
+
+### Fixed
+
+- Terminal: a shell that asks something before its first prompt (for example oh-my-zsh's "update? [Y/n]") left the tab blank and Enter did nothing. If no prompt arrives within half a second the pane shows the raw terminal, so the question is visible and answers the keyboard, and it returns to blocks on the first prompt.
+- Terminal: ⇧⌘R (rename tab) did nothing unless a pane had focus. Tab shortcuts (⌘T, ⇧⌘T, ⇧⌘R, ⌘1…⌘9, ⇧⌘[ ], ⌃Tab) now work whenever the Terminal screen is in front and no text field is being edited, and the rename field takes focus after it appears.
+
 ## [0.6.0] - 2026-11-27
 
 - Version 0.6.0 (build 19).

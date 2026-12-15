@@ -106,6 +106,12 @@ final class TerminalHostView: NSView {
         return responder === self || responder.isDescendant(of: self)
     }
 
+    var isActiveForTabKeys: Bool {
+        guard let window, !TerminalPaneKeys.isFieldEditor(window.firstResponder) else { return false }
+        if hasFocus { return true }
+        return window.isKeyWindow && !isHiddenOrHasHiddenAncestor && session?.id == workspace.selectedID
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         TerminalPaneKeys.handle(event, in: self) || pane?.performKeyEquivalent(with: event) == true
             || TerminalKeys.handle(event, in: self) || super.performKeyEquivalent(with: event)
@@ -115,8 +121,13 @@ final class TerminalHostView: NSView {
 @MainActor
 enum TerminalKeys {
     static func handle(_ event: NSEvent, in host: TerminalHostView) -> Bool {
-        guard event.type == .keyDown, host.hasFocus, let engine = host.engine else { return false }
+        guard event.type == .keyDown, let engine = host.engine else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        guard host.hasFocus else {
+            guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "t", host.isActiveForTabKeys else { return false }
+            host.workspace.openSession()
+            return true
+        }
         if flags == .command, event.keyCode == 126 || event.keyCode == 125 {
             return host.jumpBlock(previous: event.keyCode == 126)
         }

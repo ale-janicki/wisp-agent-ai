@@ -194,17 +194,39 @@ final class ComposerNSTextView: NSTextView {
     var onWidthChange: (() -> Void)?
     var onPasteFiles: (@MainActor ([URL]) -> Void)?
 
+    var pasteboard: NSPasteboard = .general
+
     /// ⌘V of an image or of files copied in Finder attaches them; text pastes as before.
     override func paste(_ sender: Any?) {
-        let board = NSPasteboard.general
-        let hasText = board.availableType(from: [.string]) != nil
-        let hasFiles = board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-        if let onPasteFiles, hasFiles || !hasText, AttachmentPicker.pasted(from: board, completion: onPasteFiles) { return }
+        let hasText = pasteboard.availableType(from: [.string]) != nil
+        if let onPasteFiles, hasAttachment() && (hasFiles() || !hasText),
+           AttachmentPicker.pasted(from: pasteboard, completion: onPasteFiles) { return }
         super.paste(sender)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)), attachesOnPaste { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    var attachesOnPaste: Bool { isEditable && onPasteFiles != nil && hasAttachment() }
+
+    private func hasFiles() -> Bool {
+        pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+
+    private func hasAttachment() -> Bool {
+        hasFiles() || pasteboard.availableType(from: [.png, .tiff]) != nil
+    }
+
+    override func updateDragTypeRegistration() {
+        super.updateDragTypeRegistration()
+        declineFileDrags()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        declineFileDrags()
         guard let window else { return }
         Task { @MainActor [weak self, weak window] in
             guard let self, let window, self.window === window else { return }
@@ -216,5 +238,15 @@ final class ComposerNSTextView: NSTextView {
         let widthChanged = abs(newSize.width - frame.width) > 0.5
         super.setFrameSize(newSize)
         if widthChanged { onWidthChange?() }
+    }
+}
+
+extension NSTextView {
+    func declineFileDrags() {
+        let fileTypes: Set<NSPasteboard.PasteboardType> = [.fileURL, NSPasteboard.PasteboardType("NSFilenamesPboardType"), .URL]
+        let kept = registeredDraggedTypes.filter { !fileTypes.contains($0) }
+        guard kept.count != registeredDraggedTypes.count else { return }
+        unregisterDraggedTypes()
+        registerForDraggedTypes(kept)
     }
 }

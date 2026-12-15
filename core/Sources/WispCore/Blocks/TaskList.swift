@@ -37,6 +37,24 @@ public enum TaskListError: Error, Equatable, LocalizedError {
 }
 
 public enum TaskList {
+    public static let defaultFront = "Geral"
+    static let maxFrontLength = 30
+
+    public static func splitFront(_ input: String) -> (front: String, text: String) {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = trimmed.range(of: ": ") {
+            let front = trimmed[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+            let title = trimmed[range.upperBound...].trimmingCharacters(in: .whitespaces)
+            if !front.isEmpty, !title.isEmpty, front.count <= maxFrontLength { return (front, title) }
+        }
+        return (defaultFront, trimmed)
+    }
+
+    public static func addCommand(template: String, input: String, key: String) -> String {
+        let parts = splitFront(input)
+        return CommandTemplate.fill(template, ["text": parts.text, "front": parts.front, "key": key])
+    }
+
     public static func parse(_ text: String) -> [TaskGroup] {
         var groups: [TaskGroup] = []
         var title: String?

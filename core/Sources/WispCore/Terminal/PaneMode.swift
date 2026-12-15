@@ -6,6 +6,7 @@ public enum PaneMode: Equatable, Sendable {
         case mouseTracking
         case allowlisted
         case plainShell
+        case startup
         case manual
     }
 

@@ -103,6 +103,7 @@ struct EventDetailView: View {
                     InlineError(text: "Este calendário é somente leitura.")
                 }
                 meetingSection
+                rsvpSection
                 timeSection
                 calendarSection
                 fieldRow("mappin.and.ellipse", "Local") {
@@ -318,10 +319,8 @@ struct EventDetailView: View {
                             .lineLimit(1)
                     }
                 }
-                rsvpSection(event)
                 Text("O macOS não permite editar convidados por aqui.").font(Theme.Font.caption).foregroundStyle(Theme.textTertiary)
             }
-            .onChange(of: event.attendees) { _, _ in google.reconcile(event) }
         }
     }
 
@@ -330,32 +329,80 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder
-    private func rsvpSection(_ event: CalEvent) -> some View {
-        if isInvitee(event) {
+    private var rsvpSection: some View {
+        if let event, isInvitee(event) {
+            let canAnswer = google.account(for: event) != nil
+            let me = event.attendees.first(where: \.isMe)
+            let current = google.syncing(event) ?? me.flatMap { GoogleRSVPChoice($0.status) }
             VStack(alignment: .leading, spacing: 6) {
-                if google.account(for: event) != nil {
-                    let current = google.syncing(event) ?? event.attendees.first(where: \.isMe).flatMap { GoogleRSVPChoice($0.status) }
-                    HStack(spacing: 8) {
-                        Text("Vai?").font(Theme.Font.bodyMedium).foregroundStyle(Theme.textPrimary)
-                        Picker("", selection: Binding<GoogleRSVPChoice?>(get: { current }, set: { if let choice = $0 { respond(event, choice) } })) {
-                            ForEach(GoogleRSVPChoice.allCases, id: \.self) { choice in Text(choice.label).tag(Optional(choice)) }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .disabled(rsvpBusy)
-                    }
-                    if google.syncing(event) != nil {
-                        Text("sincronizando com o macOS…").font(Theme.Font.caption).foregroundStyle(Theme.textTertiary)
-                    }
-                } else if !google.isConnected {
-                    Text("Conecte o Google em Ajustes > Automações para responder").font(Theme.Font.caption).foregroundStyle(Theme.textTertiary)
-                    Button { MeetingsCoordinator.shared.openGoogleSettings() } label: { Label("Abrir Automações", systemImage: "gearshape").font(Theme.Font.caption) }
-                        .buttonStyle(CapsuleButtonStyle(kind: .ghost))
-                } else {
-                    Text("Nenhuma conta Google conectada corresponde a este convite.").font(Theme.Font.caption).foregroundStyle(Theme.textTertiary)
+                HStack(spacing: 6) {
+                    Text("Vai participar?").font(Theme.Font.bodyMedium).foregroundStyle(Theme.textPrimary)
+                    if rsvpBusy { ProgressView().controlSize(.small) }
                 }
+                HStack(spacing: 6) {
+                    ForEach(GoogleRSVPChoice.allCases, id: \.self) { choice in
+                        Button { respond(event, choice) } label: {
+                            Text(Self.answerLabel(choice)).font(Theme.Font.bodyMedium).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(AnswerButtonStyle(tint: Self.answerTint(choice), selected: current == choice))
+                        .disabled(!canAnswer || rsvpBusy)
+                    }
+                }
+                if google.syncing(event) != nil {
+                    Text("sincronizando com o macOS…").font(Theme.Font.caption).foregroundStyle(Theme.textTertiary)
+                }
+                if !canAnswer { connectHint(email: me?.email) }
                 if let rsvpError { InlineError(text: rsvpError) }
             }
+            .onChange(of: event.attendees) { _, _ in google.reconcile(event) }
+        }
+    }
+
+    @ViewBuilder
+    private func connectHint(email: String?) -> some View {
+        Text(email.map { "Para responder pelo Wisp, conecte a conta Google \($0) em Ajustes > Automações." } ?? "Para responder pelo Wisp, conecte a conta Google do convite em Ajustes > Automações.")
+            .font(Theme.Font.caption)
+            .foregroundStyle(Theme.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        if google.phase == .signingIn {
+            Text("Aguardando o login no navegador…").font(Theme.Font.caption).foregroundStyle(Theme.textSecondary)
+            HStack(spacing: 6) {
+                Button {
+                    google.cancelConnect()
+                    google.connect()
+                } label: {
+                    Label("Abrir login de novo", systemImage: "arrow.clockwise").font(Theme.Font.caption)
+                }
+                .buttonStyle(CapsuleButtonStyle(kind: .ghost))
+                Button("Cancelar") { google.cancelConnect() }
+                    .font(Theme.Font.caption)
+                    .buttonStyle(CapsuleButtonStyle(kind: .ghost))
+            }
+        } else {
+            Button {
+                if google.hasClient { google.connect() } else { MeetingsCoordinator.shared.openGoogleSettings() }
+            } label: {
+                Label(google.hasClient ? "Conectar Google" : "Abrir Integrações", systemImage: google.hasClient ? "person.crop.circle.badge.plus" : "gearshape")
+                    .font(Theme.Font.caption)
+            }
+            .buttonStyle(CapsuleButtonStyle(kind: .ghost))
+        }
+        if let message = google.error { InlineError(text: message) }
+    }
+
+    private static func answerLabel(_ choice: GoogleRSVPChoice) -> String {
+        switch choice {
+        case .accepted: "Aceitar"
+        case .tentative: "Talvez"
+        case .declined: "Recusar"
+        }
+    }
+
+    private static func answerTint(_ choice: GoogleRSVPChoice) -> Color {
+        switch choice {
+        case .accepted: Theme.ok
+        case .tentative: Theme.textSecondary
+        case .declined: Theme.error
         }
     }
 
@@ -454,5 +501,21 @@ struct EventDetailView: View {
         .frame(minHeight: 30)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.nav, style: .continuous).fill(Theme.surfaceHi.opacity(0.6)))
         .help(label)
+    }
+}
+
+private struct AnswerButtonStyle: ButtonStyle {
+    let tint: Color
+    let selected: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(selected ? tint : (isEnabled ? Theme.textPrimary : Theme.textTertiary))
+            .padding(.horizontal, 8)
+            .frame(height: Theme.Control.compactHeight + 4)
+            .background(Capsule().fill(selected ? tint.opacity(0.22) : Theme.surfaceHi.opacity(configuration.isPressed ? 1 : 0.6)))
+            .overlay(Capsule().strokeBorder(selected ? tint : .clear, lineWidth: 1))
+            .contentShape(Capsule())
     }
 }
