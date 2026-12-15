@@ -167,6 +167,22 @@ describe("Telegram notices", () => {
     expect(calls.some((c) => c.path.startsWith("/telegram/topics"))).toBe(false);
   });
 
+  it("a topic with no conversation here is a Telegram notice: the Telegram switch decides, not the reply one", async () => {
+    const off = world({ telegram: false }, true);
+    const first = render(<App deps={off.deps} />);
+    await connect();
+    off.state.turns = 3;
+    await later();
+    expect(card()).toBeNull();
+    first.unmount();
+    const on = world({ reply: false }, true);
+    render(<App deps={on.deps} />);
+    await connect();
+    on.state.turns = 3;
+    await later();
+    expect(within(card()!).getByText("chegou a encomenda")).toBeInTheDocument();
+  });
+
   it("shows nothing when both the Telegram and reply switches are off", async () => {
     const { state, calls, deps } = world({ telegram: false, reply: false }, true);
     render(<App deps={deps} />);

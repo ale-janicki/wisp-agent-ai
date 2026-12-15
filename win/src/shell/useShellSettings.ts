@@ -3,6 +3,7 @@ import { createFeatureApi } from "../api/feature";
 import type { SidecarInfo } from "../api/types";
 import type { SettingsState } from "../features/settings/types";
 import type { NoticeSettings } from "../notices";
+import { applyTheme } from "../features/settings/theme";
 
 const REFRESH_MS = 30_000;
 
@@ -38,6 +39,7 @@ export function useShellSettings(info: SidecarInfo | null, fetchImpl: typeof fet
     const state = await fetchState();
     if (!state) return;
     latestNotices.current = state.notices ?? null;
+    applyTheme(state.theme);
     setSettings({
       loaded: true,
       brain: Boolean(state.paths?.brain) && !state.paths?.brain_missing,

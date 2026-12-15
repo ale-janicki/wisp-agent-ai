@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { ChevronLeftIcon, LockIcon, RefreshIcon } from "../../shell/icons";
 import { useShell } from "../../shell/context";
-import { Button, ConfirmAction, Detail, Divider, Dot, Empty, Expander, Group, InlineError, Row } from "./ui";
+import { Button, ConfirmAction, Detail, Divider, Dot, Empty, Expander, Group, InlineError, Row, TextInput } from "./ui";
+import { useRichApi } from "../home/richApi";
 import { useAction, useLoad, useSettingsApi } from "./hooks";
 import type { CliTool, HookGroup, McpServer, RoutineRow, SettingsState } from "./types";
 import styles from "./Settings.module.css";
@@ -24,11 +25,15 @@ export function AutomationsPane({ state }: { state: SettingsState }) {
   const commands = useLoad(() => api.get<CommandsData>("/commands"));
   const mcp = useLoad(() => api.get<McpData>("/mcp"));
   const clis = useLoad(() => api.get<ClisData>("/clis"));
+  const musicApi = useRichApi("music");
+  const agendaApi = useRichApi("agenda");
+  const music = useLoad(() => musicApi.get<MusicStatus>("/status"));
+  const agenda = useLoad(() => agendaApi.get<AgendaStatus>("/status"));
 
   const kinds = (Object.keys(TITLES) as Kind[]).filter((kind) => (kind === "routines" ? state.blocks.routines : kind === "hooks" ? state.blocks.hooks : kind === "commands" ? state.blocks.commands : true));
   const summary = (kind: Kind): string | null => {
     switch (kind) {
-      case "integrations": return "2";
+      case "integrations": return integrationsSummary(music.data, agenda.data);
       case "routines": return routines.data?.rows.length ? `${routines.data.running} rodando · ${routines.data.rows.length}` : null;
       case "hooks": return hooks.data && hooks.data.available && !hooks.data.error ? (hooks.data.locked ? `${hooks.data.count} · ${hooks.data.locked} ${hooks.data.locked === 1 ? "trava" : "travas"}` : `${hooks.data.count}`) : null;
       case "commands": return commands.data ? `${commands.data.entries.length}` : null;
@@ -38,7 +43,7 @@ export function AutomationsPane({ state }: { state: SettingsState }) {
   };
   const content = (kind: Kind) => {
     switch (kind) {
-      case "integrations": return <Integrations />;
+      case "integrations": return <Integrations music={music.data} agenda={agenda.data} reloadMusic={music.reload} />;
       case "routines": return <Routines data={routines.data} failed={routines.failed} reload={routines.reload} />;
       case "hooks": return <Hooks data={hooks.data} failed={hooks.failed} reload={hooks.reload} />;
       case "commands": return <Commands data={commands.data} />;
@@ -60,15 +65,84 @@ export function AutomationsPane({ state }: { state: SettingsState }) {
   );
 }
 
-function Integrations() {
+/** What the Integrações card shows about each service, read from the feature that owns it. */
+export type MusicStatus = { has_client_id: boolean; client_id: string; signed_in: boolean; signing_in: boolean; media: boolean };
+export type AgendaStatus = { connected?: boolean; providers?: { kind: string; connected?: boolean; has_client?: boolean }[] };
+type Tone = "ok" | "busy" | "plain";
+type IntegrationState = { text: string; tone: Tone };
+
+export const INTEGRATIONS_TOTAL = 3;
+
+export function spotifyState(music: MusicStatus | null): IntegrationState | null {
+  if (!music) return null;
+  if (music.signed_in) return { text: "Conectado", tone: "ok" };
+  return music.has_client_id ? { text: "Não conectado", tone: "busy" } : { text: "Não configurado", tone: "plain" };
+}
+export const windowsMediaState = (music: MusicStatus | null): IntegrationState | null =>
+  music ? (music.media ? { text: "Conectado", tone: "ok" } : { text: "Não configurado", tone: "plain" }) : null;
+export function googleState(agenda: AgendaStatus | null): IntegrationState | null {
+  if (!agenda) return null;
+  const google = agenda.providers?.find((p) => p.kind === "google");
+  if (google?.connected) return { text: "Conectado", tone: "ok" };
+  return google?.has_client ? { text: "Não conectado", tone: "busy" } : { text: "Não configurado", tone: "plain" };
+}
+/** The Mac's "N · M conectadas": only what is known counts as connected. */
+export function integrationsSummary(music: MusicStatus | null, agenda: AgendaStatus | null): string {
+  const connected = [spotifyState(music), windowsMediaState(music), googleState(agenda)].filter((s) => s?.text === "Conectado").length;
+  return connected === 0 ? `${INTEGRATIONS_TOTAL}` : `${INTEGRATIONS_TOTAL} · ${connected} ${connected === 1 ? "conectada" : "conectadas"}`;
+}
+
+function Integrations({ music, agenda, reloadMusic }: { music: MusicStatus | null; agenda: AgendaStatus | null; reloadMusic: () => Promise<void> }) {
   const { navigate } = useShell();
+  const api = useRichApi("music");
+  const [draft, setDraft] = useState(music?.client_id ?? "");
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setDraft(music?.client_id ?? ""), [music?.client_id]);
+  const spotify = spotifyState(music);
+  const windows = windowsMediaState(music);
+  const google = googleState(agenda);
+  const run = async (job: () => Promise<unknown>, failure: string) => {
+    setError(null);
+    try {
+      await job();
+      await reloadMusic();
+    } catch {
+      setError(failure);
+    }
+  };
+  const sentence = !music
+    ? "Lendo o estado do Spotify…"
+    : music.signed_in
+      ? "Conectado. A sessão fica guardada só neste PC, protegida pelo Windows."
+      : music.signing_in
+        ? "Conectando pelo navegador…"
+        : music.has_client_id
+          ? "Conecte na aba Música."
+          : "Crie seu app no Spotify (developer.spotify.com/dashboard), cadastre o endereço http://127.0.0.1:43821/callback e cole o Client ID aqui.";
   return (
     <>
-      <Row title="Spotify" detail="Conecte pela aba Música.">
+      <Row title="Spotify" detail={sentence}>
+        {spotify && <Dot tone={spotify.tone} />}
+        {spotify && <span className={styles.dim}>{spotify.text}</span>}
+        {music?.signed_in && <Button onClick={() => void run(() => api.post("/signout"), "Não consegui sair do Spotify.")}>Sair</Button>}
         <Button onClick={() => navigate("music")}>Abrir Música</Button>
+      </Row>
+      <Row title="Spotify Client ID">
+        <TextInput aria-label="Spotify Client ID" placeholder="cole o Client ID do seu app" value={draft} onChange={(e) => setDraft(e.target.value)} />
+        <Button disabled={!music || !draft.trim() || draft.trim() === music.client_id} onClick={() => void run(() => api.put("/client", { client_id: draft.trim() }), "Não consegui salvar o Client ID.")}>
+          Salvar
+        </Button>
+      </Row>
+      {error && <InlineError text={error} />}
+      <Divider />
+      <Row title="Música do Windows" detail="O Wisp lê o que toca em qualquer player pelo controle de mídia do Windows. Não precisa de permissão.">
+        {windows && <Dot tone={windows.tone} />}
+        {windows && <span className={styles.dim}>{windows.text}</span>}
       </Row>
       <Divider />
       <Row title="Google Agenda" detail="Conecte pela aba Agenda.">
+        {google && <Dot tone={google.tone} />}
+        {google && <span className={styles.dim}>{google.text}</span>}
         <Button onClick={() => navigate("agenda")}>Abrir Agenda</Button>
       </Row>
     </>

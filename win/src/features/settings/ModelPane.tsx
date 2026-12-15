@@ -2,13 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import type { FeatureApi } from "../../api/feature";
 import { Button, Detail, Group, InlineError, Radio, sentence } from "./ui";
 import { useAction, useLoad, useSettingsApi } from "./hooks";
+import { useOpenExternal } from "../home/external";
 import type { DoctorReport, EngineId, PermissionChoice, Report, SettingsState } from "./types";
+
+const INSTALL_PAGE = { claude: "https://docs.claude.com/en/docs/claude-code", codex: "https://github.com/openai/codex" } as const;
 
 export const LOGIN_POLL_MS = 3000;
 export const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 const NAMES: Record<EngineId, string> = { claude: "Claude", codex: "Codex", local: "IA local" };
 const ENGINES: EngineId[] = ["claude", "codex", "local"];
 const CLAUDE_INSTALL = "irm https://claude.ai/install.ps1 | iex";
+const CODEX_INSTALL = "npm install -g @openai/codex";
 
 type Props = { state: SettingsState; reload: () => Promise<void> };
 
@@ -49,6 +53,17 @@ export function ModelPane({ state, reload }: Props) {
   const engine = useAction();
   const [notice, setNotice] = useState<string | null>(null);
   const check = (id: string) => doctor.data?.checks.find((c) => c.id === id);
+  // The e-mail approval gate of the Codex is only worth reading once the Codex is installed and logged in.
+  const codexUsable = check("codex")?.ok === true && check("codex_login")?.ok === true;
+  const [gate, setGate] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!codexUsable) return;
+    let live = true;
+    void api.get<{ ready: boolean | null }>("/codex/gate").then((answer) => live && setGate(answer.ready)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [api, codexUsable, doctor.data]);
 
   const select = async (kind: EngineId) => {
     if (kind === state.engine || engine.busy) return;
@@ -66,7 +81,10 @@ export function ModelPane({ state, reload }: Props) {
     if (kind === "local") return "A IA local ainda não roda no Windows. Use o Claude ou o Codex.";
     if (!doctor.data) return "Conferindo o Codex…";
     const fallback = state.engine === "codex" ? " Enquanto isso o Wisp responde pelo Claude." : "";
-    if (check("codex")?.ok && check("codex_login")?.ok) return "Codex instalado e com login feito.";
+    if (check("codex")?.ok && check("codex_login")?.ok) {
+      if (gate === false) return "Codex instalado, mas o envio de e-mail está sem a trava de aprovação: rode `wisp harness sync`." + fallback;
+      return "Codex instalado e com login feito.";
+    }
     if (check("codex")?.ok) return "Codex instalado, mas falta entrar: use Conectar Codex.";
     return `Codex não está instalado neste PC.${fallback}`;
   };
@@ -99,6 +117,7 @@ function ConnectBlock({ api, kind, doctor, recheck }: { api: FeatureApi; kind: "
   const started = useRef(0);
   const checks = Object.fromEntries((doctor?.checks ?? []).map((c) => [c.id, c]));
   const installed = checks[kind]?.ok === true;
+  const openExternal = useOpenExternal();
   const loggedIn = checks[`${kind}_login`]?.ok === true;
 
   useEffect(() => {
@@ -131,8 +150,13 @@ function ConnectBlock({ api, kind, doctor, recheck }: { api: FeatureApi; kind: "
             <Button onClick={() => void navigator.clipboard?.writeText(CLAUDE_INSTALL)}>Copiar comando</Button>
           </>
         ) : (
-          <Detail text="Instale com: npm install -g @openai/codex" mono />
+          <>
+            <Detail text="Cole este comando no terminal para instalar:" />
+            <Detail text={CODEX_INSTALL} mono />
+            <Button onClick={() => void navigator.clipboard?.writeText(CODEX_INSTALL)}>Copiar comando</Button>
+          </>
         )}
+        <Button onClick={() => openExternal(INSTALL_PAGE[kind])}>Veja como instalar</Button>
         <Button onClick={() => void recheck()}>Conferir de novo</Button>
       </div>
     );
@@ -155,7 +179,7 @@ function ConnectBlock({ api, kind, doctor, recheck }: { api: FeatureApi; kind: "
       ) : (
         <>
           {flow === "timed_out" && <Detail text="O login não apareceu em 10 minutos. Conecte de novo quando quiser." />}
-          <Detail text="Uma janela de terminal abre e pede o login do Claude." />
+          <Detail text={`Uma janela de terminal abre e pede o login do ${name}.`} />
           <Button kind="accent" onClick={() => void open()}>{`Conectar ${name}`}</Button>
         </>
       )}
@@ -175,6 +199,8 @@ function PermissionGroup({ state, reload }: Props) {
     await reload();
   };
   const note = permissionNote(state);
+  // A session that asked the Claude for Automático and got another mode: the account has none, so the option is closed (the Mac's autoUnavailable).
+  const autoClosed = state.engine === "claude" && state.auto_unavailable === true;
   return (
     <Group title={`Permissões do ${NAMES[state.engine]}`} caption="Vale para as conversas do Wisp a partir da próxima mensagem; uma resposta em andamento termina no modo anterior.">
       {options.map(([choice, title, detail]) => (
@@ -182,7 +208,8 @@ function PermissionGroup({ state, reload }: Props) {
           key={choice}
           selected={state.permission.choice === choice}
           title={title}
-          detail={detail}
+          detail={choice === "auto" && autoClosed ? "Indisponível nesta conta: o Claude não aceitou o modo Automático." : detail}
+          disabled={choice === "auto" && autoClosed}
           titleTone={choice === "bypassPermissions" ? "error" : undefined}
           onSelect={() => {
             if (state.permission.choice === choice) return;

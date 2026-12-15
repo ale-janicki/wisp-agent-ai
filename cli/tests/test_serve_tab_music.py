@@ -374,6 +374,33 @@ def test_client_id_is_saved_in_the_wisp_config_and_env_wins(served, monkeypatch)
     assert c.get("/api/music/status").json()["client_id"] == "from-env"
 
 
+def test_client_id_lives_in_settings_json_under_the_macs_key_and_old_spotify_json_still_reads(served, monkeypatch):
+    from wisp.serve.features.settings import store
+    served(None, signed_in=False)
+    c = client()
+    music.client_id_path().parent.mkdir(parents=True, exist_ok=True)
+    music.client_id_path().write_text(json.dumps({"client_id": "legacy-id"}))
+    assert c.get("/api/music/status").json()["client_id"] == "legacy-id"
+    c.put("/api/music/client", json={"client_id": " new-id "})
+    assert store.read_settings()["spotifyClientID"] == "new-id"
+    assert json.loads(music.client_id_path().read_text())["client_id"] == "new-id"
+    store.write_settings({"spotifyClientID": "from-mac"})
+    assert c.get("/api/music/status").json()["client_id"] == "from-mac"
+    monkeypatch.setenv("WISP_SPOTIFY_CLIENT_ID", "from-env")
+    assert c.get("/api/music/status").json()["client_id"] == "from-env"
+
+
+def test_saving_the_client_id_over_a_corrupt_settings_file_is_refused_and_nothing_is_mirrored(served):
+    from wisp.serve.features.settings import store
+    served(None, signed_in=False)
+    store.settings_path().parent.mkdir(parents=True, exist_ok=True)
+    store.settings_path().write_bytes(b"{ broken")
+    answer = client().put("/api/music/client", json={"client_id": "abc"})
+    assert answer.status_code == 409 and "corrompido" in answer.json()["error"]
+    assert store.settings_path().read_bytes() == b"{ broken"
+    assert not music.client_id_path().exists()
+
+
 def test_connect_logs_in_on_the_fixed_loopback_port_with_pkce(served, monkeypatch):
     def handler(request):
         if request.url.host == "accounts.spotify.com":

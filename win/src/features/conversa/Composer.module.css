@@ -69,7 +69,7 @@
 }
 .send:disabled {
   background: var(--accent-fill);
-  color: rgba(163, 214, 92, 0.45);
+  color: color-mix(in srgb, var(--accent) 45%, transparent);
   cursor: default;
 }
 .stop {

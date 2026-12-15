@@ -68,6 +68,7 @@ class Host:
         self._prefix: tuple[float, str | None] = (0.0, None)
         self.telegram = telegram.Telegram()
         self.auth_required = False
+        self.auto_unavailable = False  # the CLI answered a session that asked for "auto" with another mode
         self.current_id: str | None = None
         self._tails: dict[tuple, str] = {}
 
@@ -209,6 +210,11 @@ class TokenAuth:
             await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
             return
         await self.app(scope, receive, send)
+
+
+async def settings_unavailable(request: Request, error: Exception) -> Response:
+    """A settings write the file's state forbids (unreadable, corrupt) is a 409 with the sentence, not a 500."""
+    return JSONResponse({"error": str(error)}, status_code=409)
 
 
 def create_app(token: str, heartbeat: float = protocol.HEARTBEAT_SECONDS) -> CORSMiddleware:
@@ -462,7 +468,7 @@ def create_app(token: str, heartbeat: float = protocol.HEARTBEAT_SECONDS) -> COR
         Route("/events", events, methods=["GET"]),
         *chat_routes.build(host),
         *features.mounts(),
-    ], lifespan=lifespan)
+    ], lifespan=lifespan, exception_handlers={settings_store.SettingsUnavailable: settings_unavailable})
     app.state.host = host
     return CORSMiddleware(TokenAuth(app, token), allow_origins=protocol.ALLOWED_ORIGINS,
                           allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])

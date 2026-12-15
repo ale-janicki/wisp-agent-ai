@@ -21,6 +21,12 @@ export type SettingsState = {
   notices: Record<NoticeKey, boolean>;
   blocks: { routines: boolean; hooks: boolean; commands: boolean };
   setup_finished: boolean;
+  /** The Mac's `theme` / `custom` keys of settings.json. */
+  theme?: { theme: string; custom: { accent: string; background: string; surface: string } | null };
+  /** A sentence about the settings file itself (it was corrupt and was set aside), shown at the foot of Ajustes. */
+  notice?: string | null;
+  /** A session that asked for Automático was answered with another mode: this account has none. */
+  auto_unavailable?: boolean;
 };
 
 export type NoticeKey = "doNotDisturb" | "reply" | "telegram" | "reminder" | "update" | "approval" | "meeting" | "invite";

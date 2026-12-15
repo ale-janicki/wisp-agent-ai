@@ -1090,6 +1090,8 @@ class ConversationSession:
                 self._restart_process()
 
     def _reported_mode(self, mode: str) -> None:
+        if self._session_mode == "auto":
+            self.host.auto_unavailable = mode != "auto"
         if self._session_mode == "auto" and mode != "auto":
             self._publish("system", text=f"o modo Automático não está disponível nesta conta; esta conversa roda no modo {mode}")
 

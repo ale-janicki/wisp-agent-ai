@@ -6,6 +6,7 @@ import { Button, Detail, Divider, Group, InlineError, Radio, Row, TextInput, sen
 import { pickFolder } from "./pickFolder";
 import { useSettingsApi } from "./hooks";
 import { TelegramGroup } from "./GeneralPane";
+import { ThisPc } from "./ThisPc";
 import type { Detail as StepDetail, DoctorReport, Report, SettingsState } from "./types";
 import styles from "./Settings.module.css";
 
@@ -218,6 +219,7 @@ export function SetupWizard({ state, onFinish, onClose }: Props) {
   return (
     <TabCard title="Configurar o Wisp" icon={GearIcon}>
       <div className={styles.scroll}>
+        <ThisPc />
         <Group title="O que o Wisp confere" caption="Cada passo mostra o que realmente rodou em “detalhes”. Começar só refaz o que faltar.">
           <ol className={styles.steps}>
             {ORDER.map((id) => (

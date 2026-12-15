@@ -33,6 +33,11 @@ export async function toggleFullscreen(): Promise<void> {
   if (inTauri()) await invoke("toggle_fullscreen");
 }
 
+/** The failed pill's "Tentar de novo": the app prepares and starts its server again. */
+export async function retrySidecar(): Promise<boolean> {
+  return inTauri() ? invoke<boolean>("retry_sidecar") : false;
+}
+
 export async function quit(): Promise<void> {
   if (inTauri()) await invoke("quit_app");
 }

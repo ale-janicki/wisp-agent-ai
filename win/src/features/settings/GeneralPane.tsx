@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Button, Detail, Divider, Group, InlineError, Row, TextInput, ToggleRow, sentence } from "./ui";
 import { useAction, useLoad, useSettingsApi } from "./hooks";
+import { revealPath } from "../../shell/bridge";
+import { useRichApi } from "../home/richApi";
+import { setTerminalHooks, terminalHooksOn } from "./terminalHooks";
 import { pickFolder } from "./pickFolder";
 import { loginSentence, tauriLoginItem, type LoginItemApi } from "./loginItem";
 import type { Lesson, LoginStatus, Report, SettingsState } from "./types";
@@ -19,21 +22,27 @@ const FOLDER_CONTENTS: [string, string][] = [
   ["modelos.toml", "o motor e os modelos"],
 ];
 
-type Props = { state: SettingsState; reload: () => Promise<void>; openSetup: () => void; loginItem?: LoginItemApi };
+type Props = { state: SettingsState; reload: () => Promise<void>; openSetup: () => void; loginItem?: LoginItemApi; reveal?: (path: string) => Promise<void> };
 
-export function GeneralPane({ state, reload, openSetup, loginItem = tauriLoginItem }: Props) {
+export function GeneralPane({ state, reload, openSetup, loginItem = tauriLoginItem, reveal = revealPath }: Props) {
   return (
     <>
       <Group title="Geral">
         <LoginItemRow api={loginItem} />
         <Divider />
-        <PathRow title="Pasta do Wisp" keyName="wisp_dir" value={state.paths.wisp_dir} isDefault={!state.paths.has_wisp_dir && state.paths.wisp_dir === "~/Wisp"} reload={reload} />
+        <ClipboardRow />
+        <Divider />
+        <TerminalBlocksRow />
+        <Divider />
+        <PathRow title="Pasta do Wisp" keyName="wisp_dir" value={state.paths.wisp_dir} isDefault={!state.paths.has_wisp_dir && state.paths.wisp_dir === "~/Wisp"} reload={reload} reveal={reveal} />
         <details>
           <summary>O que tem dentro</summary>
           {FOLDER_CONTENTS.map(([name, detail]) => (
             <Detail key={name} text={`${name}  ${detail}`} mono />
           ))}
         </details>
+        <Divider />
+        <ShimRow />
         <Divider />
         <Row title="Setup" detail="Abre de novo a tela que reconhece o PC e confere o motor, o cérebro e as ferramentas. Começar só refaz o que faltar ou o que você mudar.">
           <Button onClick={openSetup}>Rodar o setup de novo</Button>
@@ -71,7 +80,96 @@ function LoginItemRow({ api }: { api: LoginItemApi }) {
   );
 }
 
-function PathRow({ title, keyName, value, isDefault, reload }: { title: string; keyName: "wisp_dir" | "brain"; value: string; isDefault: boolean; reload: () => Promise<void> }) {
+/** The `wisp` command for the terminal (setup step "shim"): safe to run again, it says when it is already there or when another `wisp` is in the way. */
+function ShimRow() {
+  const api = useSettingsApi();
+  const action = useAction();
+  const [message, setMessage] = useState<string | null>(null);
+  const install = async () => {
+    setMessage(null);
+    const report = await action.run("shim", () => api.post<Report>("/setup/shim"), "Não consegui instalar o comando wisp.");
+    if (!report) return;
+    if (report.status === "failed") action.fail("shim", sentence(report.summary));
+    else setMessage(`${sentence(report.summary)}${report.data.path ? `: ${report.data.path}` : ""}`);
+  };
+  return (
+    <div>
+      <Row title="Comando wisp no terminal" detail="Cria o comando wisp (um wisp.cmd na pasta de ferramentas do Wisp) para chamar o Wisp pelo terminal.">
+        <Button disabled={action.busy === "shim"} onClick={() => void install()}>Instalar o comando</Button>
+      </Row>
+      {message && <Detail text={message} />}
+      {action.error && <InlineError text={action.error.text} />}
+    </div>
+  );
+}
+
+/** The Copiados switch: the capture flag lives with the clipboard feature (the same one the tab's "Ligar" sets). */
+function ClipboardRow() {
+  const api = useRichApi("clipboard");
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void api.get<{ capture: boolean }>("/items").then((answer) => live && setOn(answer.capture)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [api]);
+  const change = async (next: boolean) => {
+    setError(null);
+    try {
+      setOn((await api.put<{ capture: boolean }>("/capture", { enabled: next })).capture);
+    } catch {
+      setError("Não consegui mudar o que o Wisp guarda dos copiados.");
+    }
+  };
+  return (
+    <ToggleRow
+      title="Guardar copiados"
+      detail={error ?? "Guarda o que você copia enquanto o Wisp roda. Senhas de gerenciadores nunca entram."}
+      detailTone={error ? "error" : undefined}
+      on={on === true}
+      enabled={on !== null}
+      onChange={(next) => void change(next)}
+    />
+  );
+}
+
+function TerminalBlocksRow() {
+  const [on, setOn] = useState(terminalHooksOn);
+  return (
+    <ToggleRow
+      title="Integração do shell (blocos)"
+      detail="O terminal liga ganchos no PowerShell, bash ou cmd, sem tocar nos seus arquivos, e cada comando vira um bloco. Vale para as próximas sessões."
+      on={on}
+      onChange={(next) => {
+        setTerminalHooks(next);
+        setOn(next);
+      }}
+    />
+  );
+}
+
+function RevealFolder({ reveal }: { reveal: (path: string) => Promise<void> }) {
+  const api = useSettingsApi();
+  const [error, setError] = useState(false);
+  const show = async () => {
+    setError(false);
+    try {
+      await reveal((await api.get<{ path: string }>("/folder")).path);
+    } catch {
+      setError(true);
+    }
+  };
+  return (
+    <>
+      <Button onClick={() => void show()}>Mostrar no Explorer</Button>
+      {error && <InlineError text="Não consegui abrir a pasta do Wisp." />}
+    </>
+  );
+}
+
+function PathRow({ title, keyName, value, isDefault, reload, reveal }: { title: string; keyName: "wisp_dir" | "brain"; value: string; isDefault: boolean; reload: () => Promise<void>; reveal?: (path: string) => Promise<void> }) {
   const api = useSettingsApi();
   const action = useAction();
   const [draft, setDraft] = useState(value);
@@ -98,7 +196,10 @@ function PathRow({ title, keyName, value, isDefault, reload }: { title: string; 
             <Button onClick={() => { setEditing(false); setDraft(value); }}>Cancelar</Button>
           </>
         ) : (
-          <Button disabled={!!action.busy} onClick={() => setEditing(true)}>Trocar…</Button>
+          <>
+            <Button disabled={!!action.busy} onClick={() => setEditing(true)}>Trocar…</Button>
+            {reveal && <RevealFolder reveal={reveal} />}
+          </>
         )}
       </Row>
       {editing && <Detail text="Trocar o caminho não move nada: aponta o Wisp para outra pasta. Use um caminho completo (como C:\Users\você\Wisp)." />}
@@ -112,6 +213,17 @@ function BrainGroup({ state, reload }: { state: SettingsState; reload: () => Pro
   const action = useAction();
   const lessons = useLoad(() => api.get<{ lessons: Lesson[]; pending: Lesson[] }>("/lessons"));
   const brain = state.paths.brain;
+  // "Aprender com as conversas" on means the harvest task exists (the Windows stand-in for the Mac's periodic harvest): an install that predates it, or a task someone deleted, is put back.
+  useEffect(() => {
+    let live = true;
+    void api
+      .get<{ on: boolean; scheduled: boolean | null }>("/learn")
+      .then((answer) => (live && answer.on && answer.scheduled === false ? api.post("/learn", { on: true }) : undefined))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [api]);
   const create = async () => {
     const answer = await action.run("create", () => api.post<{ ok: boolean; error?: string }>("/brain/create"), "Não consegui rodar o comando do Wisp.");
     if (answer && !answer.ok) action.fail("create", answer.error ?? "Não consegui criar o cérebro.");
@@ -119,8 +231,9 @@ function BrainGroup({ state, reload }: { state: SettingsState; reload: () => Pro
     await lessons.reload();
   };
   const learn = async (on: boolean) => {
-    const answer = await action.run("learn", () => api.post<{ ok: boolean; error?: string }>("/learn", { on }), "Não consegui salvar no wisp.json.");
+    const answer = await action.run("learn", () => api.post<{ ok: boolean; error?: string; warning?: string }>("/learn", { on }), "Não consegui salvar no wisp.json.");
     if (answer && !answer.ok) action.fail("learn", answer.error ?? "Não consegui salvar no wisp.json.");
+    else if (answer?.warning) action.fail("learn", answer.warning);
     await reload();
   };
   const change = async (kind: "confirm" | "discard" | "forget", lesson: Lesson) => {
