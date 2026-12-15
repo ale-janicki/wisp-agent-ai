@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useShell } from "../../shell/context";
+import { GearIcon } from "../../shell/icons";
 import { Composer } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { EnginePicker } from "./EnginePicker";
@@ -11,7 +12,7 @@ import { useFileDrop } from "./useFileDrop";
 import styles from "./ConversaTab.module.css";
 
 export function ConversaTab() {
-  const { session, draft, setDraft, focusComposer, navigate } = useShell();
+  const { session, draft, setDraft, focusComposer, navigate, persona: who, openTabSettings } = useShell();
   const chat = session.state;
   const mine = chat.permissions.filter((r) => r.conversationId === chat.currentId);
   const attention = new Set([...chat.permissions.map((r) => r.conversationId), ...chat.unseen]);
@@ -22,7 +23,7 @@ export function ConversaTab() {
   const { refreshEngines, attachPaths } = session;
   const dropping = useFileDrop(attachPaths, !chat.closed);
   const enginesKnown = chat.engines !== null;
-  const persona = chat.persona?.name || "Wisp";
+  const persona = who?.name || "Wisp";
   const blocked = chat.readiness?.blocks === true ? chat.readiness : null;
   const telegramOn = chat.telegram?.enabled === true;
   const step = chat.currentId ? chat.steps[chat.currentId] : undefined;
@@ -100,10 +101,15 @@ export function ConversaTab() {
           )}
           <UsageIndicator usage={chat.usage} />
           <EnginePicker overview={chat.engines} onChoose={(engine) => void session.chooseEngine(engine)} />
+          {openTabSettings && (
+            <button type="button" className={styles.gear} title="Ajustes de Conversa" aria-label="Ajustes de Conversa" onClick={openTabSettings}>
+              <GearIcon size={14} />
+            </button>
+          )}
         </header>
         {empty ? (
           <div className={styles.empty}>
-            {chat.persona?.avatar && <img className={styles.avatar} src={chat.persona.avatar} alt="" />}
+            {who?.avatar && <img className={styles.avatar} src={who.avatar} alt="" />}
             <span>Pergunte qualquer coisa ao {persona}</span>
           </div>
         ) : (

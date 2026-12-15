@@ -69,6 +69,7 @@ def test_list_endpoint_uses_the_profile_file_with_tilde_expanded(client, profile
     body = client.get("/api/tasks/list", headers=AUTH).json()
     assert body["configured"] and body["file"] == "tarefas.md" and body["open_count"] == 5
     assert body["brain_path"] is None
+    assert body["path"] == str(profile["home_file"].resolve())
 
 
 def test_list_reports_brain_relative_path_when_the_file_is_inside_the_brain(client, profile):

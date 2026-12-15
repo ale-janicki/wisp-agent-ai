@@ -23,7 +23,6 @@ const FRAME_SETTLE: Duration = Duration::from_millis(400);
 /// A just-applied mode shuffles the window around; those moves are not the user's.
 const APPLY_QUIET_MS: u64 = 800;
 const WATCH_EVERY: Duration = Duration::from_secs(2);
-const AVATAR_LIMIT: u64 = 2 * 1024 * 1024;
 
 static LAST_APPLY: AtomicU64 = AtomicU64::new(0);
 static CURRENT_MODE: Mutex<String> = Mutex::new(String::new());
@@ -139,42 +138,6 @@ pub fn toggle_fullscreen(app: &AppHandle) -> Result<(), String> {
     }
     let full = window.is_fullscreen().map_err(|e| e.to_string())?;
     window.set_fullscreen(!full).map_err(|e| e.to_string())
-}
-
-const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-fn base64(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
-        out.push(BASE64[(n >> 18) as usize & 63] as char);
-        out.push(BASE64[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { BASE64[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { BASE64[n as usize & 63] as char } else { '=' });
-    }
-    out
-}
-
-fn picture_type(path: &Path) -> Option<&'static str> {
-    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        _ => None,
-    }
-}
-
-/// The persona picture as a data URL (the page's CSP only takes `data:` images); None for a missing, oversized or non-picture file.
-pub fn avatar_image(path: &str) -> Option<String> {
-    let path = Path::new(path);
-    let kind = picture_type(path)?;
-    let meta = fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > AVATAR_LIMIT {
-        return None;
-    }
-    let bytes = fs::read(path).ok()?;
-    Some(format!("data:{kind};base64,{}", base64(&bytes)))
 }
 
 #[cfg(windows)]
@@ -601,29 +564,6 @@ mod tests {
         write_atomic(&path, &serde_json::to_vec(&next).unwrap()).unwrap();
         assert_eq!(read_saved(&path), Some(next));
         assert!(!path.with_extension("json.tmp").exists());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn base64_matches_the_standard_alphabet_and_padding() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-    }
-
-    #[test]
-    fn only_small_pictures_become_data_urls() {
-        let dir = std::env::temp_dir().join(format!("wisp-avatar-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let png = dir.join("a.PNG");
-        fs::write(&png, b"foo").unwrap();
-        assert_eq!(avatar_image(png.to_str().unwrap()).as_deref(), Some("data:image/png;base64,Zm9v"));
-        let text = dir.join("a.txt");
-        fs::write(&text, b"foo").unwrap();
-        assert_eq!(avatar_image(text.to_str().unwrap()), None);
-        assert_eq!(avatar_image(dir.join("missing.png").to_str().unwrap()), None);
         fs::remove_dir_all(&dir).unwrap();
     }
 

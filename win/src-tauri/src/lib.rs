@@ -57,11 +57,6 @@ fn toggle_fullscreen(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn avatar_image(path: String) -> Option<String> {
-    shell::avatar_image(&path)
-}
-
-#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.state::<SidecarHost>().kill();
     app.exit(0);
@@ -153,7 +148,6 @@ pub fn run() {
             shell_drop_pill,
             shell_initial_mode,
             toggle_fullscreen,
-            avatar_image,
             quit_app,
             terminal::terminal_spawn,
             terminal::terminal_write,

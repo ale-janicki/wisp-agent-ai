@@ -7,6 +7,9 @@ import { fakeFetch } from "../../test/fakes";
 import { filterGroups, urgentFirst, type TaskGroup } from "./filter";
 import { TasksTab } from "./TasksTab";
 
+const bridge = vi.hoisted(() => ({ revealPath: vi.fn(async (_path: string) => {}) }));
+vi.mock("../../shell/bridge", async (original) => ({ ...(await original<typeof import("../../shell/bridge")>()), ...bridge }));
+
 const info = { port: 4242, token: "tok" };
 
 const item = (over: Partial<TaskGroup["items"][number]>) => ({
@@ -67,6 +70,28 @@ describe("Tarefas tab against a fake sidecar", () => {
     await userEvent.clear(screen.getByRole("searchbox", { name: "Buscar tarefas" }));
     await userEvent.type(screen.getByRole("searchbox", { name: "Buscar tarefas" }), "nada");
     expect(screen.getByText("Nenhuma tarefa com “nada”")).toBeInTheDocument();
+  });
+
+  it("shows a task file that lives outside the brain selected in Explorer, and opens the Brain for one inside it", async () => {
+    bridge.revealPath.mockClear();
+    const outside = render(
+      <Harness routes={{ "GET /api/tasks/list": () => ({ ...list(), file: "tarefas.md", path: "C:\\Users\\Ana\\tarefas.md", brain_path: null }) }} />,
+    );
+    await userEvent.click(await screen.findByText("Entregar relatório"));
+    expect(bridge.revealPath).toHaveBeenCalledWith("C:\\Users\\Ana\\tarefas.md");
+    outside.unmount();
+
+    bridge.revealPath.mockClear();
+    render(<Harness routes={{ "GET /api/tasks/list": () => ({ ...list(), path: "C:\\brain\\pendencias.md" }) }} />);
+    await userEvent.click(await screen.findByText("Entregar relatório"));
+    expect(bridge.revealPath).not.toHaveBeenCalled();
+  });
+
+  it("says when Explorer could not show the file", async () => {
+    bridge.revealPath.mockRejectedValueOnce(new Error("sem janela"));
+    render(<Harness routes={{ "GET /api/tasks/list": () => ({ ...list(), file: "tarefas.md", path: "C:\\x\\tarefas.md", brain_path: null }) }} />);
+    await userEvent.click(await screen.findByText("Entregar relatório"));
+    expect(await screen.findByText("Não consegui mostrar tarefas.md no Explorador de Arquivos.")).toBeInTheDocument();
   });
 
   it("says when there is nothing open, when no file is set and when the file cannot be read", async () => {

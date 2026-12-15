@@ -12,6 +12,10 @@ export type ChatDeps = {
   onFeatureEvent?: (event: FeatureEvent) => void;
   /** Every chat event as it arrives, for things that live outside the chat state (the pill's notices). */
   onServerEvent?: (event: ServerEvent) => void;
+  /** The event stream (re)connected, for things that read again then (the persona). */
+  onOpen?: () => void;
+  /** How the persona calls the user, from the app's one persona read; goes into the text written for attachments. */
+  personaUser?: string;
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -124,13 +128,9 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
   const telegramRef = useRef(state.telegram);
   telegramRef.current = state.telegram;
   const personaUser = useRef("");
-  personaUser.current = state.persona?.user ?? "";
-
-  const refreshPersona = useCallback(
-    () => client.persona().then((persona) => dispatch({ type: "persona", persona }), () => undefined),
-    [client],
-  );
-
+  personaUser.current = deps.personaUser ?? "";
+  const onOpenRef = useRef(deps.onOpen);
+  onOpenRef.current = deps.onOpen;
   const refreshReadiness = useCallback(
     (recheck = false) => client.readiness(recheck).then((readiness) => dispatch({ type: "readiness", readiness }), () => undefined),
     [client],
@@ -178,16 +178,16 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
           }
         },
         onOpen: () => {
+          onOpenRef.current?.();
           void refreshList();
           void refreshUsage();
           void refreshPins();
-          void refreshPersona();
           void refreshReadiness();
           void refreshTelegram();
           if (currentRef.current && topicOf(currentRef.current) === null) void open(currentRef.current, followingRef.current);
         },
       }),
-    [info, deps.createSource, deps.onFeatureEvent, deps.onServerEvent, refreshList, refreshUsage, refreshPins, refreshPersona, refreshReadiness, refreshTelegram, open],
+    [info, deps.createSource, deps.onFeatureEvent, deps.onServerEvent, refreshList, refreshUsage, refreshPins, refreshReadiness, refreshTelegram, open],
   );
 
   // The Telegram list is read again every 30 s, as the Mac does.
@@ -495,7 +495,11 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
     [client, savePins],
   );
 
-  const newConversation = useCallback(() => dispatch({ type: "reset-current" }), []);
+  const newConversation = useCallback(() => {
+    // A send right after this (Início on a closed conversation) must already see no current one.
+    currentRef.current = null;
+    dispatch({ type: "reset-current" });
+  }, []);
 
   return {
     state,
@@ -517,7 +521,6 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
     refreshEngines,
     chooseEngine,
     recheck,
-    refreshPersona,
     refreshReadiness,
     fileInfo,
     openTopic,

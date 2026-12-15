@@ -7,7 +7,6 @@ const bridge = vi.hoisted(() => ({
   setMode: vi.fn(async () => {}),
   quit: vi.fn(async () => {}),
   toggleFullscreen: vi.fn(async () => {}),
-  avatarImage: vi.fn(async () => null),
   initialMode: vi.fn(async () => "pill" as const),
   openTarget: vi.fn(async () => {}),
   readSidecar: vi.fn(async () => ({ status: "ready" as const, port: 4242, token: "tok" })),
@@ -107,6 +106,108 @@ describe("pill notices", () => {
     await userEvent.click(screen.getByRole("button", { name: "Wisp" }));
     await reply();
     expect(card()).not.toBeNull();
+  });
+});
+
+describe("Telegram notices", () => {
+  const topic = (turns: number) => ({
+    thread: 7, name: "Casa", session_id: "s7", cwd: "C:\\wisp", turns, last_used: 100 + turns, host: null, fixed: false, conversation: null, conversation_id: null,
+  });
+  const world = (notices: object, enabled: boolean) => {
+    const state = { turns: 2 };
+    const { impl, calls } = fakeFetch({
+      "GET /conversations": () => ({ items: [] }),
+      "GET /api/settings/state": () => ({ notices: { ...defaults, ...notices }, setup_finished: true }),
+      "GET /telegram": () => ({ enabled, status: { state: "up", detail: null }, topics: enabled ? [topic(state.turns)] : null, error: null }),
+      "GET /telegram/topics/7": () => ({ unchanged: false, stamp: 1, title: "Casa", messages: [{ role: "assistant", blocks: [{ type: "text", text: "chegou a encomenda" }] }] }),
+    });
+    return { state, calls, deps: { fetchImpl: impl, createSource: (u: string) => new FakeEventSource(u) as unknown as EventSource } };
+  };
+  // The chat reads Telegram when its event stream opens; the notices follow what the chat read.
+  const connect = async () => {
+    await settle();
+    await act(async () => {
+      FakeEventSource.last().open();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  };
+  const later = () => act(async () => void (await vi.advanceTimersByTimeAsync(30_500)));
+
+  it("tells of new talk in a topic with the topic's name and last words, but not on the first read", async () => {
+    const { state, calls, deps } = world({}, true);
+    render(<App deps={deps} />);
+    await connect();
+    expect(card()).toBeNull();
+    state.turns = 3;
+    await later();
+    expect(within(card()!).getByText("Casa")).toBeInTheDocument();
+    expect(within(card()!).getByText("chegou a encomenda")).toBeInTheDocument();
+    // The chat's own read is the only one: one on connect, one at 30 s.
+    expect(calls.filter((c) => c.path === "/telegram")).toHaveLength(2);
+  });
+
+  it("opens the Conversa tab when the card of a topic is clicked", async () => {
+    const { state, deps } = world({}, true);
+    render(<App deps={deps} />);
+    await connect();
+    state.turns = 3;
+    await later();
+    await userEvent.click(within(card()!).getByText("chegou a encomenda"));
+    expect(localStorage.getItem("wisp.tab")).toBe("conversa");
+    expect(bridge.setMode).toHaveBeenLastCalledWith("panel", true);
+  });
+
+  it("reads no topic and shows nothing while Telegram is off", async () => {
+    const { state, calls, deps } = world({}, false);
+    render(<App deps={deps} />);
+    await connect();
+    state.turns = 3;
+    await later();
+    expect(card()).toBeNull();
+    expect(calls.some((c) => c.path.startsWith("/telegram/topics"))).toBe(false);
+  });
+
+  it("shows nothing when both the Telegram and reply switches are off", async () => {
+    const { state, calls, deps } = world({ telegram: false, reply: false }, true);
+    render(<App deps={deps} />);
+    await connect();
+    state.turns = 3;
+    await later();
+    expect(card()).toBeNull();
+    expect(calls.some((c) => c.path.startsWith("/telegram/topics"))).toBe(false);
+  });
+});
+
+describe("persona on the pill", () => {
+  it("draws the picture of the persona from the one persona read", async () => {
+    const { impl } = fakeFetch({
+      "GET /conversations": () => ({ items: [] }),
+      "GET /api/settings/state": () => ({ notices: defaults, setup_finished: true }),
+      "GET /persona": () => ({ name: "Luna", user: "Ana", avatar: "data:image/png;base64,Zm9v" }),
+    });
+    const { container } = render(<App deps={{ fetchImpl: impl, createSource: (u: string) => new FakeEventSource(u) as unknown as EventSource }} />);
+    await settle();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,Zm9v");
+  });
+});
+
+describe("persona refresh", () => {
+  it("reads the persona again when the event stream reconnects", async () => {
+    const { impl, calls } = fakeFetch({
+      "GET /conversations": () => ({ items: [] }),
+      "GET /api/settings/state": () => ({ notices: defaults, setup_finished: true }),
+      "GET /persona": () => ({ name: "Luna", user: "Ana", avatar: null }),
+    });
+    render(<App deps={{ fetchImpl: impl, createSource: (u: string) => new FakeEventSource(u) as unknown as EventSource }} />);
+    await settle();
+    const reads = () => calls.filter((c) => c.path === "/persona").length;
+    const before = reads();
+    await act(async () => {
+      FakeEventSource.last().open();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(reads()).toBeGreaterThan(before);
   });
 });
 

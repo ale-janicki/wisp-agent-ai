@@ -172,7 +172,8 @@ function BrainGroup({ state, reload }: { state: SettingsState; reload: () => Pro
 type TelegramState = { configured: boolean };
 type TelegramAnswer = { ok: boolean; message: string; token_stored: boolean; configured: boolean };
 
-export function TelegramGroup({ optional = false }: { optional?: boolean }) {
+/** `onChanged` runs after every connect, check or disconnect, so a screen that shows the Telegram state can read it again. */
+export function TelegramGroup({ optional = false, onChanged }: { optional?: boolean; onChanged?: () => void }) {
   const api = useSettingsApi();
   const status = useLoad(() => api.get<TelegramState>("/telegram"));
   const [token, setToken] = useState("");
@@ -196,6 +197,7 @@ export function TelegramGroup({ optional = false }: { optional?: boolean }) {
     } finally {
       setBusy(false);
       await status.reload();
+      onChanged?.();
     }
   };
   const configured = status.data?.configured === true;
