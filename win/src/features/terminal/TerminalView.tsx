@@ -1,7 +1,7 @@
-import { useCallback, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { PaneArea } from "./PaneArea";
 import { blockText } from "./BlockRow";
-import { shortcutFor, type Shortcut } from "./shortcuts";
+import { isTabShortcut, shortcutFor, type Shortcut } from "./shortcuts";
 import { preferences, type TerminalStore } from "./store";
 import { TabsColumn } from "./TabsColumn";
 import { useWorkspace } from "./hooks";
@@ -27,33 +27,35 @@ export function runShortcut(store: TerminalStore, shortcut: Shortcut, ui: { togg
     case "find": ui.toggleFind(); return true;
     case "toggleGrid": workspace.selected?.toggleGrid(); return workspace.selected !== undefined;
     case "copy": return copySelection(store, shortcut.what);
-    case "jumpBlock": return jumpBlock(store, shortcut.offset);
+    case "jumpBlock": return jumpBlock(store, shortcut.offset, shortcut.extend);
   }
 }
 
+/** The selected blocks first, as on the Mac app; with none selected, whatever text is highlighted. */
 function copySelection(store: TerminalStore, what: "command" | "output"): boolean {
   const session = store.workspace.selected;
   if (!session) return false;
-  const text = (window.getSelection()?.toString() ?? "") || session.engine.selection?.() || "";
-  if (text !== "") {
-    void navigator.clipboard.writeText(text);
+  const chosen = session.blocks.blocks.filter((b) => session.selectedIds.has(b.id));
+  if (chosen.length > 0) {
+    void navigator.clipboard.writeText(chosen.map((b) => blockText(b, what)).join("\n\n"));
     return true;
   }
-  const chosen = session.blocks.blocks.filter((b) => session.selectedIds.has(b.id));
-  if (chosen.length === 0) return false;
-  void navigator.clipboard.writeText(chosen.map((b) => blockText(b, what)).join("\n\n"));
+  const text = (window.getSelection()?.toString() ?? "") || session.engine.selection?.() || "";
+  if (text === "") return false;
+  void navigator.clipboard.writeText(text);
   return true;
 }
 
-function jumpBlock(store: TerminalStore, offset: 1 | -1): boolean {
+function jumpBlock(store: TerminalStore, offset: 1 | -1, extend: boolean): boolean {
   const session = store.workspace.selected;
   if (!session || session.mode.kind === "grid") return false;
   const ids = session.blocks.blocks.map((b) => b.id);
   if (ids.length === 0) return false;
-  const at = session.selectedBlockId === null ? -1 : ids.indexOf(session.selectedBlockId);
+  const from = extend ? (session.rangeEnd ?? session.selectedBlockId) : session.selectedBlockId;
+  const at = from === null ? -1 : ids.indexOf(from);
   const target = at < 0 ? (offset < 0 ? ids.length - 1 : 0) : Math.min(ids.length - 1, Math.max(0, at + offset));
   const id = ids[target]!;
-  session.selectBlock(id);
+  session.selectBlock(id, extend && session.selectedBlockId !== null ? "range" : "replace");
   document.querySelector(`[data-focused="true"] [data-block="${id}"]`)?.scrollIntoView?.({ block: "nearest" });
   return true;
 }
@@ -83,8 +85,25 @@ export function TerminalView({ store }: { store: TerminalStore }) {
     }
   };
 
+  // The tab shortcuts also work with nothing in the terminal focused (after the last pane closed, or after a click on the
+  // empty area), as long as no text field is being edited. Inside the terminal the handler above has already had its turn.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onWindowKey = (event: globalThis.KeyboardEvent) => {
+      // Mounted means in front: the shell renders only the current tab.
+      if (event.defaultPrevented || !root.current) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && (root.current.contains(target) || target.closest("input, textarea, select, [contenteditable]"))) return;
+      const shortcut = shortcutFor(event);
+      if (!shortcut || !isTabShortcut(shortcut)) return;
+      if (runShortcut(store, shortcut, { toggleTabs, toggleFind })) event.preventDefault();
+    };
+    window.addEventListener("keydown", onWindowKey);
+    return () => window.removeEventListener("keydown", onWindowKey);
+  }, [store, toggleTabs, toggleFind]);
+
   return (
-    <div className={styles.terminal} data-terminal onKeyDownCapture={onKeyDown}>
+    <div className={styles.terminal} data-terminal ref={root} onKeyDownCapture={onKeyDown}>
       <TabsColumn store={store} collapsed={collapsed} onToggle={toggleTabs} onShellChange={() => redraw((n) => n + 1)} />
       <section className={styles.content} aria-label="Terminal">
         {tab ? (

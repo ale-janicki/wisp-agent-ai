@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shortcutFor, type KeyLike } from "./shortcuts";
+import { isTabShortcut, shortcutFor, type KeyLike } from "./shortcuts";
 
 const key = (k: string, mods: Partial<KeyLike> = {}, code = ""): KeyLike => ({
   key: k,
@@ -13,31 +13,44 @@ const key = (k: string, mods: Partial<KeyLike> = {}, code = ""): KeyLike => ({
 const ctrlShift = { ctrlKey: true, shiftKey: true };
 const ctrlAltShift = { ctrlKey: true, altKey: true, shiftKey: true };
 
-describe("shortcutFor (Ctrl+T, Ctrl+W and Ctrl+Shift+R are the tab keys, Ctrl+Shift+T/W stay as aliases, a full-screen program keeps plain Ctrl)", () => { // gitleaks:allow (shortcut names, not a key)
-  it("Ctrl+T opens, Ctrl+W closes, Ctrl+Shift+R renames, with the Shift aliases kept", () => {
+describe("shortcutFor (Command on the Mac becomes Ctrl, or Ctrl+Shift where plain Ctrl is a line-editing key)", () => {
+  it("Ctrl+T opens and Ctrl+F searches, and a full-screen program keeps both", () => {
     expect(shortcutFor(key("t", { ctrlKey: true }))).toEqual({ type: "newTab" });
-    expect(shortcutFor(key("w", { ctrlKey: true }))).toEqual({ type: "closePane" });
-    expect(shortcutFor(key("R", ctrlShift))).toEqual({ type: "rename" });
-    expect(shortcutFor(key("T", ctrlShift))).toEqual({ type: "newTab" });
-    expect(shortcutFor(key("W", ctrlShift))).toEqual({ type: "closePane" });
+    expect(shortcutFor(key("f", { ctrlKey: true }))).toEqual({ type: "find" });
+    const full = { fullScreen: true };
+    expect(shortcutFor(key("t", { ctrlKey: true }), full)).toBeNull();
+    expect(shortcutFor(key("f", { ctrlKey: true }), full)).toBeNull();
+    expect(shortcutFor(key("F", ctrlShift), full)).toEqual({ type: "find" });
   });
 
-  it("Ctrl+Up and Ctrl+Down jump between blocks", () => {
-    expect(shortcutFor(key("ArrowUp", { ctrlKey: true }))).toEqual({ type: "jumpBlock", offset: -1 });
-    expect(shortcutFor(key("ArrowDown", { ctrlKey: true }))).toEqual({ type: "jumpBlock", offset: 1 });
+  it("Ctrl+W is not the app's: it deletes a word; closing is Ctrl+Shift+W, even in a full-screen program", () => {
+    expect(shortcutFor(key("w", { ctrlKey: true }))).toBeNull();
+    expect(shortcutFor(key("W", ctrlShift))).toEqual({ type: "closePane" });
+    expect(shortcutFor(key("W", ctrlShift), { fullScreen: true })).toEqual({ type: "closePane" });
+  });
+
+  it("Ctrl+Shift+T reopens the closed tab (Command+Shift+T), Ctrl+Alt+T opens one from a full-screen program, Ctrl+Shift+R renames", () => {
+    expect(shortcutFor(key("T", ctrlShift))).toEqual({ type: "reopenTab" });
+    expect(shortcutFor(key("t", { ctrlKey: true, altKey: true }))).toEqual({ type: "newTab" });
+    expect(shortcutFor(key("t", { ctrlKey: true, altKey: true }), { fullScreen: true })).toEqual({ type: "newTab" });
+    expect(shortcutFor(key("R", ctrlShift))).toEqual({ type: "rename" });
+  });
+
+  it("Ctrl+Up and Ctrl+Down jump between blocks, with Shift they extend the selection", () => {
+    expect(shortcutFor(key("ArrowUp", { ctrlKey: true }))).toEqual({ type: "jumpBlock", offset: -1, extend: false });
+    expect(shortcutFor(key("ArrowDown", { ctrlKey: true }))).toEqual({ type: "jumpBlock", offset: 1, extend: false });
+    expect(shortcutFor(key("ArrowUp", ctrlShift))).toEqual({ type: "jumpBlock", offset: -1, extend: true });
+    expect(shortcutFor(key("ArrowDown", ctrlShift))).toEqual({ type: "jumpBlock", offset: 1, extend: true });
   });
 
   it("a full-screen program gets plain Ctrl keys, while the Shift forms and Ctrl+digits still work", () => {
     const full = { fullScreen: true };
-    for (const k of ["t", "w", "ArrowUp", "ArrowDown"]) expect(shortcutFor(key(k, { ctrlKey: true }), full)).toBeNull();
-    expect(shortcutFor(key("W", ctrlShift), full)).toEqual({ type: "closePane" });
+    for (const k of ["t", "w", "f", "ArrowUp", "ArrowDown"]) expect(shortcutFor(key(k, { ctrlKey: true }), full)).toBeNull();
+    expect(shortcutFor(key("ArrowUp", ctrlShift), full)).toBeNull();
     expect(shortcutFor(key("2", { ctrlKey: true }), full)).toEqual({ type: "selectTab", index: 1 });
   });
 
-  it("tabs and panes", () => {
-    expect(shortcutFor(key("T", ctrlShift))).toEqual({ type: "newTab" });
-    expect(shortcutFor(key("W", ctrlShift))).toEqual({ type: "closePane" });
-    expect(shortcutFor(key("T", ctrlAltShift))).toEqual({ type: "reopenTab" });
+  it("panes", () => {
     expect(shortcutFor(key("D", ctrlShift))).toEqual({ type: "split", axis: "horizontal" });
     expect(shortcutFor(key("D", ctrlAltShift))).toEqual({ type: "split", axis: "vertical" });
     expect(shortcutFor(key("Enter", ctrlShift))).toEqual({ type: "maximize" });
@@ -74,8 +87,13 @@ describe("shortcutFor (Ctrl+T, Ctrl+W and Ctrl+Shift+R are the tab keys, Ctrl+Sh
     expect(shortcutFor(key("C", ctrlAltShift))).toEqual({ type: "copy", what: "output" });
   });
 
+  it("tells which shortcuts act on the tabs", () => {
+    for (const type of ["newTab", "reopenTab", "rename", "selectTab", "lastTab", "adjacentTab"]) expect(isTabShortcut({ type, index: 0, offset: 1 } as never)).toBe(true);
+    for (const type of ["closePane", "split", "find", "toggleGrid", "jumpBlock", "copy"]) expect(isTabShortcut({ type } as never)).toBe(false);
+  });
+
   it("never takes the keys a shell needs", () => {
-    for (const k of ["c", "d", "l", "r", "z", "u", "a", "e", "k"]) {
+    for (const k of ["c", "d", "l", "r", "z", "u", "a", "e", "k", "w", "g"]) {
       expect(shortcutFor(key(k, { ctrlKey: true }))).toBeNull();
     }
     expect(shortcutFor(key("a"))).toBeNull();

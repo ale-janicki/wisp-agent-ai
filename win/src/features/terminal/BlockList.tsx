@@ -1,13 +1,20 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { BlockRow, blockText, type BlockActions } from "./BlockRow";
+import type { BlockMarks } from "./blockSearch";
 import type { CopyKind } from "./blocks";
 import type { TerminalSession } from "./session";
 import { useSession } from "./hooks";
 import styles from "./Pane.module.css";
 
-type Props = { session: TerminalSession; onNotice: (text: string) => void; findQuery: string; findIndex: number };
+type Props = {
+  session: TerminalSession;
+  onNotice: (text: string) => void;
+  marks: ReadonlyMap<number, BlockMarks>;
+  /** Where the current match is, so the list can bring it into view. */
+  reveal: { blockId: number; field: "command" | "output"; line: number; key: number } | null;
+};
 
-export function BlockList({ session, onNotice, findQuery, findIndex }: Props) {
+export function BlockList({ session, onNotice, marks, reveal }: Props) {
   const version = useSession(session);
   const scroller = useRef<HTMLDivElement>(null);
   const follows = useRef(true);
@@ -17,7 +24,9 @@ export function BlockList({ session, onNotice, findQuery, findIndex }: Props) {
       copy: (id: number, kind: CopyKind) => {
         const block = session.blocks.block(id);
         if (!block) return;
-        void navigator.clipboard.writeText(blockText(block, kind));
+        // With several blocks picked the menu acts on all of them, in the order they ran.
+        const picked = session.selectedIds.has(id) && session.selectedIds.size > 1 ? session.blocks.blocks.filter((b) => session.selectedIds.has(b.id)) : [block];
+        void navigator.clipboard.writeText(picked.map((b) => blockText(b, kind)).join("\n\n"));
       },
       rerun: (id: number) => {
         const decision = session.rerun(id);
@@ -30,6 +39,7 @@ export function BlockList({ session, onNotice, findQuery, findIndex }: Props) {
         scroller.current.scrollTop = where === "top" ? node.offsetTop : node.offsetTop + node.offsetHeight - scroller.current.clientHeight;
       },
       select: (id: number, how) => session.selectBlock(id, how),
+      clear: () => session.selectBlock(null),
     }),
     [session, onNotice],
   );
@@ -44,29 +54,24 @@ export function BlockList({ session, onNotice, findQuery, findIndex }: Props) {
     if (node) follows.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
   }, []);
 
-  const matches = useMemo(() => {
-    const query = findQuery.trim().toLowerCase();
-    if (!query) return [] as number[];
-    return session.blocks.blocks
-      .filter((b) => b.command.toLowerCase().includes(query) || blockText(b, "output").toLowerCase().includes(query))
-      .map((b) => b.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [findQuery, version, session]);
-
   useLayoutEffect(() => {
-    const id = matches[findIndex];
-    if (id === undefined) return;
-    const node = scroller.current?.querySelector<HTMLElement>(`[data-block="${id}"]`);
-    if (node && scroller.current) {
-      follows.current = false;
-      scroller.current.scrollTop = node.offsetTop;
-    }
-  }, [matches, findIndex]);
+    const root = scroller.current;
+    if (!reveal || !root) return;
+    const row = root.querySelector<HTMLElement>(`[data-block="${reveal.blockId}"]`);
+    if (!row) return;
+    follows.current = false;
+    const target = reveal.field === "output" ? (row.querySelector<HTMLElement>(`[data-line="${reveal.line}"]`) ?? row) : row;
+    const top = target.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop;
+    if (top < root.scrollTop || top > root.scrollTop + root.clientHeight - 40) root.scrollTop = Math.max(0, top - root.clientHeight / 2);
+  }, [reveal]);
 
   const { blocks, live } = session;
   const selectedIds = session.selectedIds;
   return (
-    <div className={styles.blocks} ref={scroller} onScroll={onScroll} data-testid="blocks">
+    <div className={styles.blocks} ref={scroller} onScroll={onScroll} data-testid="blocks" onMouseDown={(event) => {
+      // A click on the empty part of the list drops the block selection.
+      if (event.target === event.currentTarget) session.selectBlock(null);
+    }}>
       {blocks.blocks.map((block) => (
         <BlockRow
           key={block.id}
@@ -75,14 +80,9 @@ export function BlockList({ session, onNotice, findQuery, findIndex }: Props) {
           selected={selectedIds.has(block.id)}
           live={live && live.id === block.id ? live : null}
           actions={actions}
+          marks={marks.get(block.id)}
         />
       ))}
     </div>
   );
 }
-
-export const countMatches = (session: TerminalSession, query: string): number => {
-  const q = query.trim().toLowerCase();
-  if (!q) return 0;
-  return session.blocks.blocks.filter((b) => b.command.toLowerCase().includes(q) || blockText(b, "output").toLowerCase().includes(q)).length;
-};

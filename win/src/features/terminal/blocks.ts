@@ -12,6 +12,8 @@ export type TerminalBlock = {
   finishedAt: number | null;
   status: BlockStatus;
   output: StyledLine[] | null;
+  /** Lines the 100 000 cap cut off the top of the output. */
+  dropped: number;
   interrupted: boolean;
   rev: number;
 };
@@ -24,6 +26,8 @@ export type Activity =
 export const IDLE: Activity = { state: "idle", command: null };
 
 export const BLOCK_CAPACITY = 500;
+/** Output lines kept across all the blocks of one tab. The Mac keeps up to 100 000 per block; this bounds what a tab can hold in memory. */
+export const OUTPUT_BUDGET_LINES = 150_000;
 
 export class BlockTracker {
   blocks: TerminalBlock[] = [];
@@ -87,6 +91,7 @@ export class BlockTracker {
           finishedAt: null,
           status: { kind: "running" },
           output: null,
+          dropped: 0,
           interrupted: false,
           rev: 0,
         });
@@ -119,11 +124,37 @@ export class BlockTracker {
     this.closeLost(now);
   }
 
-  setOutput(id: number, output: StyledLine[]): void {
+  setOutput(id: number, output: StyledLine[], dropped = 0): void {
     const block = this.blocks.find((b) => b.id === id);
     if (block) {
       block.output = output;
+      block.dropped = dropped;
       block.rev += 1;
+      this.enforceBudget(id);
+    }
+  }
+
+  /** Over the budget the oldest output goes first, from its top, and is counted as omitted lines. The block just set is the last to lose any. */
+  private enforceBudget(keep: number): void {
+    let total = 0;
+    for (const b of this.blocks) total += b.output?.length ?? 0;
+    for (const b of this.blocks) {
+      if (total <= OUTPUT_BUDGET_LINES) return;
+      if (b.id === keep || !b.output || b.output.length === 0) continue;
+      const cut = Math.min(b.output.length, total - OUTPUT_BUDGET_LINES);
+      b.output = b.output.slice(cut);
+      b.dropped += cut;
+      b.rev += 1;
+      total -= cut;
+    }
+    if (total > OUTPUT_BUDGET_LINES) {
+      const b = this.blocks.find((x) => x.id === keep);
+      if (b?.output) {
+        const cut = total - OUTPUT_BUDGET_LINES;
+        b.output = b.output.slice(cut);
+        b.dropped += cut;
+        b.rev += 1;
+      }
     }
   }
 
@@ -160,7 +191,7 @@ export type RerunAction = { kind: "type"; text: string };
 export type RerunDecision = { ok: true; action: RerunAction } | { ok: false; refusal: string };
 
 export const REFUSAL_BUSY = "O shell está ocupado: espere o comando atual terminar.";
-export const REFUSAL_EMPTY = "Sem comando para colar de novo.";
+export const REFUSAL_EMPTY = "Sem comando para executar de novo.";
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
@@ -175,10 +206,10 @@ export function sanitize(command: string): string {
   return out;
 }
 
-export function inputBytes(text: string, bracketedPaste: boolean): string {
+export function inputBytes(text: string, bracketedPaste: boolean, clearLine: string = CLEAR_LINE): string {
   const clean = sanitize(text).replace(/\n+$/, "");
   const body = bracketedPaste ? PASTE_START + clean + PASTE_END : clean.replace(/\n/g, "\r");
-  return `${CLEAR_LINE}${body}\r`;
+  return `${clearLine}${body}\r`;
 }
 
 export function pasteBytes(text: string, bracketedPaste: boolean): string {

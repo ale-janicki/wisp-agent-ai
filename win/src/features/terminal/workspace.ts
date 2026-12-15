@@ -1,9 +1,10 @@
-import { TerminalLayout, type Axis, type Direction, type Tab } from "./layout";
+import { TerminalLayout, type Axis, type Direction, type DropEdge, type Tab } from "./layout";
 
 export type SessionLike = {
   readonly id: string;
   directory: string;
   onDirectory: ((path: string) => void) | null;
+  onExit: (() => void) | null;
   start(size: { cols: number; rows: number }): void;
   close(): void;
   dispose(): void;
@@ -65,6 +66,8 @@ export class TerminalWorkspace<S extends SessionLike> {
       this.opts.memory.save(path);
       this.changed();
     };
+    // A shell that ends on its own (`exit`) closes its pane; the last pane closes its tab, which can be reopened.
+    session.onExit = () => this.close(session.id);
     this.sessions.push(session);
     session.start(START_SIZE);
     return session;
@@ -77,7 +80,7 @@ export class TerminalWorkspace<S extends SessionLike> {
   }
 
   openSession(): S {
-    const session = this.launch(this.selected?.directory ?? this.startDirectory());
+    const session = this.launch(this.opts.home);
     this.layout.addTab(session.id);
     this.changed();
     return session;
@@ -113,6 +116,13 @@ export class TerminalWorkspace<S extends SessionLike> {
   }
   selectAdjacentTab(offset: number): boolean {
     return this.act(this.layout.selectAdjacentTab(offset));
+  }
+  moveTab(id: string, destination: number): void {
+    this.layout.moveTabTo(id, destination);
+    this.changed();
+  }
+  movePane(session: string, target: string, edge: DropEdge): boolean {
+    return this.act(this.layout.move(session, target, edge));
   }
   moveSelectedTab(offset: number): boolean {
     return this.act(this.layout.moveSelectedTab(offset));

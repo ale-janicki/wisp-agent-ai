@@ -1,4 +1,4 @@
-export type GridReason = "alternateScreen" | "mouseTracking" | "allowlisted" | "plainShell" | "manual";
+export type GridReason = "alternateScreen" | "mouseTracking" | "allowlisted" | "plainShell" | "manual" | "startup";
 export type PaneMode = { kind: "blocks" } | { kind: "grid"; reason: GridReason };
 
 export const DEFAULT_ALLOWLIST: ReadonlySet<string> = new Set([

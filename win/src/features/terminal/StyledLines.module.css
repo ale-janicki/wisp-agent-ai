@@ -10,3 +10,11 @@
   overflow-wrap: anywhere;
   min-height: 1.4em;
 }
+.mark {
+  background: rgba(245, 216, 74, 0.45);
+  border-radius: 2px;
+}
+.markCurrent {
+  background: rgba(255, 140, 26, 0.75);
+  border-radius: 2px;
+}

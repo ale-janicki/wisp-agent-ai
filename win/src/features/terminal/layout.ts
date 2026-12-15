@@ -4,7 +4,10 @@ export type Rect = { x: number; y: number; w: number; h: number };
 
 export type LayoutNode = { kind: "leaf"; session: string } | { kind: "split"; axis: Axis; ratio: number; first: LayoutNode; second: LayoutNode };
 
+export type DropEdge = "left" | "right" | "top" | "bottom" | "center";
+
 export const RATIO_MIN = 0.15;
+const CENTER_ZONE = 0.2;
 export const RATIO_MAX = 0.85;
 const UNIT: Rect = { x: 0, y: 0, w: 1, h: 1 };
 
@@ -155,6 +158,20 @@ export function neighbour(session: string, direction: Direction, frames: Record<
   return best?.id ?? null;
 }
 
+/** Where a dragged pane lands over another one: the middle fifth swaps them, otherwise the nearest edge splits the target. */
+export function dropTarget(point: { x: number; y: number }, frames: Record<string, Rect>, excluding: string): { session: string; edge: DropEdge } | null {
+  for (const [id, rect] of Object.entries(frames)) {
+    if (id === excluding || rect.w <= 0 || rect.h <= 0) continue;
+    if (point.x < rect.x || point.x >= rect.x + rect.w || point.y < rect.y || point.y >= rect.y + rect.h) continue;
+    const dx = (point.x - (rect.x + rect.w / 2)) / rect.w;
+    const dy = (point.y - (rect.y + rect.h / 2)) / rect.h;
+    if (Math.abs(dx) <= CENTER_ZONE && Math.abs(dy) <= CENTER_ZONE) return { session: id, edge: "center" };
+    if (Math.abs(dx) > Math.abs(dy)) return { session: id, edge: dx < 0 ? "left" : "right" };
+    return { session: id, edge: dy < 0 ? "top" : "bottom" };
+  }
+  return null;
+}
+
 export class TerminalLayout {
   tabs: Tab[] = [];
   selectedTabId: string | null = null;
@@ -211,6 +228,12 @@ export class TerminalLayout {
     const [tab] = this.tabs.splice(source, 1);
     this.tabs.splice(destination, 0, tab!);
   }
+  /** Moves a tab to an index, clamped to the last slot (the tab-drag path). */
+  moveTabTo(id: string, destination: number): void {
+    const source = this.tabs.findIndex((t) => t.id === id);
+    if (source < 0) return;
+    this.moveTab(source, Math.min(Math.max(destination, 0), this.tabs.length - 1));
+  }
   moveSelectedTab(offset: number): boolean {
     const index = this.selectedIndex;
     if (index < 0 || offset === 0 || !this.tabs[index + offset]) return false;
@@ -266,6 +289,24 @@ export class TerminalLayout {
     }
     this.update(index, { root: rest.node, maximized: false, focused: tab.focused === session ? rest.heir : tab.focused });
     return "pane";
+  }
+  move(session: string, target: string, edge: DropEdge): boolean {
+    const index = this.selectedIndex;
+    if (index < 0 || session === target) return false;
+    const tab = this.tabs[index]!;
+    if (!contains(tab.root, session) || !contains(tab.root, target)) return false;
+    let root: LayoutNode;
+    if (edge === "center") {
+      root = remap(tab.root, { [session]: target, [target]: session });
+    } else {
+      const rest = removing(tab.root, session);
+      if (!rest) return false;
+      const axis: Axis = edge === "left" || edge === "right" ? "horizontal" : "vertical";
+      const [first, second] = edge === "left" || edge === "top" ? [leaf(session), leaf(target)] : [leaf(target), leaf(session)];
+      root = replacing(rest.node, target, { kind: "split", axis, ratio: 0.5, first, second });
+    }
+    this.update(index, { root, focused: session, maximized: false });
+    return true;
   }
   moveFocus(direction: Direction): boolean {
     const index = this.selectedIndex;

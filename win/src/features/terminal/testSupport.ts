@@ -14,10 +14,14 @@ export class ScriptedBackend implements TerminalBackend {
   failSpawn: string | null = null;
   private emitter: ((e: PtyEvent) => void) | null = null;
 
+  /** When set, spawn answers only once this settles, like a real shell that takes a moment to start. */
+  gate: Promise<void> | null = null;
+
   async spawn(request: SpawnRequest, onEvent: (event: PtyEvent) => void) {
     if (this.failSpawn) throw new Error(this.failSpawn);
     this.request = request;
     this.emitter = onEvent;
+    if (this.gate) await this.gate;
   }
   write(_id: string, data: string) {
     this.writes.push(data);
@@ -51,6 +55,6 @@ export class ScriptedBackend implements TerminalBackend {
 }
 
 export const headlessEngine = (size: { cols: number; rows: number }): Engine => {
-  const term = new Terminal({ cols: size.cols, rows: size.rows, allowProposedApi: true, scrollback: 1000 });
+  const term = new Terminal({ cols: size.cols, rows: size.rows, allowProposedApi: true, scrollback: 100_000 });
   return { term, dispose: () => term.dispose() };
 };

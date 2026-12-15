@@ -11,7 +11,7 @@ const KEY_NATIVE = "wisp.terminal.nativeBlocks";
 const KEY_DIRECTORY = "wisp.terminal.directory";
 const KEY_TABS = "wisp.terminal.tabsCollapsed";
 
-const SHELL_IDS: readonly ShellId[] = ["pwsh", "powershell", "cmd"];
+const SHELL_IDS: readonly ShellId[] = ["pwsh", "powershell", "bash", "cmd"];
 
 export type Preferences = {
   shell: () => ShellId | null;
