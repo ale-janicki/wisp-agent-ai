@@ -13,3 +13,16 @@
 .canvasTools button:disabled { opacity: 0.4; }
 .canvasTools button[aria-pressed="true"] { background: var(--accent-fill); }
 .canvas:focus { outline: none; }
+.nodeImage { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; pointer-events: none; }
+.nodeKind { display: block; color: var(--text-tertiary); font-size: 11px; }
+.nodeLink { display: block; color: var(--accent-text); }
+.nodeMarkdown { user-select: none; }
+.nodeMarkdown > :first-child { margin-top: 0; }
+.nodeMarkdown > :last-child { margin-bottom: 0; }
+.nodeMarkdown p, .nodeMarkdown ul, .nodeMarkdown ol { margin: 3px 0; white-space: normal; }
+.nodeMarkdown h1, .nodeMarkdown h2, .nodeMarkdown h3 { margin: 4px 0; font-size: 15px; }
+.nodeMarkdown ul, .nodeMarkdown ol { padding-left: 18px; }
+.nodeMarkdown code { font-family: var(--font-mono); font-size: 11.5px; background: var(--surface-hi); border-radius: 4px; padding: 0 3px; }
+.nodeMarkdown pre { margin: 3px 0; padding: 4px 6px; background: var(--bg); border-radius: 6px; overflow: hidden; white-space: pre-wrap; }
+.nodeMarkdown table { border-collapse: collapse; }
+.nodeMarkdown th, .nodeMarkdown td { border: 1px solid var(--stroke); padding: 1px 5px; }

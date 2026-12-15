@@ -7,7 +7,8 @@ import type { BrainApi } from "./api";
 import type { NoteDoc } from "./types";
 
 export const AUTOSAVE_MS = 800;
-export type Banner = { kind: "conflict" | "deleted"; disk: string } | null;
+/** `markers`: the 3-way merge of this conflict cannot be clean, so "Mesclar" would leave conflict markers in the text. */
+export type Banner = { kind: "conflict" | "deleted"; disk: string; markers?: boolean } | null;
 export type Choice = "merge" | "disk" | "mine";
 
 const MINE_MARKER = "<<<<<<< minhas edições";
@@ -81,25 +82,61 @@ export function useNoteDoc(api: BrainApi, path: string, onGone: (path: string) =
         setText(disk.text);
         return setBase(disk.text);
       }
-      if (disk.text !== baseRef.current) setBanner({ kind: "conflict", disk: disk.text });
+      if (disk.text === baseRef.current) return;
+      const mine = textRef.current;
+      const base = baseRef.current;
+      const preview = await api.merge(base, mine, disk.text).catch(() => null);
+      // The text moved while the merge was being computed: the next event or save settles it.
+      if (textRef.current !== mine || baseRef.current !== base) return;
+      setBanner({ kind: "conflict", disk: disk.text, markers: preview?.kind === "conflict" });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
         if (textRef.current !== baseRef.current) setBanner({ kind: "deleted", disk: "" });
         else gone.current(path);
       }
     }
-  }, [fetchNote, path]);
+  }, [api, fetchNote, path]);
+
+  /**
+   * A tab leaving while the disk moved on (git, the agent, another editor): when the 3-way merge is clean, the merged text is written
+   * against the hash just read, so nothing newer on disk is overwritten; anything else is left for the recovery copy.
+   */
+  const mergeIntoDisk = useCallback(async (): Promise<boolean> => {
+    if (hasMergeMarkers(textRef.current) && !allowMarkers.current) return false;
+    try {
+      const mine = textRef.current;
+      const base = baseRef.current;
+      const disk = await fetchNote();
+      if (!disk || disk.read_only) return false;
+      if (disk.text === base) return false;
+      const merged = await api.merge(base, mine, disk.text);
+      if (merged.kind === "unchanged") return disk.text === mine;
+      if (merged.kind !== "merged") return false;
+      await api.save(path, merged.text, disk.text);
+      // A tab that is still alive (quit flush) now matches the disk: no spurious conflict banner on the next save.
+      if (textRef.current === mine) {
+        setText(merged.text);
+        setBase(merged.text);
+      } else {
+        setBase(merged.text);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, [api, fetchNote, path]);
 
   /** Saves; whatever still cannot reach the disk (conflict, deleted note, error, merge markers) goes to brain-recuperado so closing never loses text. */
   const flush = useCallback(async () => {
     await save();
     if (readOnlyRef.current || textRef.current === baseRef.current) return;
+    if (await mergeIntoDisk()) return;
     const kept = await keepCopy(api, path, textRef.current);
     if (kept === "lost") {
       setSaveError("Não consegui salvar nem guardar uma cópia desta nota. O texto continua nesta tela; copie-o antes de sair.");
       throw new Error(`${path}: edição não salva e sem cópia`);
     }
-  }, [api, path, save]);
+  }, [api, path, save, mergeIntoDisk]);
 
   const saveAnyway = useCallback(() => {
     allowMarkers.current = true;

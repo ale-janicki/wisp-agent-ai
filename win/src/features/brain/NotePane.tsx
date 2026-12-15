@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
 import { MoreIcon } from "../../shell/icons";
@@ -8,6 +8,7 @@ import { Editor } from "./Editor";
 import { Insights } from "./Insights";
 import { Properties } from "./Properties";
 import { Reader, type Focus } from "./Reader";
+import type { TreeAction } from "./Tree";
 import { useNoteDoc } from "./useNoteDoc";
 import type { NoteSummary } from "./types";
 import styles from "./NotePane.module.css";
@@ -33,7 +34,14 @@ type Props = {
   onAsk: (text: string) => void;
   onExternal: (url: string) => void;
   onOpenFile: (name: string, from: string) => void;
+  onCreate: (action: TreeAction) => void;
+  /** Tells the tab strip whether this note has edits not on disk yet. */
+  onDirty: (dirty: boolean) => void;
 };
+
+const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
+export const hasFrontmatter = (text: string): boolean => FRONTMATTER.test(text);
+const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
 export function NotePane(props: Props) {
   const { api, path, focus, editing, notes, tags, version, bookmarked, onEditing, onLink, onTag, onOpenDrawing, onOpenAt, onGone } = props;
@@ -71,6 +79,24 @@ export function NotePane(props: Props) {
       setNotice("Não consegui inserir o modelo.");
     }
   };
+
+  const addProperties = async () => {
+    setNotice(null);
+    try {
+      await doc.save();
+      doc.replace((await api.setProperty(path, "tags", [])).text);
+    } catch {
+      setNotice("Não consegui adicionar as propriedades.");
+    }
+  };
+
+  const { dirty } = doc;
+  const onDirty = useRef(props.onDirty);
+  onDirty.current = props.onDirty;
+  useEffect(() => {
+    onDirty.current(dirty);
+    return () => onDirty.current(false);
+  }, [dirty]);
 
   const toggleTask = useCallback(
     async (line: number) => {
@@ -146,6 +172,31 @@ export function NotePane(props: Props) {
                     </li>
                   ))}
                 <li>
+                  <button type="button" role="menuitem" onClick={() => props.onCreate({ kind: "new-note", folder: folderOf(path) })}>
+                    Nova nota
+                  </button>
+                </li>
+                <li>
+                  <button type="button" role="menuitem" onClick={() => props.onCreate({ kind: "new-drawing", folder: folderOf(path) })}>
+                    Novo desenho
+                  </button>
+                </li>
+                <li>
+                  <button type="button" role="menuitem" onClick={() => props.onCreate({ kind: "new-canvas", folder: folderOf(path) })}>
+                    Novo canvas
+                  </button>
+                </li>
+                <li>
+                  <button type="button" role="menuitem" onClick={() => props.onCreate({ kind: "new-folder", folder: "" })}>
+                    Nova pasta
+                  </button>
+                </li>
+                <li>
+                  <button type="button" role="menuitem" disabled={readOnly || hasFrontmatter(doc.text)} onClick={() => void addProperties()}>
+                    Adicionar propriedades à nota
+                  </button>
+                </li>
+                <li>
                   <button type="button" role="menuitem" onClick={props.onDelete}>
                     Mover para o Lixo
                   </button>
@@ -170,7 +221,7 @@ export function NotePane(props: Props) {
         <div className={styles.banner} role="alert">
           <span>Esta nota mudou no disco (git, outro editor ou o agente) e você tem edições aqui.</span>
           <button type="button" onClick={() => void doc.resolve("merge")}>
-            Mesclar
+            {doc.banner.markers ? "Mesclar com marcadores" : "Mesclar"}
           </button>
           <button type="button" onClick={() => void doc.resolve("disk")}>
             Usar a do disco
@@ -198,7 +249,6 @@ export function NotePane(props: Props) {
             version={`${version}:${doc.revision}`}
             beforeEdit={doc.save}
             onText={doc.replace}
-            onTag={onTag}
           />
         )}
         {reading ? (

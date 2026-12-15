@@ -12,3 +12,14 @@
 .hitTitle { font-weight: 600; }
 .hitPath { color: var(--text-tertiary); font-size: 11px; }
 .snippet { color: var(--text-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.hitHead { display: flex; align-items: baseline; gap: var(--space-s); }
+.hitAge { margin-left: auto; color: var(--text-tertiary); font-size: 11px; }
+.graphTools button[aria-pressed="true"] { background: var(--accent-fill); color: var(--accent-text); }
+.forces { position: absolute; top: 40px; right: var(--space-s); z-index: 3; display: flex; flex-direction: column; gap: 4px; width: 290px; padding: var(--space-m); border: 1px solid var(--stroke); border-radius: var(--radius-nav); background: var(--surface-hi); font-size: 12px; }
+.forceRow { display: grid; grid-template-columns: 118px 1fr 30px; align-items: center; gap: var(--space-s); min-height: 22px; }
+.forceCaption { grid-column: 1 / -1; color: var(--text-tertiary); font-size: 11px; }
+.forceName { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.forceValue { color: var(--text-tertiary); text-align: right; font-family: var(--font-mono); }
+.forceActions { display: flex; justify-content: center; gap: var(--space-s); margin-top: 4px; }
+.forceActions button { padding: 2px 12px; border: 1px solid var(--stroke); border-radius: 12px; background: none; }
+.forces input[type="range"] { accent-color: var(--accent); min-width: 0; }

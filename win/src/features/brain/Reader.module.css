@@ -35,3 +35,8 @@
 .callout[data-callout="failure"], .callout[data-callout="fail"], .callout[data-callout="missing"], .callout[data-callout="danger"], .callout[data-callout="error"], .callout[data-callout="bug"] { --callout: #f2555a; }
 .callout[data-callout="example"] { --callout: #a98bf0; }
 .callout[data-callout="quote"], .callout[data-callout="cite"] { --callout: #9a9ba1; }
+.calloutHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-s); cursor: pointer; }
+.calloutHead > p { margin: 0; }
+.drawingEmbed { display: block; margin: var(--space-s) 0; }
+.drawingBox { display: flex; height: 360px; border: 1px solid var(--stroke); border-radius: var(--radius-nav); overflow: hidden; }
+.drawingBox > div { flex: 1; }

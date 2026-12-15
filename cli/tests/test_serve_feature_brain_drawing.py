@@ -65,6 +65,47 @@ def test_blank_drawing_parses_back_and_has_the_plugin_header():
     assert drawing.parse_excalidraw(blank, "n.excalidraw.md").scene["elements"] == []
 
 
+def test_pasted_images_become_vault_files_listed_under_embedded_files():
+    import base64
+
+    png = base64.b64encode(b"\x89PNG-bytes").decode("ascii")
+    file = drawing.parse_excalidraw(drawing.blank_excalidraw(), "n.excalidraw.md")
+    scene = dict(file.scene)
+    scene["elements"] = [{"id": "e1", "type": "image", "fileId": "img1", "isDeleted": False}, {"id": "e2", "type": "image", "fileId": "gone", "isDeleted": True}]
+    scene["files"] = {
+        "img1": {"id": "img1", "mimeType": "image/png", "dataURL": f"data:image/png;base64,{png}"},
+        "gone": {"id": "gone", "mimeType": "image/png", "dataURL": f"data:image/png;base64,{png}"},
+    }
+    file.set_scene(scene)
+    stored = []
+
+    def store(mime, data):
+        stored.append((mime, data))
+        return "Pasted Image 1.png"
+
+    assert drawing.adopt_pasted_images(file, store) == 1
+    assert stored == [("image/png", b"\x89PNG-bytes")]
+    again = drawing.parse_excalidraw(file.serialized(), "n.excalidraw.md")
+    assert again.embedded_files() == {"img1": "Pasted Image 1.png"}
+    assert list(again.scene["files"]) == ["gone"]  # skipped (unused id): stays in the scene, untouched
+    assert drawing.adopt_pasted_images(again, store) == 0
+
+
+def test_a_failed_image_write_leaves_the_scene_untouched_and_plain_files_keep_base64():
+    file = drawing.parse_excalidraw(drawing.blank_excalidraw(), "n.excalidraw.md")
+    data = "data:image/png;base64,AAAA"
+    file.set_scene({**file.scene, "elements": [{"id": "e1", "type": "image", "fileId": "a"}], "files": {"a": {"dataURL": data, "mimeType": "image/png"}}})
+
+    def broken(mime, payload):
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        drawing.adopt_pasted_images(file, broken)
+    assert file.scene["files"]["a"]["dataURL"] == data
+    plain = drawing.parse_excalidraw('{"type":"excalidraw","elements":[],"files":{"a":{"dataURL":"data:image/png;base64,AAAA"}}}', "n.excalidraw")
+    assert drawing.adopt_pasted_images(plain, broken) == 0
+
+
 def test_invalid_drawing_is_an_error_not_a_crash():
     with pytest.raises(drawing.DrawingError):
         drawing.parse_excalidraw("# nada\n", "n.excalidraw.md")

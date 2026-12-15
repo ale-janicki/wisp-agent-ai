@@ -130,6 +130,12 @@ export function RenameDialog({
           <p>
             {`Mover “${current.from}” para “${current.to}” muda ${current.link_count} ${current.link_count === 1 ? "link" : "links"} em ${current.file_count} ${current.file_count === 1 ? "nota" : "notas"}.`}
           </p>
+          <p className={styles.hint}>Para desfazer, use o histórico do git do brain.</p>
+          {(current.undownloaded?.length ?? 0) > 0 && (
+            <p className={styles.error}>
+              {`${current.undownloaded?.length} notas não verificadas (só online no OneDrive, não baixadas): links nelas podem não ser atualizados.`}
+            </p>
+          )}
           {current.skipped.length > 0 && (
             <p className={styles.error}>
               {`${current.skipped.length} notas não verificadas (link simbólico ou texto ilegível): ${current.skipped.slice(0, 3).join(", ")}`}

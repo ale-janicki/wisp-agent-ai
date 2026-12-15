@@ -13,3 +13,4 @@
 .tab button { border: 0; background: none; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
 .tabActive { background: var(--surface-hi); color: var(--text-primary); }
 .notice { margin: 0; padding: 4px var(--space-m); border-radius: var(--radius-nav); background: var(--surface-hi); color: var(--busy); font-size: 12px; }
+.dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }

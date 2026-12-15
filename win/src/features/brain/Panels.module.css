@@ -18,3 +18,6 @@
 .backlink { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
 .linkTitle { border: 0; background: none; text-align: left; padding: 0; color: var(--accent-text); font-weight: 600; }
 .context { border: 0; background: none; text-align: left; padding: 0 0 0 var(--space-m); color: var(--text-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menuHost { position: relative; }
+.menu { position: absolute; right: 0; top: 24px; z-index: 10; margin: 0; padding: var(--space-xs); list-style: none; min-width: 120px; border-radius: var(--radius-nav); background: var(--surface-hi); border: 1px solid var(--stroke); }
+.menu button { width: 100%; border: 0; border-radius: 8px; text-align: left; padding: 5px 10px; }

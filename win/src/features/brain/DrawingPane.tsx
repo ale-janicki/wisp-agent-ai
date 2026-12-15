@@ -20,6 +20,7 @@ export function DrawingPane({ api, path, onOpenNote }: Props) {
   const doc = useCanvasDoc(api, isCanvas ? path : "");
   const readOnly = isCanvas ? doc.readOnly : frameReadOnly;
   const resolveNote = useCallback((name: string) => api.resolve(name, path), [api, path]);
+  const loadImage = useCallback((file: string) => api.attachment(file).then((found) => `data:${found.mime};base64,${found.data}`), [api]);
 
   return (
     <div className={styles.pane}>
@@ -58,7 +59,7 @@ export function DrawingPane({ api, path, onOpenNote }: Props) {
       )}
       {isCanvas ? (
         doc.canvas && (
-          <CanvasView data={doc.canvas} editing={editing} onChange={doc.change} onOpenNote={open} onExternal={openExternal} resolveNote={resolveNote} />
+          <CanvasView data={doc.canvas} editing={editing} onChange={doc.change} onOpenNote={open} onExternal={openExternal} resolveNote={resolveNote} loadImage={loadImage} />
         )
       ) : (
         <DrawingFrame

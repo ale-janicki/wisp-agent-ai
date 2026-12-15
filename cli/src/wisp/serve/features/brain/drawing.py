@@ -21,6 +21,7 @@ DRAWING = re.compile(r"\n##? Drawing\n[^`]*```(compressed-json|json)\n")
 TEXT_HEADING = "## Text Elements\n"
 SECTION_STOPS = ("## Element Links\n", "## Embedded Files\n", "%%\n")
 TEXT_ENTRY = re.compile(r"(?s)(.*?) \^([A-Za-z0-9_-]+)\n\n")
+EMBEDDED_LINE = re.compile(r"[A-Za-z0-9_-]+: \[\[.+?\]\][ \t]*\r?\n")
 EMBEDDED = re.compile(r"(?m)^([A-Za-z0-9_-]+): \[\[(.+?)\]\]\s*$")
 LOSSY = "Este arquivo tem texto que não é UTF-8 válido; o Wisp abre só para leitura para não alterá-lo."
 
@@ -114,6 +115,21 @@ class ExcalidrawFile:
             body = f"```json\n{scene_text}\n```\n%%"
         return self._prefix_with_texts() + "## Drawing\n" + body + self.trailer
 
+    def _add_embedded(self, lines: list[str]) -> None:
+        """Lists new attachments in the "## Embedded Files" section (created before the closing %% when the file has none)."""
+        heading = "## Embedded Files\n"
+        block = "".join(lines)
+        at = self.prefix.find(heading)
+        if at >= 0:
+            pos = at + len(heading)
+            while (m := EMBEDDED_LINE.match(self.prefix, pos)) is not None:
+                pos = m.end()
+            self.prefix = self.prefix[:pos] + block + self.prefix[pos:]
+            return
+        close = self.prefix.rfind("%%\n")
+        pos = close if close >= 0 else len(self.prefix)
+        self.prefix = self.prefix[:pos] + heading + block + "\n" + self.prefix[pos:]
+
     def embedded_files(self) -> dict[str, str]:
         return {m.group(1): m.group(2) for m in EMBEDDED.finditer(self.prefix[self.prefix.find("## Embedded Files") :])} \
             if "## Embedded Files" in self.prefix else {}
@@ -168,6 +184,48 @@ def _parse_lf(text: str, name: str, lossy: bool) -> ExcalidrawFile:
     for element in file._text_elements():
         file.loaded_texts[str(element.get("id", ""))] = str(element.get("text", ""))
     return file
+
+
+IMAGE_EXTENSION = {"image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/svg+xml": "svg", "image/bmp": "bmp"}
+
+
+def _decode_data_url(url: object) -> tuple[str, bytes] | None:
+    if not isinstance(url, str) or not url.startswith("data:") or "," not in url:
+        return None
+    meta, _, payload = url[5:].partition(",")
+    if not meta.endswith(";base64"):
+        return None
+    try:
+        return meta[: -len(";base64")], base64.b64decode(payload, validate=True)
+    except ValueError:
+        return None
+
+
+def adopt_pasted_images(file: ExcalidrawFile, store) -> int:
+    """
+    A markdown drawing keeps pasted images as vault files listed under "## Embedded Files", never as base64 in the scene (what Obsidian's plugin
+    and the macOS app do). `store(mime, data)` writes one image and returns its file name; only the entries stored (or already listed as vault files)
+    leave the scene's `files`, and only once every image was stored, so a failed write leaves the drawing as it was.
+    """
+    scene = file.scene
+    files = scene.get("files")
+    if file.container != "markdown" or not isinstance(files, dict) or not files:
+        return 0
+    known = set(file.embedded_files())
+    used = {e.get("fileId") for e in scene.get("elements", []) if isinstance(e, dict) and e.get("type") == "image" and not e.get("isDeleted")}
+    lines: list[str] = []
+    done: set[str] = set(known)
+    for ident, entry in files.items():
+        decoded = _decode_data_url(entry.get("dataURL")) if isinstance(entry, dict) else None
+        if ident in known or ident not in used or decoded is None or not decoded[0].startswith("image/") or not re.fullmatch(r"[A-Za-z0-9_-]+", str(ident)):
+            continue
+        name = store(str(entry.get("mimeType") or decoded[0]), decoded[1])
+        lines.append(f"{ident}: [[{name}]]\n")
+        done.add(ident)
+    scene["files"] = {k: v for k, v in files.items() if k not in done}
+    if lines:
+        file._add_embedded(lines)
+    return len(lines)
 
 
 def blank_scene() -> dict:

@@ -3,11 +3,11 @@ export type NoteDoc = { path: string; kind: "note"; text: string; read_only: str
 export type OtherDoc = { path: string; kind: "drawing" | "image" | "other" };
 export type Doc = NoteDoc | OtherDoc;
 export type NoteSummary = { path: string; title: string; aliases: string[]; modified: number; link: string };
-export type Hit = { path: string; title: string; snippet: string; score?: number };
+export type Hit = { path: string; title: string; snippet: string; score?: number; age?: string };
 export type Backlink = { path: string; title: string; contexts: { line: number; text: string }[] };
 export type Outgoing = { name: string; heading: string; target: string | null };
 export type Property = { key: string; value: string | string[]; kind: "text" | "list" | "complex" };
-export type GraphData = { nodes: { id: string; title: string; degree: number }[]; edges: [string, string][] };
+export type GraphData = { nodes: { id: string; title: string; degree: number; ghost?: boolean }[]; edges: [string, string][] };
 export type RenamePreview = {
   id: string;
   from: string;
@@ -18,6 +18,8 @@ export type RenamePreview = {
   file_count: number;
   skipped: string[];
   drawings: string[];
+  /** OneDrive online-only notes the move could not read (absent on older sidecars). */
+  undownloaded?: string[];
   edits: { path: string; count: number }[];
 };
 export type DrawingDoc =

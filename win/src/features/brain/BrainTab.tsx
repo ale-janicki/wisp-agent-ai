@@ -13,6 +13,7 @@ import { NotePane } from "./NotePane";
 import { ConfirmDialog, PromptDialog, RenameDialog, Switcher } from "./Overlays";
 import type { Focus } from "./Reader";
 import { retryStranded, strandedPaths, subscribeStranded } from "./recovery";
+import { canStep, fresh, prune, rewrite as rewriteTrail, step as stepTrail, visit, type History } from "./tabHistory";
 import { Tree, type TreeAction } from "./Tree";
 import { ancestorsOf, kindOf, parentOf, uniquePath } from "./treeRows";
 import type { NoteSummary, RenamePreview, TreeEntry } from "./types";
@@ -79,12 +80,26 @@ export function BrainTab() {
   const activeRef = useRef<string | null>(null);
   const bookmarksRef = useRef<string[]>([]);
   const tabsRef = useRef<string[]>([]);
-  const history = useRef<{ stack: string[]; pos: number }>({ stack: [], pos: -1 });
+  const trails = useRef(new Map<string, History>());
+  const revealRef = useRef<(path: string) => void>(() => undefined);
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(new Set());
   const search = useRef<HTMLInputElement>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   activeRef.current = active;
   bookmarksRef.current = bookmarks;
   tabsRef.current = tabs;
+
+  const markDirty = useCallback(
+    (path: string, value: boolean) =>
+      setDirty((c) => {
+        if (c.has(path) === value) return c;
+        const next = new Set(c);
+        if (value) next.add(path);
+        else next.delete(path);
+        return next;
+      }),
+    [],
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -143,25 +158,30 @@ export function BrainTab() {
   const paths = useMemo(() => entries.map((e) => e.path), [entries]);
 
   const show = useCallback((path: string, options: { newTab?: boolean; focus?: Focus; record?: boolean } = {}) => {
+    // The Mac reveals files it cannot show (pdf, zip…) in the file manager instead of opening a tab.
+    if (kindOf(path) === "other") return void revealRef.current(path);
     setBrowse(false);
     setQuery("");
     setMessage(null);
     setFocus(options.focus ?? null);
-    setTabs((current) => {
-      if (current.includes(path)) return current;
-      const at = activeRef.current;
-      if (options.newTab || at === null || !current.includes(at)) return [...current, path];
-      return current.map((p) => (p === at ? path : p));
-    });
-    setActive(path);
-    setExpanded((current) => new Set([...current, ...ancestorsOf(path)]));
-    if (options.record !== false) {
-      const h = history.current;
-      if (h.stack[h.pos] !== path) {
-        h.stack = [...h.stack.slice(0, h.pos + 1), path];
-        h.pos = h.stack.length - 1;
+    const current = tabsRef.current;
+    const at = activeRef.current;
+    if (!current.includes(path)) {
+      const replaces = !options.newTab && at !== null && current.includes(at);
+      if (replaces) {
+        const old = trails.current.get(at) ?? fresh(at);
+        trails.current.delete(at);
+        trails.current.set(path, options.record === false ? old : visit(old, path));
+      } else {
+        trails.current.set(path, fresh(path));
       }
+      const next = replaces ? current.map((p) => (p === at ? path : p)) : [...current, path];
+      tabsRef.current = next;
+      setTabs(next);
     }
+    activeRef.current = path;
+    setActive(path);
+    setExpanded((c) => new Set([...c, ...ancestorsOf(path)]));
   }, []);
 
   useEffect(() => {
@@ -178,18 +198,19 @@ export function BrainTab() {
   }, [phase, show]);
 
   const step = useCallback(
-    (delta: number) => {
-      const h = history.current;
-      const next = h.pos + delta;
-      const path = h.stack[next];
-      if (path === undefined) return;
-      h.pos = next;
-      show(path, { record: false });
+    (delta: -1 | 1) => {
+      const at = activeRef.current;
+      if (at === null) return;
+      const moved = stepTrail(trails.current.get(at) ?? fresh(at), delta);
+      if (!moved) return;
+      trails.current.set(at, moved.history);
+      show(moved.path, { record: false });
     },
     [show],
   );
 
   const close = useCallback((path: string) => {
+    trails.current.delete(path);
     setTabs((current) => {
       const left = current.filter((p) => p !== path);
       if (activeRef.current === path) {
@@ -298,10 +319,10 @@ export function BrainTab() {
   const afterMove = useCallback(
     (from: string, to: string) => async () => {
       setOverlay(null);
-      const rewrite = (p: string) => (p === from ? to : p.startsWith(from + "/") ? to + p.slice(from.length) : p);
+      const rewrite = (p: string): string => (p === from ? to : p.startsWith(from + "/") ? to + p.slice(from.length) : p);
       setTabs((c) => c.map(rewrite));
       setActive((a) => (a === null ? a : rewrite(a)));
-      history.current = { stack: history.current.stack.map(rewrite), pos: history.current.pos };
+      trails.current = new Map([...trails.current].map(([key, trail]) => [rewrite(key), rewriteTrail(trail, rewrite)]));
       if (bookmarksRef.current.some((p) => rewrite(p) !== p)) storeBookmarks(bookmarksRef.current.map(rewrite));
       await refresh();
     },
@@ -333,6 +354,7 @@ export function BrainTab() {
     absolute(path)
       .then(revealPath)
       .catch(() => setMessage("Não consegui mostrar no Explorer."));
+  revealRef.current = (path) => void reveal(path);
 
   const openFile = (name: string, from: string) =>
     api
@@ -350,7 +372,7 @@ export function BrainTab() {
       return setOverlay({
         kind: "confirm",
         title: "Mover para o Lixo?",
-        message: `“${action.path}”${action.isFolder ? " (pasta)" : ""} vai para a Lixeira do Windows; dá para recuperar de lá. Links que apontavam para ele ficam sem destino.`,
+        message: `“${action.path}”${action.isFolder ? " e tudo dentro dela" : ""} vai para a Lixeira do Windows; dá para recuperar de lá. Links que apontavam para ele ficam sem destino.`,
         confirm: "Mover para o Lixo",
         run: () => {
           setOverlay(null);
@@ -359,9 +381,7 @@ export function BrainTab() {
             .then(() => {
               const gone = (p: string) => p === action.path || p.startsWith(action.path + "/");
               setTabs((c) => c.filter((p) => !gone(p)));
-              const h = history.current;
-              const kept = h.stack.filter((p) => !gone(p));
-              history.current = { stack: kept, pos: Math.min(kept.length - 1, h.pos) };
+              trails.current = new Map([...trails.current].filter(([key]) => !gone(key)).map(([key, trail]) => [key, prune(trail, gone)]));
               if (bookmarksRef.current.some(gone)) storeBookmarks(bookmarksRef.current.filter((p) => !gone(p)));
               if (activeRef.current === action.path || activeRef.current?.startsWith(action.path + "/")) {
                 setActive(null);
@@ -451,7 +471,11 @@ export function BrainTab() {
     const target = normalizeTarget(to);
     api
       .previewRename(overlay.path, target)
-      .then((preview) => setRenameState({ preview, error: null }))
+      .then((preview) => {
+        // No link to rewrite and nothing unchecked: the Mac applies at once instead of asking again.
+        if (preview.link_count === 0 && preview.is_complete) return api.applyRename(preview.from, preview.to, preview.id).then(afterMove(preview.from, preview.to));
+        setRenameState({ preview, error: null });
+      })
       .catch((e) => setRenameState({ preview: null, error: e instanceof ApiError && e.status === 409 ? `Já existe ${target}.` : "Não consegui preparar a mudança." }));
   };
 
@@ -467,6 +491,7 @@ export function BrainTab() {
   const noteCount = notes.length;
   const current = active && !browse ? active : null;
   const kind = current ? kindOf(current) : null;
+  const activeTrail = active ? (trails.current.get(active) ?? fresh(active)) : undefined;
 
   return (
     <TabCard title="Brain" icon={BrainIcon} trailing={name || `${noteCount} ${noteCount === 1 ? "nota" : "notas"}`}>
@@ -496,10 +521,10 @@ export function BrainTab() {
             <button type="button" className={styles.icon} onClick={() => setShowTree(!showTree)} aria-label="Mostrar ou esconder a árvore" title="Mostrar ou esconder a árvore">
               <SidebarIcon size={16} />
             </button>
-            <button type="button" className={styles.icon} onClick={() => step(-1)} aria-label="Voltar" title="Voltar (Ctrl+[)">
+            <button type="button" className={styles.icon} onClick={() => step(-1)} disabled={!canStep(activeTrail, -1)} aria-label="Voltar" title="Voltar (Ctrl+[)">
               <ArrowLeftIcon size={16} />
             </button>
-            <button type="button" className={styles.icon} onClick={() => step(1)} aria-label="Avançar" title="Avançar (Ctrl+])">
+            <button type="button" className={styles.icon} onClick={() => step(1)} disabled={!canStep(activeTrail, 1)} aria-label="Avançar" title="Avançar (Ctrl+])">
               <ArrowRightIcon size={16} />
             </button>
             <input
@@ -534,6 +559,7 @@ export function BrainTab() {
                 <span key={path} className={`${styles.tab} ${path === current ? styles.tabActive : ""}`}>
                   <button type="button" role="tab" aria-selected={path === current} onClick={() => show(path)} title={path}>
                     {tabTitle(path)}
+                    {dirty.has(path) && <span className={styles.dot} role="img" aria-label="Não salvo" title="Não salvo" />}
                   </button>
                   <button type="button" aria-label="Fechar aba" onClick={() => close(path)}>
                     ×
@@ -577,7 +603,9 @@ export function BrainTab() {
                 graph={graph && !query.trim().startsWith("#")}
                 query={query}
                 version={version}
+                active={active}
                 onOpen={(path) => show(path)}
+                onGhost={(name) => void openLink(name, "", active ?? "")}
               />
             </>
           ) : kind === "note" ? (
@@ -617,6 +645,8 @@ export function BrainTab() {
               onBookmark={() => void toggleBookmark(current)}
               onAsk={ask}
               onExternal={openExternal}
+              onCreate={onAction}
+              onDirty={(value) => markDirty(current, value)}
               onOpenFile={(name, from) => void openFile(name, from)}
             />
           ) : kind === "drawing" ? (

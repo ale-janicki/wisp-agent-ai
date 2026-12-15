@@ -6,11 +6,12 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import sqlite3
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -383,7 +384,23 @@ async def graph(request: Request, rt: Runtime, vault: Vault) -> Response:
         degree[a] = degree.get(a, 0) + 1
         degree[b] = degree.get(b, 0) + 1
     nodes = [{"id": rel, "title": cat.notes[rel].title, "degree": degree.get(rel, 0)} for rel in sorted(cat.notes)]
-    return JSONResponse({"nodes": nodes, "edges": [list(e) for e in edges]})
+    edge_list = [list(e) for e in edges]
+    if request.query_params.get("ghosts") == "1":
+        # Links to notes that do not exist ("sem nota"): one ghost node per name, linked from every note that points at it.
+        ghosts: dict[str, dict] = {}
+        pairs: set[tuple[str, str]] = set()
+        for source, resolved in cat.graph.outgoing.items():
+            for link in resolved:
+                name = link.name.strip()
+                if link.target is not None or not name or re.search(r"\.(?!md$)[A-Za-z0-9]{2,5}$", name, re.IGNORECASE):
+                    continue
+                ghost = ghosts.setdefault(f"ghost:{name.lower()}", {"id": f"ghost:{name.lower()}", "title": name, "degree": 0, "ghost": True})
+                if (source, ghost["id"]) not in pairs:
+                    pairs.add((source, ghost["id"]))
+                    ghost["degree"] += 1
+                    edge_list.append([source, ghost["id"]])
+        nodes += sorted(ghosts.values(), key=lambda g: g["id"])
+    return JSONResponse({"nodes": nodes, "edges": edge_list})
 
 
 @route
@@ -559,8 +576,29 @@ async def put_drawing(request: Request, rt: Runtime, vault: Vault) -> Response:
     if not isinstance(scene, dict):
         raise drawing.DrawingError("cena inválida: a raiz não é um objeto")
     file.set_scene(scene)
-    saved = file.serialized()
-    vault.write(rel, saved)
+
+    def store_image(mime: str, data: bytes) -> str:
+        folder = PurePosixPath(rel).parent.as_posix()
+        stem = f"Pasted Image {datetime.now():%Y%m%d%H%M%S_%f}"[:-3]
+        suffix = drawing.IMAGE_EXTENSION.get(mime, "png")
+        name, n = f"{stem}.{suffix}", 2
+        while vault.exists(name if folder == "." else f"{folder}/{name}"):
+            name, n = f"{stem} {n}.{suffix}", n + 1
+        target = name if folder == "." else f"{folder}/{name}"
+        vault.write_bytes_atomic(vault.path(target, write=True), data)
+        created.append(target)
+        return name
+
+    created: list[str] = []
+    try:
+        drawing.adopt_pasted_images(file, store_image)
+        saved = file.serialized()
+        vault.write(rel, saved)
+    except BaseException:
+        # All or nothing: images this save wrote must not stay behind as orphans (the next save would store them again).
+        for target in created:
+            vault.path(target).unlink(missing_ok=True)
+        raise
     invalidate(rt)
     return JSONResponse({"hash": _hash(saved.encode("utf-8"))})
 
