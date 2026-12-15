@@ -3,7 +3,7 @@ import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
 import { CheckIcon, CircleIcon, TasksIcon, TrashIcon } from "../../shell/icons";
 import { revealPath } from "../../shell/bridge";
-import { useFeatureApi, useShell } from "../../shell/context";
+import { useFeatureApi, useFeatureEvents, useShell } from "../../shell/context";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { filterGroups, itemKey, urgentFirst, type TaskGroup, type TaskItem } from "./filter";
 import styles from "./TasksTab.module.css";
@@ -102,6 +102,13 @@ export function TasksTab() {
     const timer = setInterval(() => void load(), REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
+
+  // The tasks file usually lives in the brain: an edit made outside (the agent, git, Obsidian) shows up without waiting for the poll.
+  useFeatureEvents("brain", (event) => {
+    const changed = event.paths;
+    if (event.type !== "changed" || !Array.isArray(changed)) return;
+    if (state.kind === "loaded" && state.listing.brain_path && changed.includes(state.listing.brain_path)) void load();
+  });
 
   const complete = async (item: TaskItem) => {
     if (busy) return;

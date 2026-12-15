@@ -46,9 +46,15 @@ export function brainApi(api: FeatureApi) {
     bookmarks: async () => (await api.get<{ paths: string[] }>("/bookmarks")).paths,
     saveBookmarks: (paths: string[]) => api.put<{ paths: string[] }>("/bookmarks", { paths }),
     attachment: (name: string, from?: string) => api.get<{ path: string; mime: string; data: string }>("/attachment", { name, from }),
+    attachmentInfo: (name: string, from?: string) => api.get<{ path: string; mime: string }>("/attachment", { name, from, info: "1" }),
     drawing: (path: string) => api.get<DrawingDoc>("/drawing", { path }),
     saveDrawing: (path: string, scene: string, hash: string, force?: boolean) =>
       api.put<{ hash: string }>("/drawing", { path, scene, hash, force }),
+    saveCanvas: (path: string, canvas: unknown, hash: string, force?: boolean) =>
+      api.put<{ hash: string }>("/drawing", { path, scene: JSON.stringify(canvas), hash, force }),
+    exportDrawing: (path: string, format: "png" | "svg", data: string) => api.post<{ path: string }>("/drawing/export", { path, format, data }),
+    templates: () => api.get<{ folder: string | null; items: { path: string; title: string }[] }>("/templates"),
+    template: async (path: string, title: string) => (await api.get<{ text: string }>("/template", { path, title })).text,
     newDrawing: (kind: "excalidraw" | "canvas", folder: string) => api.post<{ path: string }>("/drawing/new", { kind, folder }),
   };
 }

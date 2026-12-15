@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChevronDownIcon, ChevronRightIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
-import { headingSection, parseHref, prepare } from "./markdown";
+import { calloutIcon, headingSection, parseHref, prepare } from "./markdown";
 import type { Outgoing } from "./types";
 import styles from "./Reader.module.css";
 
@@ -19,6 +19,10 @@ type Props = {
   onTag: (tag: string) => void;
   onOpenDrawing: (name: string, from: string) => void;
   onToggle?: (line: number) => void;
+  /** Web links go through the app's opener; without one (tests) the browser handles them. */
+  onExternal?: (url: string) => void;
+  /** Opens an embedded attachment (pdf, zip...) in its default app. */
+  onOpenFile?: (name: string, from: string) => void;
 };
 
 const MAX_EMBED_DEPTH = 3;
@@ -70,6 +74,11 @@ function Embed({ api, target, from, depth, props }: { api: BrainApi; target: str
       <button type="button" className={styles.embedHead} onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />} {target}
       </button>
+      {state && state !== "missing" && (
+        <button type="button" className={styles.embedOpen} onClick={() => props.onLink(name, heading, from, false)}>
+          Abrir a nota
+        </button>
+      )}
       {open && state === "missing" && <span className={styles.missing}>Não encontrei {name}</span>}
       {open && state && state !== "missing" && (
         <Reader {...props} path={state.path} text={state.text} depth={depth + 1} onToggle={undefined} focus={null} />
@@ -79,6 +88,17 @@ function Embed({ api, target, from, depth, props }: { api: BrainApi; target: str
 }
 
 type Positioned = { position?: { start: { line: number } } };
+type HastNode = { type?: string; tagName?: string; properties?: { href?: unknown }; children?: HastNode[] };
+
+/** The `[!kind]` marker `prepare` leaves as the first link of the quote's first paragraph. */
+function calloutOf(node: HastNode | undefined): { kind: string; fold: string } | null {
+  const paragraph = node?.children?.find((c) => c.type === "element");
+  const first = paragraph?.tagName === "p" ? paragraph.children?.[0] : undefined;
+  const href = first?.tagName === "a" ? first.properties?.href : undefined;
+  if (typeof href !== "string" || !href.startsWith("wisp-callout:")) return null;
+  const value = decodeURIComponent(href.slice("wisp-callout:".length));
+  return { kind: value.replace(/[+-]$/, ""), fold: /[+-]$/.test(value) ? value.slice(-1) : "" };
+}
 
 const LineContext = createContext<number | undefined>(undefined);
 const UnresolvedContext = createContext<ReadonlySet<string>>(new Set());
@@ -168,7 +188,16 @@ export function Reader(props: Props) {
       h4: lined("h4"),
       h5: lined("h5"),
       h6: lined("h6"),
-      blockquote: lined("blockquote"),
+      blockquote: ({ node, children }: { node?: Positioned & HastNode; children?: ReactNode }) => {
+        const callout = calloutOf(node);
+        return callout ? (
+          <blockquote className={styles.callout} data-callout={callout.kind.toLowerCase()} data-line={node?.position?.start.line}>
+            {children}
+          </blockquote>
+        ) : (
+          <blockquote data-line={node?.position?.start.line}>{children}</blockquote>
+        );
+      },
       li: ({ node, children }: { node?: Positioned; children?: ReactNode }) => (
         <LineContext.Provider value={node?.position?.start.line}>
           <li data-line={node?.position?.start.line}>{children}</li>
@@ -179,11 +208,41 @@ export function Reader(props: Props) {
       img: ({ src, alt }) => {
         const href = parseHref(typeof src === "string" ? src : undefined);
         if (href?.kind === "file") return <AttachmentImage api={api} name={href.value} from={path} width={href.width} />;
+        const web = parseHref(typeof src === "string" ? src : undefined);
+        if (web?.kind === "web")
+          return (
+            <a
+              href={web.value}
+              target="_blank"
+              rel="noreferrer noopener"
+              className={styles.link}
+              onClick={(e) => {
+                if (!latest.current.onExternal) return;
+                e.preventDefault();
+                latest.current.onExternal(web.value);
+              }}
+            >
+              ▣ {alt || web.value}
+            </a>
+          );
         return <span className={styles.missing}>{alt}</span>;
       },
       a: ({ href, children }) => {
         const target = parseHref(href);
         if (!target) return <span>{children}</span>;
+        if (target.kind === "callout")
+          return (
+            <span className={styles.calloutTitle}>
+              <span aria-hidden="true">{calloutIcon(target.value.replace(/[+-]$/, ""))}</span> {children}
+            </span>
+          );
+        if (target.kind === "mark") return <mark className={styles.mark}>{children}</mark>;
+        if (target.kind === "attach")
+          return (
+            <button type="button" className={styles.tag} title="Abrir no app padrão" onClick={() => latest.current.onOpenFile?.(target.value, path)}>
+              Abrir {children}
+            </button>
+          );
         if (target.kind === "note") {
           const [name = "", ...rest] = target.value.split("#");
           return (
@@ -207,7 +266,17 @@ export function Reader(props: Props) {
         if (target.kind === "embed") return <Embed api={api} target={target.value} from={path} depth={depth} props={latest.current} />;
         if (target.kind === "web")
           return (
-            <a href={target.value} target="_blank" rel="noreferrer noopener" className={styles.link}>
+            <a
+              href={target.value}
+              target="_blank"
+              rel="noreferrer noopener"
+              className={styles.link}
+              onClick={(e) => {
+                if (!latest.current.onExternal) return;
+                e.preventDefault();
+                latest.current.onExternal(target.value);
+              }}
+            >
               {children}
             </a>
           );

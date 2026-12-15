@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
 import { ArrowLeftIcon, ArrowRightIcon, BrainIcon, SidebarIcon } from "../../shell/icons";
 import { useFeatureApi, useFeatureEvents, useShell } from "../../shell/context";
-import { revealPath } from "../../shell/bridge";
+import { openTarget, revealPath } from "../../shell/bridge";
+import { useOpenExternal } from "../home/external";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { brainApi } from "./api";
 import { DrawingPane, ImagePane } from "./DrawingPane";
@@ -11,6 +12,7 @@ import { Home } from "./Home";
 import { NotePane } from "./NotePane";
 import { ConfirmDialog, PromptDialog, RenameDialog, Switcher } from "./Overlays";
 import type { Focus } from "./Reader";
+import { retryStranded, strandedPaths, subscribeStranded } from "./recovery";
 import { Tree, type TreeAction } from "./Tree";
 import { ancestorsOf, kindOf, parentOf, uniquePath } from "./treeRows";
 import type { NoteSummary, RenamePreview, TreeEntry } from "./types";
@@ -40,6 +42,8 @@ const loadWorkspace = (name: string): Workspace => {
     return { tabs: [], active: null, expanded: [] };
   }
 };
+export const askMessage = (question: string, path: string, text: string) =>
+  `${question}\n\nNota: ${path}\n\n${text.slice(0, ASK_LIMIT)}`;
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 const noteName = (value: string) => (/\.md$/i.test(value) ? value : `${value}.md`);
 const stripMd = (path: string) => path.replace(/\.md$/i, "");
@@ -50,6 +54,7 @@ export function BrainTab() {
   const raw = useFeatureApi("brain");
   const settings = useFeatureApi("settings");
   const api = useMemo(() => brainApi(raw), [raw]);
+  const openExternal = useOpenExternal();
 
   const [phase, setPhase] = useState<Phase>("loading");
   const [name, setName] = useState("");
@@ -70,12 +75,15 @@ export function BrainTab() {
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [renameState, setRenameState] = useState<{ preview: RenamePreview | null; error: string | null }>({ preview: null, error: null });
   const [message, setMessage] = useState<string | null>(null);
+  const strandedKey = useSyncExternalStore(subscribeStranded, () => strandedPaths().join("\n"));
   const activeRef = useRef<string | null>(null);
+  const bookmarksRef = useRef<string[]>([]);
   const tabsRef = useRef<string[]>([]);
   const history = useRef<{ stack: string[]; pos: number }>({ stack: [], pos: -1 });
   const search = useRef<HTMLInputElement>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   activeRef.current = active;
+  bookmarksRef.current = bookmarks;
   tabsRef.current = tabs;
 
   const refresh = useCallback(async () => {
@@ -279,16 +287,25 @@ export function BrainTab() {
     setOverlay({ kind: "rename", path, isFolder });
   };
 
+  const storeBookmarks = useCallback(
+    (next: string[]) => {
+      setBookmarks(next);
+      api.saveBookmarks(next).catch(() => setMessage("Não consegui salvar os favoritos."));
+    },
+    [api],
+  );
+
   const afterMove = useCallback(
     (from: string, to: string) => async () => {
       setOverlay(null);
       const rewrite = (p: string) => (p === from ? to : p.startsWith(from + "/") ? to + p.slice(from.length) : p);
       setTabs((c) => c.map(rewrite));
       setActive((a) => (a === null ? a : rewrite(a)));
-      setBookmarks((b) => b.map(rewrite));
+      history.current = { stack: history.current.stack.map(rewrite), pos: history.current.pos };
+      if (bookmarksRef.current.some((p) => rewrite(p) !== p)) storeBookmarks(bookmarksRef.current.map(rewrite));
       await refresh();
     },
-    [refresh],
+    [refresh, storeBookmarks],
   );
 
   const moveItem = useCallback(
@@ -306,14 +323,23 @@ export function BrainTab() {
     [api, afterMove],
   );
 
+  const absolute = (path: string) =>
+    settings.get<{ paths: { brain: string | null } }>("/state").then(({ paths }) => {
+      if (!paths.brain) throw new Error("sem pasta");
+      return `${paths.brain.replace(/[\\/]+$/, "")}\\${path.replace(/\//g, "\\")}`;
+    });
+
   const reveal = (path: string) =>
-    settings
-      .get<{ paths: { brain: string | null } }>("/state")
-      .then(({ paths }) => {
-        if (!paths.brain) throw new Error("sem pasta");
-        return revealPath(`${paths.brain.replace(/[\\/]+$/, "")}\\${path.replace(/\//g, "\\")}`);
-      })
+    absolute(path)
+      .then(revealPath)
       .catch(() => setMessage("Não consegui mostrar no Explorer."));
+
+  const openFile = (name: string, from: string) =>
+    api
+      .attachmentInfo(name, from)
+      .then((found) => absolute(found.path))
+      .then(openTarget)
+      .catch(() => setMessage(`Não consegui abrir ${name}.`));
 
   const onAction = (action: TreeAction) => {
     if (action.kind === "open-tab") return show(action.path, { newTab: true });
@@ -331,7 +357,12 @@ export function BrainTab() {
           api
             .trash(action.path)
             .then(() => {
-              setTabs((c) => c.filter((p) => p !== action.path && !p.startsWith(action.path + "/")));
+              const gone = (p: string) => p === action.path || p.startsWith(action.path + "/");
+              setTabs((c) => c.filter((p) => !gone(p)));
+              const h = history.current;
+              const kept = h.stack.filter((p) => !gone(p));
+              history.current = { stack: kept, pos: Math.min(kept.length - 1, h.pos) };
+              if (bookmarksRef.current.some(gone)) storeBookmarks(bookmarksRef.current.filter((p) => !gone(p)));
               if (activeRef.current === action.path || activeRef.current?.startsWith(action.path + "/")) {
                 setActive(null);
                 setBrowse(true);
@@ -348,7 +379,7 @@ export function BrainTab() {
         .newDrawing(action.kind === "new-drawing" ? "excalidraw" : "canvas", folder)
         .then(async ({ path }) => {
           await refresh();
-          show(path);
+          show(path, { newTab: true });
         })
         .catch(() => setMessage("Não consegui criar o desenho."));
     }
@@ -379,11 +410,11 @@ export function BrainTab() {
       title: "Perguntar ao Wisp sobre esta nota…",
       label: "Perguntar ao Wisp sobre esta nota",
       confirm: "Enviar",
-      hint: "A nota vai junto como contexto na conversa atual.",
+      hint: "A pergunta é enviada na conversa atual, com a nota como contexto.",
       submit: (question) => {
         const path = activeRef.current ?? "";
         setOverlay(null);
-        shell.setDraft(`${question}\n\nNota: ${path}\n\n${text.slice(0, ASK_LIMIT)}`);
+        void shell.session.send(askMessage(question, path, text));
         shell.navigate("conversa");
       },
     });
@@ -438,13 +469,14 @@ export function BrainTab() {
   const kind = current ? kindOf(current) : null;
 
   return (
-    <TabCard title="Brain" icon={BrainIcon} trailing={`${noteCount} ${noteCount === 1 ? "nota" : "notas"}`}>
+    <TabCard title="Brain" icon={BrainIcon} trailing={name || `${noteCount} ${noteCount === 1 ? "nota" : "notas"}`}>
       <div className={styles.shell}>
         {showTree && (
           <Tree
             entries={entries}
             expanded={expanded}
             active={current}
+            currentFolder={current ? parentOf(current) : ""}
             bookmarks={bookmarks}
             onToggle={(folder) =>
               setExpanded((c) => {
@@ -511,6 +543,14 @@ export function BrainTab() {
             </div>
           )}
           {message && <p className={styles.notice}>{message}</p>}
+          {strandedKey && (
+            <p className={styles.notice} role="alert">
+              Não consegui salvar nem guardar uma cópia de: {strandedKey.split("\n").join(", ")}. O texto está na memória do Wisp.{" "}
+              <button type="button" onClick={() => void retryStranded(api)}>
+                Tentar guardar de novo
+              </button>
+            </p>
+          )}
           {current === null ? (
             <>
               <div className={styles.modes} role="group" aria-label="Exibição">
@@ -576,6 +616,8 @@ export function BrainTab() {
               onDelete={() => onAction({ kind: "delete", path: current, isFolder: false })}
               onBookmark={() => void toggleBookmark(current)}
               onAsk={ask}
+              onExternal={openExternal}
+              onOpenFile={(name, from) => void openFile(name, from)}
             />
           ) : kind === "drawing" ? (
             <DrawingPane key={current} api={api} path={current} onOpenNote={openFromDrawing} />
@@ -590,9 +632,9 @@ export function BrainTab() {
         <Switcher
           notes={notes}
           onClose={() => setOverlay(null)}
-          onPick={(path) => {
+          onPick={(path, newTab) => {
             setOverlay(null);
-            show(path);
+            show(path, { newTab });
           }}
         />
       )}

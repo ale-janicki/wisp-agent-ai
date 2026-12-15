@@ -3,6 +3,7 @@ import { baseUrl, ApiError } from "../../api/client";
 import type { SidecarInfo } from "../../api/types";
 import { useFeatureEvents } from "../../shell/context";
 import { onQuitFlush } from "../../shell/quitFlush";
+import { keepCopy } from "./recovery";
 import type { BrainApi } from "./api";
 import styles from "./Drawing.module.css";
 
@@ -10,10 +11,28 @@ export const SAVE_DELAY_MS = 600;
 export const READY_TIMEOUT_MS = 8000;
 export const MISSING_BUILD = "O Excalidraw não está dentro do app. Rode scripts/build-excalidraw.sh e gere o app de novo.";
 
-type Bridge = { type: string; scene?: string; link?: string; message?: string };
-type Props = { api: BrainApi; info: SidecarInfo; path: string; editing: boolean; onOpenNote: (target: string) => void; onReadOnly: (reason: string | null) => void };
+type Bridge = { type: string; scene?: string; link?: string; message?: string; format?: string; data?: string };
+export type ExportRequest = { format: "png" | "svg"; key: number } | null;
+type Props = {
+  api: BrainApi;
+  info: SidecarInfo;
+  path: string;
+  editing: boolean;
+  exportRequest?: ExportRequest;
+  onOpenNote: (target: string) => void;
+  onExternal?: (url: string) => void;
+  onReadOnly: (reason: string | null) => void;
+};
 
-export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly }: Props) {
+/** The drawing follows the app's background: dark unless the page paints a light one. */
+export function appIsDark(): boolean {
+  const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(document.body).backgroundColor);
+  if (!match) return true;
+  const [r, g, b] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
+}
+
+export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNote, onExternal, onReadOnly }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const origin = baseUrl(info);
   const hash = useRef("");
@@ -41,7 +60,7 @@ export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly 
       readOnly.current = doc.read_only;
       onReadOnly(doc.read_only);
       dirty.current = false;
-      send({ type: "load", scene: doc.scene, files: doc.files, viewMode: !editingRef.current || !!doc.read_only, dark: true, language: "pt-BR" });
+      send({ type: "load", scene: doc.scene, files: doc.files, viewMode: !editingRef.current || !!doc.read_only, dark: appIsDark(), language: "pt-BR" });
       setExternal(false);
     } catch (e) {
       setFailure(`Não consegui desenhar ${path}${e instanceof ApiError ? ` (erro ${e.status})` : ""}`);
@@ -49,7 +68,7 @@ export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly 
   }, [api, path, send, onReadOnly]);
 
   const write = useCallback(
-    async (scene: string, force = false) => {
+    async (scene: string, force = false, keepAfter = false) => {
       if (readOnly.current) return;
       try {
         const saved = await api.saveDrawing(path, scene, hash.current, force);
@@ -63,6 +82,10 @@ export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly 
           pendingScene.current = scene;
           setExternal(true);
         } else setNote(`Não consegui salvar suas edições de ${path}`);
+        if (keepAfter && (await keepCopy(api, path, scene)) === "lost") {
+          setNote("Não consegui salvar nem guardar uma cópia do desenho.");
+          throw new Error(`${path}: edição não salva e sem cópia`);
+        }
       }
     },
     [api, path],
@@ -72,7 +95,7 @@ export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly 
     () =>
       onQuitFlush(async () => {
         clearTimeout(timer.current);
-        if (pendingScene.current) await write(pendingScene.current);
+        if (pendingScene.current) await write(pendingScene.current, false, true);
       }),
     [write],
   );
@@ -114,9 +137,16 @@ export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly 
           const link = message.link ?? "";
           const wiki = /^\[\[([^\]]+)\]\]$/.exec(link.trim());
           if (wiki) onOpenNote((wiki[1] ?? "").split("|")[0] ?? "");
-          else if (/^https?:/i.test(link)) window.open(link, "_blank", "noopener");
+          else if (/^https?:/i.test(link)) (onExternal ?? ((url: string) => window.open(url, "_blank", "noopener")))(link);
           break;
         }
+        case "exported":
+          if (message.data && (message.format === "png" || message.format === "svg"))
+            api
+              .exportDrawing(path, message.format, message.data)
+              .then((saved) => setNote(`Exportado: ${saved.path}`))
+              .catch(() => setNote("Não consegui exportar o desenho."));
+          break;
         case "failure":
           setFailure(message.message ?? "erro desconhecido");
           break;
@@ -126,13 +156,17 @@ export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly 
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [origin, load, write, onOpenNote]);
+  }, [origin, api, path, load, write, onOpenNote, onExternal]);
 
   useEffect(() => {
     if (!ready) return;
     send({ type: "setViewMode", viewMode: !editing || !!readOnly.current });
     if (!editing) send({ type: "requestSave" });
   }, [editing, ready, send]);
+
+  useEffect(() => {
+    if (ready && exportRequest) send({ type: "export", format: exportRequest.format });
+  }, [exportRequest, ready, send]);
 
   useEffect(() => {
     if (ready) return;
@@ -143,7 +177,9 @@ export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly 
   useEffect(
     () => () => {
       clearTimeout(timer.current);
-      if (pendingScene.current && !readOnly.current) void api.saveDrawing(path, pendingScene.current, hash.current).catch(() => undefined);
+      const scene = pendingScene.current;
+      // Closing never loses the drawing: a save that is refused (changed on disk, error) leaves a copy in brain-recuperado.
+      if (scene && !readOnly.current) void api.saveDrawing(path, scene, hash.current).catch(() => keepCopy(api, path, scene));
     },
     [api, path],
   );

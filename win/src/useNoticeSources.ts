@@ -6,7 +6,7 @@ import { appVersion } from "./appVersion";
 import type { TaskItem } from "./features/tasks/filter";
 import { allows, preview, type Notice, type NoticeSettings } from "./notices";
 
-const POLL_MS = 60_000;
+const POLL_MS = 30_000;
 const UPDATE_FIRST_MS = 20_000;
 const UPDATE_EVERY_MS = 6 * 3_600_000;
 export const UPDATE_SEEN_KEY = "wisp.update.noticed";
@@ -127,7 +127,7 @@ export function useTopicNotices({ info, fetchImpl, post, view, notices, followin
   }, [info, fetchImpl, view]);
 }
 
-/** Notices that come from the user's own files and the release feed: new urgent tasks (polled every 60 s) and a new Windows release. */
+/** Notices that come from the user's own files and the release feed: new urgent tasks (polled every 30 s, the Mac's rhythm) and a new Windows release. */
 export function useNoticeSources({ info, fetchImpl, post }: Options): void {
   const latest = useRef(post);
   latest.current = post;

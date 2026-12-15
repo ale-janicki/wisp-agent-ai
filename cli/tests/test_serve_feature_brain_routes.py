@@ -197,6 +197,52 @@ def test_new_drawing_and_canvas_are_created_with_unique_names(client, vault_root
     assert client.get("/api/brain/drawing", params={"path": "Inicio.md"}, headers=AUTH).status_code == 400
 
 
+def test_canvas_is_saved_with_hash_check_and_templates_are_listed(client, vault_root):
+    path = client.post("/api/brain/drawing/new", headers=AUTH, json={"kind": "canvas"}).json()["path"]
+    opened = client.get("/api/brain/drawing", params={"path": path}, headers=AUTH).json()
+    canvas = {"nodes": [{"id": "a", "type": "text", "text": "oi", "x": 0, "y": 0, "width": 100, "height": 50}], "edges": []}
+    saved = client.put("/api/brain/drawing", headers=AUTH, json={"path": path, "scene": json.dumps(canvas), "hash": opened["hash"]})
+    assert saved.status_code == 200
+    assert json.loads((vault_root / path).read_text(encoding="utf-8")) == canvas
+    reread = client.get("/api/brain/drawing", params={"path": path}, headers=AUTH).json()
+    assert reread["canvas"] == canvas and reread["hash"] == saved.json()["hash"]
+    assert client.put("/api/brain/drawing", headers=AUTH, json={"path": path, "scene": json.dumps(canvas), "hash": opened["hash"]}).status_code == 409
+    assert client.put("/api/brain/drawing", headers=AUTH, json={"path": path, "scene": "[1]", "hash": reread["hash"]}).status_code == 422
+    (vault_root / "Templates").mkdir()
+    (vault_root / "Templates" / "Reuniao.md").write_text("# {{title}}", encoding="utf-8")
+    listed = client.get("/api/brain/templates", headers=AUTH).json()
+    assert listed["folder"] == "Templates" and [i["path"] for i in listed["items"]] == ["Templates/Reuniao.md"]
+    rendered = client.get("/api/brain/template", params={"path": "Templates/Reuniao.md", "title": "Hoje"}, headers=AUTH).json()
+    assert rendered["text"] == "# Hoje"
+    assert client.get("/api/brain/template", params={"path": "Inicio.md"}, headers=AUTH).status_code == 403
+
+
+def test_drawing_export_lands_next_to_the_drawing_with_a_unique_name(client, vault_root):
+    path = client.post("/api/brain/drawing/new", headers=AUTH, json={"kind": "excalidraw", "folder": "pessoas"}).json()["path"]
+    png = base64.b64encode(b"PNG-fake").decode()
+    one = client.post("/api/brain/drawing/export", headers=AUTH, json={"path": path, "format": "png", "data": png}).json()["path"]
+    two = client.post("/api/brain/drawing/export", headers=AUTH, json={"path": path, "format": "png", "data": png}).json()["path"]
+    assert one != two and one.startswith("pessoas/Desenho ") and one.endswith(".png") and (vault_root / one).read_bytes() == b"PNG-fake"
+    svg = client.post("/api/brain/drawing/export", headers=AUTH, json={"path": path, "format": "svg", "data": "<svg/>"}).json()["path"]
+    assert (vault_root / svg).read_text(encoding="utf-8") == "<svg/>"
+    assert client.post("/api/brain/drawing/export", headers=AUTH, json={"path": "Inicio.md", "format": "png", "data": png}).status_code == 400
+    assert client.post("/api/brain/drawing/export", headers=AUTH, json={"path": path, "format": "pdf", "data": png}).status_code == 400
+
+
+def test_failed_export_leaves_no_empty_placeholder(client, vault_root, monkeypatch):
+    from wisp.serve.features.brain.vault import Vault
+
+    path = client.post("/api/brain/drawing/new", headers=AUTH, json={"kind": "excalidraw"}).json()["path"]
+
+    def boom(*a, **k):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(Vault, "write_bytes_atomic", staticmethod(boom))
+    stem = path[: -len(".excalidraw.md")]
+    assert client.post("/api/brain/drawing/export", headers=AUTH, json={"path": path, "format": "svg", "data": "<svg/>"}).status_code == 500
+    assert not (vault_root / f"{stem}.svg").exists()
+
+
 def test_excalidraw_assets_are_served_from_the_build_and_never_outside_it(client, tmp_path, monkeypatch):
     build = tmp_path / "excalidraw"
     (build / "assets").mkdir(parents=True)

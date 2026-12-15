@@ -27,6 +27,8 @@ from .vault import Busy, Exists, InvalidName, Missing, Outside, ReadOnly, Vault,
 
 POLL_SECONDS = float(os.environ.get("WISP_BRAIN_POLL", "1.0"))
 WATCH_IDLE_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_IDLE", "300"))
+WATCH_IDLE_POLL_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_IDLE_POLL", "20.0"))
+WATCH_STOP_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_STOP", "1800"))
 CATALOG_MAX_AGE = 3.0
 MAX_ATTACHMENT = 25 * 1024 * 1024
 EXCALIDRAW_CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -75,6 +77,7 @@ class Runtime:
         self.task: asyncio.Task | None = None
         self.lock = threading.Lock()
         self.last_seen = time.monotonic()
+        self.snapshot: watch.Snapshot | None = None
 
     def touch(self) -> None:
         self.last_seen = time.monotonic()
@@ -190,10 +193,24 @@ async def poll_once(rt: Runtime, vault: Vault, before: watch.Snapshot) -> watch.
 
 
 async def watch_loop(rt: Runtime, vault: Vault) -> None:
-    before = await asyncio.to_thread(watch.snapshot, vault)
-    while rt.vault is vault and time.monotonic() - rt.last_seen < WATCH_IDLE_SECONDS:
-        await asyncio.sleep(POLL_SECONDS)
+    """Measured on a 3.7k-entry vault: one snapshot is ~55 ms, so 1 s polling would cost ~5% of a core. Polls every POLL_SECONDS while the Brain
+    is being used, every WATCH_IDLE_POLL_SECONDS (~0.3%) after WATCH_IDLE_SECONDS without a request, and stops after WATCH_STOP_SECONDS. The last
+    snapshot stays on the runtime, so the loop that `ensure_watch` starts on the next request reports everything that changed meanwhile."""
+    before = rt.snapshot if rt.snapshot is not None and rt.vault is vault else None
+    if before is None:
+        before = await asyncio.to_thread(watch.snapshot, vault)
+    else:
         before = await poll_once(rt, vault, before)
+    rt.snapshot = before
+    while rt.vault is vault:
+        quiet = time.monotonic() - rt.last_seen
+        if quiet >= WATCH_STOP_SECONDS:
+            return
+        await asyncio.sleep(max(POLL_SECONDS, WATCH_IDLE_POLL_SECONDS) if quiet >= WATCH_IDLE_SECONDS else POLL_SECONDS)
+        if rt.vault is not vault:
+            break
+        before = await poll_once(rt, vault, before)
+        rt.snapshot = before
 
 
 def ensure_watch(rt: Runtime, vault: Vault) -> None:
@@ -482,6 +499,8 @@ async def attachment(request: Request, rt: Runtime, vault: Vault) -> Response:
     found = await asyncio.to_thread(_find_file, vault, request.query_params.get("name", ""), request.query_params.get("from") or None)
     if found is None:
         return fail("não achei o arquivo", 404)
+    if request.query_params.get("info"):
+        return JSONResponse({"path": found, "mime": mimetypes.guess_type(found)[0] or "application/octet-stream"})
     if vault.size(found) > MAX_ATTACHMENT:
         return fail("arquivo grande demais para abrir aqui", 413)
     data = vault.read_bytes(found)
@@ -526,6 +545,12 @@ async def put_drawing(request: Request, rt: Runtime, vault: Vault) -> Response:
     text = strict_text(raw)
     if text is None:
         raise ReadOnly(f"{rel} não é texto UTF-8 válido")
+    if drawing.kind_of(rel) == "canvas":
+        canvas = drawing.parse_canvas(scene_text)
+        saved = json.dumps(canvas, ensure_ascii=False, indent="\t") + "\n"
+        vault.write(rel, saved)
+        invalidate(rt)
+        return JSONResponse({"hash": _hash(saved.encode("utf-8"))})
     file = drawing.parse_excalidraw(text, rel)
     try:
         scene = json.loads(scene_text)
@@ -555,6 +580,57 @@ async def new_drawing(request: Request, rt: Runtime, vault: Vault) -> Response:
     vault.create(rel, drawing.blank_excalidraw() if kind == "excalidraw" else drawing.blank_canvas())
     invalidate(rt)
     return JSONResponse({"path": rel})
+
+
+@route
+async def templates(request: Request, rt: Runtime, vault: Vault) -> Response:
+    cat = await asyncio.to_thread(rt.fresh_catalog)
+    folder = daily.templates_folder(vault.root, sorted(cat.notes))
+    prefix = folder + "/" if folder else None
+    items = [{"path": rel, "title": cat.notes[rel].title} for rel in sorted(cat.notes) if prefix and rel.startswith(prefix)]
+    return JSONResponse({"folder": folder, "items": items})
+
+
+@route
+async def render_template(request: Request, rt: Runtime, vault: Vault) -> Response:
+    cat = await asyncio.to_thread(rt.fresh_catalog)
+    rel = request.query_params.get("path", "")
+    folder = daily.templates_folder(vault.root, sorted(cat.notes))
+    if not folder or not rel.startswith(folder + "/"):
+        raise Outside(f"{rel} não é um modelo")
+    title = request.query_params.get("title", "")
+    return JSONResponse({"text": daily.render(vault.read_strict(rel), title, datetime.now())})
+
+
+@route
+async def export_drawing(request: Request, rt: Runtime, vault: Vault) -> Response:
+    """Saves the PNG/SVG the Excalidraw page rendered next to the drawing (there is no native save dialog to ask for a place)."""
+    data = await body(request)
+    rel, fmt, payload = text_arg(data, "path"), text_arg(data, "format"), text_arg(data, "data")
+    if drawing.kind_of(rel) != "excalidraw" or fmt not in ("png", "svg"):
+        raise InvalidName("só dá para exportar um desenho para png ou svg")
+    vault.path(rel)
+    try:
+        content = base64.b64decode(payload, validate=True) if fmt == "png" else payload.encode("utf-8")
+    except ValueError as error:
+        raise InvalidName("dados da exportação inválidos") from error
+    parent = rel.rsplit("/", 1)[0] + "/" if "/" in rel else ""
+    stem = rel.rsplit("/", 1)[-1]
+    for suffix in (".excalidraw.md", ".excalidraw"):
+        if stem.lower().endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    target, n = f"{parent}{stem}.{fmt}", 2
+    while vault.exists(target):
+        target, n = f"{parent}{stem} {n}.{fmt}", n + 1
+    vault.create(target, "")
+    try:
+        Vault.write_bytes_atomic(vault.path(target), content)
+    except BaseException:
+        vault.path(target).unlink(missing_ok=True)
+        raise
+    invalidate(rt)
+    return JSONResponse({"path": target})
 
 
 @route
@@ -635,6 +711,9 @@ routes = [
     Route("/drawing", get_drawing, methods=["GET"]),
     Route("/drawing", put_drawing, methods=["PUT"]),
     Route("/drawing/new", new_drawing, methods=["POST"]),
+    Route("/drawing/export", export_drawing, methods=["POST"]),
+    Route("/templates", templates, methods=["GET"]),
+    Route("/template", render_template, methods=["GET"]),
     Route("/recover", recover, methods=["POST"]),
     Route("/excalidraw/t/{token}/{asset:path}", excalidraw_asset),
     Route("/excalidraw/{asset:path}", excalidraw_asset),

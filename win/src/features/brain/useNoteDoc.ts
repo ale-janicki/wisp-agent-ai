@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { useFeatureEvents } from "../../shell/context";
 import { onQuitFlush } from "../../shell/quitFlush";
+import { keepCopy } from "./recovery";
 import type { BrainApi } from "./api";
 import type { NoteDoc } from "./types";
 
@@ -89,6 +90,17 @@ export function useNoteDoc(api: BrainApi, path: string, onGone: (path: string) =
     }
   }, [fetchNote, path]);
 
+  /** Saves; whatever still cannot reach the disk (conflict, deleted note, error, merge markers) goes to brain-recuperado so closing never loses text. */
+  const flush = useCallback(async () => {
+    await save();
+    if (readOnlyRef.current || textRef.current === baseRef.current) return;
+    const kept = await keepCopy(api, path, textRef.current);
+    if (kept === "lost") {
+      setSaveError("Não consegui salvar nem guardar uma cópia desta nota. O texto continua nesta tela; copie-o antes de sair.");
+      throw new Error(`${path}: edição não salva e sem cópia`);
+    }
+  }, [api, path, save]);
+
   const saveAnyway = useCallback(() => {
     allowMarkers.current = true;
     void save();
@@ -127,11 +139,11 @@ export function useNoteDoc(api: BrainApi, path: string, onGone: (path: string) =
     return () => {
       alive = false;
       clearTimeout(timer.current);
-      void save();
+      void flush().catch(() => undefined);
     };
-  }, [fetchNote, path, save]);
+  }, [fetchNote, path, flush]);
 
-  useEffect(() => onQuitFlush(() => save()), [save]);
+  useEffect(() => onQuitFlush(() => flush()), [flush]);
 
   useFeatureEvents("brain", (event) => {
     const paths = event.paths;

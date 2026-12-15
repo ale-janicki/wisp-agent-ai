@@ -299,7 +299,7 @@ def test_a_half_done_rename_apply_rolls_back_and_says_so(root, monkeypatch):
     assert (root / "r1.md").read_text(encoding="utf-8") == "[[Sem]]\n" and (root / "r2.md").read_text(encoding="utf-8") == "[[Sem]]\n"
 
 
-def test_size_is_read_with_stat_and_the_watcher_goes_idle(root, monkeypatch):
+def test_size_is_read_with_stat_and_the_watcher_survives_idleness(root, monkeypatch):
     import asyncio
 
     from wisp.serve.features import brain
@@ -307,24 +307,67 @@ def test_size_is_read_with_stat_and_the_watcher_goes_idle(root, monkeypatch):
     assert Vault(root).size("Inicio.md") == (root / "Inicio.md").stat().st_size
 
     class Host:
-        events = []
+        def __init__(self):
+            self.events = []
 
         def publish_feature(self, *a, **k):
-            self.events.append(a)
+            self.events.append((a, k))
 
     monkeypatch.setattr(brain, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(brain, "WATCH_IDLE_POLL_SECONDS", 0.02)
     monkeypatch.setattr(brain, "WATCH_IDLE_SECONDS", 0.05)
-    (root.parent / "cfg").mkdir(exist_ok=True)
 
     async def scenario():
-        rt = brain.Runtime(Host())
+        host = Host()
+        rt = brain.Runtime(host)
+        rt.vault = Vault(root)
+        rt.touch()
+        task = asyncio.get_running_loop().create_task(brain.watch_loop(rt, rt.vault))
+        await asyncio.sleep(0.2)
+        assert not task.done()
+        (root / "externa.md").write_text("oi", encoding="utf-8")
+        await asyncio.sleep(0.2)
+        assert any("externa.md" in k.get("paths", []) for _, k in host.events)
+        task.cancel()
+        # a loop that restarts reports what changed while nobody was watching
+        (root / "outra.md").write_text("oi", encoding="utf-8")
+        host.events.clear()
+        task = asyncio.get_running_loop().create_task(brain.watch_loop(rt, rt.vault))
+        await asyncio.sleep(0.1)
+        assert any("outra.md" in k.get("paths", []) for _, k in host.events)
+        task.cancel()
+
+    asyncio.run(scenario())
+
+
+def test_watcher_stops_after_a_long_silence_and_the_next_request_catches_up(root, monkeypatch):
+    import asyncio
+
+    from wisp.serve.features import brain
+
+    class Host:
+        def __init__(self):
+            self.events = []
+
+        def publish_feature(self, *a, **k):
+            self.events.append(k)
+
+    monkeypatch.setattr(brain, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(brain, "WATCH_IDLE_POLL_SECONDS", 0.02)
+    monkeypatch.setattr(brain, "WATCH_IDLE_SECONDS", 0.03)
+    monkeypatch.setattr(brain, "WATCH_STOP_SECONDS", 0.1)
+
+    async def scenario():
+        host = Host()
+        rt = brain.Runtime(host)
         rt.vault = Vault(root)
         rt.touch()
         task = asyncio.get_running_loop().create_task(brain.watch_loop(rt, rt.vault))
         await asyncio.wait_for(task, 2)
-        assert task.done()
+        (root / "enquanto-dormia.md").write_text("oi", encoding="utf-8")
         brain.ensure_watch(rt, rt.vault)
-        assert rt.task is not task and not rt.task.done()
+        await asyncio.sleep(0.1)
+        assert any("enquanto-dormia.md" in k.get("paths", []) for k in host.events)
         rt.task.cancel()
 
     asyncio.run(scenario())

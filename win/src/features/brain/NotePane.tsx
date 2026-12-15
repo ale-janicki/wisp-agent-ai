@@ -5,6 +5,7 @@ import { MoreIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
 import { Backlinks } from "./Backlinks";
 import { Editor } from "./Editor";
+import { Insights } from "./Insights";
 import { Properties } from "./Properties";
 import { Reader, type Focus } from "./Reader";
 import { useNoteDoc } from "./useNoteDoc";
@@ -30,6 +31,8 @@ type Props = {
   onDelete: () => void;
   onBookmark: () => void;
   onAsk: (text: string) => void;
+  onExternal: (url: string) => void;
+  onOpenFile: (name: string, from: string) => void;
 };
 
 export function NotePane(props: Props) {
@@ -37,6 +40,37 @@ export function NotePane(props: Props) {
   const doc = useNoteDoc(api, path, onGone);
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<{ path: string; title: string }[]>([]);
+  const [insertion, setInsertion] = useState<{ key: number; text: string } | null>(null);
+  const [jump, setJump] = useState<Focus>(null);
+
+  useEffect(() => {
+    setJump(null);
+  }, [focus, path]);
+
+  useEffect(() => {
+    if (!menu) return;
+    let alive = true;
+    api
+      .templates()
+      .then((found) => alive && setTemplates(found.items))
+      .catch(() => alive && setTemplates([]));
+    return () => {
+      alive = false;
+    };
+  }, [api, menu]);
+
+  const insertTemplate = async (template: string) => {
+    setNotice(null);
+    try {
+      const title = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+      const text = await api.template(template, title);
+      onEditing(true);
+      setInsertion({ key: Date.now(), text });
+    } catch {
+      setNotice("Não consegui inserir o modelo.");
+    }
+  };
 
   const toggleTask = useCallback(
     async (line: number) => {
@@ -103,6 +137,14 @@ export function NotePane(props: Props) {
                     Perguntar ao Wisp sobre esta nota…
                   </button>
                 </li>
+                {!readOnly &&
+                  templates.map((template) => (
+                    <li key={template.path}>
+                      <button type="button" role="menuitem" onClick={() => void insertTemplate(template.path)}>
+                        Inserir modelo: {template.title}
+                      </button>
+                    </li>
+                  ))}
                 <li>
                   <button type="button" role="menuitem" onClick={props.onDelete}>
                     Mover para o Lixo
@@ -164,16 +206,28 @@ export function NotePane(props: Props) {
             api={api}
             path={path}
             text={doc.text}
-            focus={focus}
+            focus={jump ?? focus}
             onLink={onLink}
             onTag={onTag}
             onOpenDrawing={onOpenDrawing}
+            onExternal={props.onExternal}
+            onOpenFile={props.onOpenFile}
             onToggle={readOnly ? undefined : (line) => void toggleTask(line)}
           />
         ) : (
-          <Editor text={doc.text} readOnly={readOnly} notes={notes} tags={tags} focusLine={focus?.line} onChange={doc.edit} />
+          <Editor text={doc.text} readOnly={readOnly} notes={notes} tags={tags} focusLine={(jump ?? focus)?.line} insertion={insertion} onChange={doc.edit} />
         )}
         <Backlinks api={api} path={path} version={version} onOpen={onOpenAt} />
+        <Insights
+          api={api}
+          path={path}
+          text={doc.text}
+          tags={tags}
+          version={version}
+          onLink={onLink}
+          onLine={(line) => setJump({ line })}
+          onTag={onTag}
+        />
       </div>
     </div>
   );

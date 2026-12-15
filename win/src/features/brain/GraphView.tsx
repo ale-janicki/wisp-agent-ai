@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useRef } from "react";
+import { MinusIcon, PlusIcon } from "../../shell/icons";
 import { fold } from "./rank";
+import { graphColor, graphFolder, loadLayout, saveLayout } from "./graphLayout";
 import { initLayout, step, type LNode } from "./layout";
 import type { GraphData } from "./types";
 import styles from "./Home.module.css";
 
 const STEPS = 300;
 const PER_FRAME = 4;
+const SETTLE_FROM = STEPS - 60;
 
 type Props = { data: GraphData; query: string; onOpen: (path: string) => void };
+type View = { x: number; y: number; k: number; ticks: number };
 
 export function GraphView({ data, query, onOpen }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const view = useRef({ x: 0, y: 0, k: 1, ticks: 0 });
+  const view = useRef<View>({ x: 0, y: 0, k: 1, ticks: 0 });
   const nodes = useRef<LNode[]>([]);
   const queryRef = useRef(query);
+  const controls = useRef<{ zoom: (factor: number) => void; fit: () => void; focus: () => void }>({ zoom: () => {}, fit: () => {}, focus: () => {} });
   queryRef.current = query;
 
   const index = useMemo(() => new Map(data.nodes.map((n, i) => [n.id, i])), [data]);
@@ -21,6 +26,19 @@ export function GraphView({ data, query, onOpen }: Props) {
     () => data.edges.flatMap(([a, b]) => (index.has(a) && index.has(b) ? [[index.get(a)!, index.get(b)!] as [number, number]] : [])),
     [data, index],
   );
+  const neighbors = useMemo(() => {
+    const map = new Map<number, Set<number>>();
+    for (const [a, b] of links) {
+      (map.get(a) ?? map.set(a, new Set()).get(a)!).add(b);
+      (map.get(b) ?? map.set(b, new Set()).get(b)!).add(a);
+    }
+    return map;
+  }, [links]);
+  const legend = useMemo(() => {
+    const folders = new Map<string, number>();
+    for (const n of data.nodes) folders.set(graphFolder(n.id), (folders.get(graphFolder(n.id)) ?? 0) + 1);
+    return [...folders.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  }, [data]);
 
   useEffect(() => {
     const element = canvas.current;
@@ -28,13 +46,21 @@ export function GraphView({ data, query, onOpen }: Props) {
     if (!element || !context) return;
     const ctx = context;
     const state = view.current;
-    state.ticks = 0;
+    const saved = loadLayout();
+    const seeds = saved?.nodes ?? {};
+    const known = data.nodes.filter((n) => seeds[n.id]).length;
+    const restored = known > 0 && known >= data.nodes.length * 0.9;
     nodes.current = initLayout(
       data.nodes.map((n) => n.id),
       Object.fromEntries(data.nodes.map((n) => [n.id, n.degree])),
+      seeds,
     );
+    state.ticks = restored ? SETTLE_FROM : 0;
+    if (restored && saved?.view) Object.assign(state, saved.view);
     let frame = 0;
     let hover = -1;
+    let ring = -1;
+    let autoFit = !restored;
 
     const fit = () => {
       const list = nodes.current;
@@ -58,36 +84,85 @@ export function GraphView({ data, query, onOpen }: Props) {
       ctx.scale(state.k, state.k);
       const needle = fold(queryRef.current.trim());
       const lit = (i: number) => !needle || fold(data.nodes[i]!.title).includes(needle);
-      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      const near = hover >= 0 ? neighbors.get(hover) : undefined;
+      const involved = (i: number) => hover < 0 || i === hover || !!near?.has(i);
       ctx.lineWidth = 1 / state.k;
-      ctx.beginPath();
       for (const [a, b] of links) {
         const p = nodes.current[a]!;
         const q = nodes.current[b]!;
+        ctx.strokeStyle = hover >= 0 && (a === hover || b === hover) ? "rgba(255,255,255,0.55)" : hover >= 0 ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.12)";
+        ctx.beginPath();
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(q.x, q.y);
+        ctx.stroke();
       }
-      ctx.stroke();
       nodes.current.forEach((n, i) => {
-        ctx.fillStyle = lit(i) ? (needle ? "#c9f08a" : "#a3d65c") : "rgba(154,155,161,0.35)";
+        ctx.globalAlpha = involved(i) ? 1 : 0.2;
+        ctx.fillStyle = lit(i) ? graphColor(graphFolder(n.id)) : "rgba(154,155,161,0.35)";
         ctx.beginPath();
-        ctx.arc(n.x, n.y, 2.5 + Math.sqrt(n.degree) * 1.2, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, (2.5 + Math.sqrt(n.degree) * 1.2) * (i === hover ? 1.5 : 1), 0, Math.PI * 2);
         ctx.fill();
       });
-      if (hover >= 0) {
-        const n = nodes.current[hover]!;
-        ctx.fillStyle = "#f2f2f3";
-        ctx.font = `${12 / state.k}px sans-serif`;
-        ctx.fillText(data.nodes[hover]!.title, n.x + 6 / state.k, n.y - 6 / state.k);
+      ctx.globalAlpha = 1;
+      if (ring >= 0 && needle) {
+        const n = nodes.current[ring]!;
+        ctx.strokeStyle = "#f2f2f3";
+        ctx.lineWidth = 2 / state.k;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, 8 + Math.sqrt(n.degree) * 1.2, 0, Math.PI * 2);
+        ctx.stroke();
       }
+      const labelled = new Set<number>(hover >= 0 ? [hover, ...(near ?? [])] : []);
+      if (state.k >= 1.4) nodes.current.forEach((_n, i) => i < 90 && labelled.add(i));
+      if (ring >= 0 && needle) labelled.add(ring);
+      ctx.font = `${12 / state.k}px sans-serif`;
+      for (const i of labelled) {
+        const n = nodes.current[i]!;
+        ctx.fillStyle = i === hover ? "#f2f2f3" : "rgba(242,242,243,0.7)";
+        ctx.fillText(data.nodes[i]!.title, n.x + 6 / state.k, n.y - 6 / state.k);
+      }
+    };
+
+    const focus = () => {
+      const needle = fold(queryRef.current.trim());
+      ring = -1;
+      if (needle) {
+        const titles = data.nodes.map((n) => fold(n.title));
+        ring = titles.findIndex((t) => t === needle);
+        if (ring < 0) ring = titles.findIndex((t) => t.startsWith(needle));
+        if (ring < 0) ring = titles.findIndex((t) => t.includes(needle));
+      }
+      if (ring >= 0) {
+        const n = nodes.current[ring]!;
+        state.x = element.clientWidth / 2 - n.x * state.k;
+        state.y = element.clientHeight / 2 - n.y * state.k;
+      }
+      draw();
+    };
+
+    const zoomBy = (factor: number, px = element.clientWidth / 2, py = element.clientHeight / 2) => {
+      state.x = px - (px - state.x) * factor;
+      state.y = py - (py - state.y) * factor;
+      state.k *= factor;
+      draw();
+    };
+    controls.current = {
+      zoom: (factor) => zoomBy(factor),
+      fit: () => {
+        fit();
+        draw();
+      },
+      focus,
     };
 
     const tick = () => {
       for (let i = 0; i < PER_FRAME && state.ticks < STEPS; i++, state.ticks++) step(nodes.current, links, Math.max(0.02, 1 - state.ticks / STEPS));
-      if (state.ticks <= PER_FRAME || state.ticks % 40 === 0 || state.ticks === STEPS) fit();
+      if (autoFit && (state.ticks <= PER_FRAME || state.ticks % 40 === 0 || state.ticks === STEPS)) fit();
       draw();
       if (state.ticks < STEPS) frame = requestAnimationFrame(tick);
+      else persist();
     };
+    const persist = () => saveLayout(nodes.current, { x: state.x, y: state.y, k: state.k });
     frame = requestAnimationFrame(tick);
 
     const at = (event: MouseEvent) => {
@@ -102,32 +177,38 @@ export function GraphView({ data, query, onOpen }: Props) {
       });
       return best;
     };
-    let drag: { x: number; y: number; moved: boolean } | null = null;
-    const down = (e: MouseEvent) => (drag = { x: e.clientX, y: e.clientY, moved: false });
+    let drag: { x: number; y: number; moved: boolean; node: number } | null = null;
+    const down = (e: MouseEvent) => (drag = { x: e.clientX, y: e.clientY, moved: false, node: at(e) });
     const move = (e: MouseEvent) => {
       if (drag) {
-        state.x += e.clientX - drag.x;
-        state.y += e.clientY - drag.y;
-        drag = { x: e.clientX, y: e.clientY, moved: true };
+        const dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if (drag.node >= 0 && (drag.moved || Math.hypot(dx, dy) > 3)) {
+          const n = nodes.current[drag.node]!;
+          n.x += dx / state.k;
+          n.y += dy / state.k;
+          n.vx = n.vy = 0;
+        } else if (drag.node < 0) {
+          state.x += dx;
+          state.y += dy;
+        }
+        if (Math.hypot(dx, dy) > 0) drag = { ...drag, x: e.clientX, y: e.clientY, moved: drag.moved || Math.hypot(dx, dy) > 3 };
       }
       hover = at(e);
+      autoFit = false;
       if (state.ticks >= STEPS) draw();
     };
     const up = (e: MouseEvent) => {
       const clicked = drag && !drag.moved ? at(e) : -1;
+      const dragged = drag?.moved ?? false;
       drag = null;
       if (clicked >= 0) onOpen(data.nodes[clicked]!.id);
+      else if (dragged && state.ticks >= STEPS) persist();
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const box = element.getBoundingClientRect();
-      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-      const px = e.clientX - box.left;
-      const py = e.clientY - box.top;
-      state.x = px - (px - state.x) * factor;
-      state.y = py - (py - state.y) * factor;
-      state.k *= factor;
-      draw();
+      zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - box.left, e.clientY - box.top);
     };
     element.addEventListener("mousedown", down);
     element.addEventListener("mousemove", move);
@@ -135,17 +216,43 @@ export function GraphView({ data, query, onOpen }: Props) {
     element.addEventListener("wheel", wheel, { passive: false });
     return () => {
       cancelAnimationFrame(frame);
+      persist();
       element.removeEventListener("mousedown", down);
       element.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       element.removeEventListener("wheel", wheel);
     };
-  }, [data, links, onOpen]);
+  }, [data, links, neighbors, onOpen]);
 
   useEffect(() => {
     const element = canvas.current;
-    if (element && view.current.ticks >= STEPS) element.dispatchEvent(new MouseEvent("mousemove"));
+    if (element && view.current.ticks >= STEPS) controls.current.focus();
   }, [query]);
 
-  return <canvas ref={canvas} className={styles.graph} aria-label="Grafo das notas" />;
+  return (
+    <div className={styles.graphWrap}>
+      <canvas ref={canvas} className={styles.graph} aria-label="Grafo das notas" />
+      <div className={styles.graphTools}>
+        <button type="button" aria-label="Reduzir" onClick={() => controls.current.zoom(1 / 1.25)}>
+          <MinusIcon size={14} />
+        </button>
+        <button type="button" aria-label="Ampliar" onClick={() => controls.current.zoom(1.25)}>
+          <PlusIcon size={14} />
+        </button>
+        <button type="button" onClick={() => controls.current.fit()}>
+          Enquadrar
+        </button>
+      </div>
+      <div className={styles.graphLegend}>
+        <span>
+          {data.nodes.length} notas · {links.length} links
+        </span>
+        {legend.map(([folder]) => (
+          <span key={folder}>
+            <i style={{ background: graphColor(folder) }} /> {folder || "outros"}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
 }

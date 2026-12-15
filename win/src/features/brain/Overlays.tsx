@@ -160,7 +160,7 @@ export function RenameDialog({
   );
 }
 
-export function Switcher({ notes, onPick, onClose }: { notes: NoteSummary[]; onPick: (path: string) => void; onClose: () => void }) {
+export function Switcher({ notes, onPick, onClose }: { notes: NoteSummary[]; onPick: (path: string, newTab: boolean) => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const results = useMemo(() => rank(query, notes), [query, notes]);
@@ -178,7 +178,7 @@ export function Switcher({ notes, onPick, onClose }: { notes: NoteSummary[]; onP
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") setActive((i) => Math.min(i + 1, results.length - 1));
           else if (e.key === "ArrowUp") setActive((i) => Math.max(i - 1, 0));
-          else if (e.key === "Enter" && results[active]) onPick(results[active]!.path);
+          else if (e.key === "Enter" && results[active]) onPick(results[active]!.path, e.ctrlKey || e.metaKey);
           else return;
           e.preventDefault();
         }}
@@ -187,7 +187,7 @@ export function Switcher({ notes, onPick, onClose }: { notes: NoteSummary[]; onP
         {results.length === 0 && <li className={styles.hint}>Nenhuma nota com “{query}”</li>}
         {results.map((r, i) => (
           <li key={r.path} role="option" aria-selected={i === active}>
-            <button type="button" className={i === active ? styles.activeResult : undefined} onClick={() => onPick(r.path)}>
+            <button type="button" className={i === active ? styles.activeResult : undefined} onClick={(e) => onPick(r.path, e.ctrlKey || e.metaKey)}>
               <span>{r.title}</span>
               <span className={styles.path}>{r.alias ? `apelido: ${r.alias}` : r.path}</span>
             </button>

@@ -1,3 +1,8 @@
+.graphWrap { position: relative; display: flex; flex: 1; min-height: 0; }
+.graphTools { position: absolute; top: var(--space-s); right: var(--space-s); display: flex; gap: 4px; }
+.graphTools button { padding: 2px 10px; border: 1px solid var(--stroke); border-radius: 12px; background: var(--surface-hi); }
+.graphLegend { position: absolute; left: var(--space-s); bottom: var(--space-s); display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: 80%; color: var(--text-tertiary); font-size: 11px; pointer-events: none; }
+.graphLegend i { display: inline-block; width: 8px; height: 8px; margin-right: 3px; border-radius: 50%; }
 .graph { flex: 1; width: 100%; min-height: 0; border-radius: var(--radius-nav); background: var(--bg); cursor: grab; }
 .message { margin: auto; color: var(--text-secondary); text-align: center; }
 .list { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; }

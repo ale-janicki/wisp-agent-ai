@@ -24,3 +24,14 @@
 .missing { color: var(--text-tertiary); font-style: italic; }
 .embed { display: block; margin: var(--space-s) 0; padding: var(--space-s) var(--space-m); border-left: 2px solid var(--accent); border-radius: 6px; background: var(--bg); }
 .embedHead { border: 0; background: none; color: var(--text-secondary); font-size: 12px; padding: 0; }
+.mark { padding: 0 2px; border-radius: 3px; background: rgba(245, 210, 61, 0.35); color: inherit; }
+.embedOpen { margin-left: var(--space-s); border: 0; background: none; color: var(--accent-text); font-size: 12px; padding: 0; cursor: pointer; }
+.reader blockquote.callout { padding: var(--space-s) var(--space-m); border-left: 3px solid var(--callout, var(--accent)); border-radius: 6px; background: color-mix(in srgb, var(--callout, var(--accent)) 12%, transparent); color: var(--text-primary); }
+.calloutTitle { font-weight: 600; color: var(--callout, var(--accent-text)); }
+.callout[data-callout="note"], .callout[data-callout="info"], .callout[data-callout="todo"] { --callout: #4c9be8; }
+.callout[data-callout="tip"], .callout[data-callout="hint"], .callout[data-callout="important"], .callout[data-callout="abstract"], .callout[data-callout="summary"], .callout[data-callout="tldr"] { --callout: #4cc9d6; }
+.callout[data-callout="success"], .callout[data-callout="check"], .callout[data-callout="done"] { --callout: #5bd66e; }
+.callout[data-callout="question"], .callout[data-callout="help"], .callout[data-callout="faq"], .callout[data-callout="warning"], .callout[data-callout="caution"], .callout[data-callout="attention"] { --callout: #f5a03d; }
+.callout[data-callout="failure"], .callout[data-callout="fail"], .callout[data-callout="missing"], .callout[data-callout="danger"], .callout[data-callout="error"], .callout[data-callout="bug"] { --callout: #f2555a; }
+.callout[data-callout="example"] { --callout: #a98bf0; }
+.callout[data-callout="quote"], .callout[data-callout="cite"] { --callout: #9a9ba1; }
