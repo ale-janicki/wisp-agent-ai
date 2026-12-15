@@ -15,7 +15,7 @@ const USAGE_POLL_MS = 15_000;
 
 export function HomeTab() {
   const api = useRichApi("home");
-  const { session, draft, setDraft, focusComposer, navigate } = useShell();
+  const { session, draft, setDraft, focusComposer, navigate, persona } = useShell();
   const [profile, setProfile] = useState<Profile | null>(null);
   useEffect(() => {
     let alive = true;
@@ -35,12 +35,14 @@ export function HomeTab() {
   return (
     <div className={styles.home}>
       <h2 className={styles.greeting}>{first ? `Olá, ${first}!` : "Olá!"}</h2>
-      <p className={styles.sub}>{`Escreva para o ${profile?.persona ?? "Wisp"}`}</p>
+      <p className={styles.sub}>{`Escreva para o ${persona?.name ?? "Wisp"}`}</p>
       <div className={styles.composer}>
         <Composer
           value={draft}
           onChange={setDraft}
           onSend={(text) => {
+            // A closed conversation takes no more messages: the text starts a new one.
+            if (chat.closed) session.newConversation();
             void session.send(text);
             navigate("conversa");
           }}

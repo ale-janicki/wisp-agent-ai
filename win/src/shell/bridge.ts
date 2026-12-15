@@ -33,11 +33,6 @@ export async function toggleFullscreen(): Promise<void> {
   if (inTauri()) await invoke("toggle_fullscreen");
 }
 
-/** The persona picture as a data URL, or null when the file is missing, too big or not a picture. */
-export async function avatarImage(path: string): Promise<string | null> {
-  return inTauri() ? invoke<string | null>("avatar_image", { path }) : null;
-}
-
 export async function quit(): Promise<void> {
   if (inTauri()) await invoke("quit_app");
 }

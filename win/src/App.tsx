@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFeatureApi } from "./api/feature";
-import type { ServerEvent } from "./api/types";
+import type { ServerEvent, TelegramView } from "./api/types";
 import { NoticeCard } from "./components/NoticeCard";
 import { Pill, type PillTone } from "./components/Pill";
 import type { Choice } from "./features/agenda/types";
@@ -15,8 +15,10 @@ import { initialMode, listenShell, openTarget, quit, readSidecar, setMode, toggl
 import { useNoticeCenter } from "./shell/useNoticeCenter";
 import { useShellSettings } from "./shell/useShellSettings";
 import type { ChatDeps } from "./state/useChat";
+import { usePersona } from "./state/usePersona";
+import type { ChatSession } from "./shell/context";
 import { useMeetingWatch } from "./useMeetingWatch";
-import { useNoticeSources } from "./useNoticeSources";
+import { useNoticeSources, useTopicNotices } from "./useNoticeSources";
 import { WispSession } from "./WispSession";
 
 const HOVER_OPEN_MS = 300;
@@ -67,17 +69,24 @@ export function App({ deps }: { deps?: ChatDeps }) {
   tabRef.current = tab;
   const openedByHover = useRef(false);
   const titles = useRef(new Map<string, string>());
-  const sessionRef = useRef<{ open: (id: string) => Promise<void> | void } | null>(null);
+  const sessionRef = useRef<Pick<ChatSession, "open" | "openTopic" | "state"> | null>(null);
 
   const fetchImpl = deps?.fetchImpl;
   const info = useMemo(() => (sidecar.status === "ready" ? { port: sidecar.port, token: sidecar.token } : null), [sidecar]);
-  const { settings, noticeSettings } = useShellSettings(info, fetchImpl, mode);
+  const { settings, noticeSettings, lastNoticeSettings } = useShellSettings(info, fetchImpl, mode);
+  // The persona is read again whenever the mode changes and whenever the event stream (re)connects.
+  const [connects, setConnects] = useState(0);
+  const onOpen = useCallback(() => setConnects((n) => n + 1), []);
+  const persona = usePersona(info, fetchImpl, `${mode}:${connects}`);
+  const [telegram, setTelegram] = useState<TelegramView | null>(null);
 
   const onSummary = useCallback((s: Summary) => setSummary(s), []);
 
   // What the screen already shows needs no card: the open conversation, or the tasks list.
   const visible = useCallback((): NoticeTarget[] => {
     if (modeRef.current === "pill") return [];
+    const followed = sessionRef.current?.state.following ?? null;
+    if (tabRef.current === "conversa" && followed !== null) return [{ type: "topic", thread: followed }];
     if (tabRef.current === "conversa" && summaryRef.current.currentId) return [{ type: "conversation", id: summaryRef.current.currentId }];
     if (tabRef.current === "tasks") return [{ type: "reminders" }];
     return [];
@@ -158,6 +167,10 @@ export function App({ deps }: { deps?: ChatDeps }) {
       if (target.type === "conversation") {
         goTo("conversa");
         void sessionRef.current?.open(target.id);
+      } else if (target.type === "topic") {
+        goTo("conversa");
+        const topic = sessionRef.current?.state.telegram?.topics?.find((t) => t.thread === target.thread);
+        if (topic) void sessionRef.current?.openTopic(topic);
       } else if (target.type === "reminders") goTo("tasks");
       else if (target.type === "update") {
         store(SECTION_KEY, "about");
@@ -256,6 +269,8 @@ export function App({ deps }: { deps?: ChatDeps }) {
 
   useMeetingWatch({ info, fetchImpl, post });
   useNoticeSources({ info, fetchImpl, post });
+  const following = useCallback(() => sessionRef.current?.state.following ?? null, []);
+  useTopicNotices({ info, fetchImpl, post, view: telegram, notices: lastNoticeSettings, following });
 
   const respond = useCallback(
     async (eventId: string, choice: Choice) => {
@@ -277,7 +292,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
 
   const shown = center.current;
   const pillShape: ShellMode = mode !== "pill" ? mode : shown ? "notice" : "pill";
-  const text = mode === "pill" ? bandText({ failed: failedText, step: summary.pendingPermission ? AWAITING_APPROVAL : step, thinking: summary.thinking || summary.pendingPermission, transient, persona: settings.persona }) : null;
+  const text = mode === "pill" ? bandText({ failed: failedText, step: summary.pendingPermission ? AWAITING_APPROVAL : step, thinking: summary.thinking || summary.pendingPermission, transient, persona: persona.name }) : null;
   const surface: ShellMode = mode === "pill" && !shown && text ? "active" : pillShape;
   useEffect(() => {
     if (booted && mode === "pill") void setMode(surface, false);
@@ -321,7 +336,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
     <NoticeCard
       notice={notice}
       badge={center.queue.pending.length}
-      avatarUrl={settings.avatar}
+      avatarUrl={persona.avatar}
       onOpen={takeNotice}
       onDismiss={center.dismiss}
       onHover={center.hover}
@@ -338,7 +353,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
   };
 
   return (
-    <WispSession info={info} deps={{ ...deps, onServerEvent }} onSummary={onSummary}>
+    <WispSession info={info} deps={{ ...deps, onServerEvent, onOpen }} onSummary={onSummary} personaUser={persona.user} onTelegram={setTelegram}>
       {(session, bus) => {
         sessionRef.current = session;
         return mode !== "pill" ? (
@@ -356,7 +371,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
             onToggleWindow={() => show(mode === "window" ? "panel" : "window", false)}
             status={chatStatus()}
             statusLine={statusLine}
-            persona={{ name: settings.persona, avatar: settings.avatar }}
+            persona={persona}
             brainAvailable={settings.brain}
             request={request}
             onTab={setTab}
@@ -378,7 +393,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
             label={text ?? "Wisp"}
             tone={tone}
             text={text}
-            avatarUrl={settings.avatar}
+            avatarUrl={persona.avatar}
             arrivals={center.arrivals}
             notice={shown}
             badge={center.queue.pending.length}

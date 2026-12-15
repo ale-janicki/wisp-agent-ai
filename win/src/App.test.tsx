@@ -8,7 +8,6 @@ const bridge = vi.hoisted(() => ({
   setMode: vi.fn(async () => {}),
   quit: vi.fn(async () => {}),
   toggleFullscreen: vi.fn(async () => {}),
-  avatarImage: vi.fn(async () => null),
   initialMode: vi.fn(async () => "pill" as const),
   openTarget: vi.fn(async () => {}),
   readSidecar: vi.fn(async () => ({ status: "ready" as const, port: 4242, token: "tok" })),

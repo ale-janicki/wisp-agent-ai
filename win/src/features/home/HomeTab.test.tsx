@@ -8,7 +8,7 @@ const EMPTY = "Abra o Spotify ou o Music para ver o que está tocando";
 const TRACK = { player: "Spotify", title: "Garota de Ipanema", artist: "Tom Jobim", album: "", is_playing: true, position: 12, duration: 200, key: "k1" };
 const at = (h: number, m: number) => new Date(2026, 11, 3, h, m).getTime() / 1000;
 
-type Setup = { profile?: unknown; now?: unknown; usage?: unknown; conversations?: unknown; extra?: (c: Seen) => unknown };
+type Setup = { closed?: boolean; persona?: { name: string; avatar: string | null }; profile?: unknown; now?: unknown; usage?: unknown; conversations?: unknown; extra?: (c: Seen) => unknown };
 
 function mount(setup: Setup = {}) {
   const send = vi.fn();
@@ -33,14 +33,15 @@ function mount(setup: Setup = {}) {
         return c.method === "POST" ? { ok: true } : undefined;
     }
   });
-  const session = { state: { currentId: null, status: {}, conversations: [] }, send, open, stop: vi.fn(), newConversation: vi.fn(), answer: vi.fn() } as never;
-  const view = mountInShell(<HomeTab />, { fetchImpl: impl, session, navigate, setDraft, draft: "" });
-  return { ...view, seen, send, open, navigate, setDraft };
+  const newConversation = vi.fn();
+  const session = { state: { currentId: null, closed: setup.closed ?? false, status: {}, conversations: [] }, send, open, stop: vi.fn(), newConversation, answer: vi.fn() } as never;
+  const view = mountInShell(<HomeTab />, { fetchImpl: impl, session, navigate, setDraft, draft: "", persona: setup.persona });
+  return { ...view, seen, send, open, navigate, setDraft, newConversation };
 }
 
 describe("Início", () => {
-  it("greets the user by the first name from the wisp profile", async () => {
-    mount();
+  it("greets the user by the first name from the wisp profile and names the persona from the shared hook", async () => {
+    mount({ persona: { name: "Pip", avatar: null } });
     expect(await screen.findByRole("heading", { name: "Olá, Maria!" })).toBeInTheDocument();
     expect(screen.getByText("Escreva para o Pip")).toBeInTheDocument();
   });
@@ -59,6 +60,23 @@ describe("Início", () => {
     await userEvent.keyboard("{Enter}");
     expect(send).toHaveBeenCalledWith("oi");
     expect(navigate).toHaveBeenCalledWith("conversa");
+  });
+
+  it("starts a new conversation first when the current one is closed", async () => {
+    const closed = mount({ closed: true });
+    await screen.findByRole("heading", { name: /Olá/ });
+    await userEvent.type(screen.getByPlaceholderText(/Pergunte ao/), "oi");
+    await userEvent.keyboard("{Enter}");
+    expect(closed.newConversation).toHaveBeenCalledTimes(1);
+    expect(closed.newConversation.mock.invocationCallOrder[0]).toBeLessThan(closed.send.mock.invocationCallOrder[0]!);
+  });
+
+  it("keeps the open conversation when it is not closed", async () => {
+    const open = mount();
+    await screen.findByRole("heading", { name: /Olá/ });
+    await userEvent.type(screen.getByPlaceholderText(/Pergunte ao/), "oi");
+    await userEvent.keyboard("{Enter}");
+    expect(open.newConversation).not.toHaveBeenCalled();
   });
 });
 

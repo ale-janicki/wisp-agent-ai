@@ -111,3 +111,20 @@
 .action:disabled {
   opacity: 0.5;
 }
+.gear {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-hi);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.gear:hover {
+  color: var(--text-primary);
+}

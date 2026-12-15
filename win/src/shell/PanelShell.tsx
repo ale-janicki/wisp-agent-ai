@@ -1,23 +1,24 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createFeatureApi } from "../api/feature";
+import type { Persona } from "../api/types";
 import { DEFAULT_FEATURE, features } from "../features/registry";
 import { useRecording } from "../PillSurface";
 import { Sidebar } from "./Sidebar";
 import { GearIcon } from "./icons";
-import { TabSettingsPage, hasTabSettings } from "./TabSettingsPage";
-import { useTabSources } from "./useTabSources";
+import { TabSettingsPage, hasHeaderGear, hasTabSettings } from "./TabSettingsPage";
+import { conversationCount, useTabSources } from "./useTabSources";
 import { ShellContext, type ShellValue } from "./context";
 import { useSelectedFeature } from "./useSelectedFeature";
 import styles from "./PanelShell.module.css";
 
 type Props = {
-  value: Omit<ShellValue, "navigate">;
+  value: Omit<ShellValue, "navigate" | "persona" | "openTabSettings">;
   windowed: boolean;
   onToggleWindow: () => void;
   status: { label: string; tone: "ok" | "busy" | "error" };
   /** The agent's status line of the last reply, shown after the status label. */
   statusLine?: string | null;
-  persona?: { name: string; avatar: string | null };
+  persona?: Pick<Persona, "name" | "avatar">;
   /** False when the brain folder is missing: the Brain tab is then not offered. */
   brainAvailable?: boolean;
   /** Asks to switch tab (a notice was opened); each request has its own seq. */
@@ -42,7 +43,7 @@ export function PanelShell({ value, windowed, onToggleWindow, status, statusLine
     () => all.filter((f) => !(f.id === "tasks" && sources.tasksConfigured === false) && !(f.id === "brain" && !brainAvailable)),
     [all, sources.tasksConfigured, brainAvailable],
   );
-  const counts: Record<string, number | null> = { conversa: value.session.state.conversations.length, tasks: sources.tasks, agenda: sources.agenda };
+  const counts: Record<string, number | null> = { conversa: conversationCount(value.session.state.conversations, value.session.state.telegram), tasks: sources.tasks, agenda: sources.agenda };
 
   useEffect(() => {
     let live = true;
@@ -92,7 +93,7 @@ export function PanelShell({ value, windowed, onToggleWindow, status, statusLine
 
   const Content = current.Component;
   return (
-    <ShellContext.Provider value={{ ...value, navigate: onSelect }}>
+    <ShellContext.Provider value={{ ...value, navigate: onSelect, persona, openTabSettings: () => setTabSettings(true) }}>
       <div
         className={styles.panel}
         data-windowed={windowed}
@@ -137,7 +138,7 @@ export function PanelShell({ value, windowed, onToggleWindow, status, statusLine
           ) : (
             <>
               <Content key={current.id} />
-              {hasTabSettings(current.id) && (
+              {hasTabSettings(current.id) && !hasHeaderGear(current.id) && (
                 <button type="button" className={styles.gear} title={`Ajustes de ${current.label}`} aria-label={`Ajustes de ${current.label}`} onClick={() => setTabSettings(true)}>
                   <GearIcon size={14} />
                 </button>

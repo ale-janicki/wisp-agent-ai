@@ -10,7 +10,8 @@ export type NoticeTarget =
   | { type: "conversation"; id: string }
   | { type: "reminders" }
   | { type: "update" }
-  | { type: "event"; id: string };
+  | { type: "event"; id: string }
+  | { type: "topic"; thread: number };
 
 export type Notice = {
   sourceId: string;
@@ -46,6 +47,8 @@ export const targetKey = (target: NoticeTarget): string => {
     case "conversation":
     case "event":
       return `${target.type}:${target.id}`;
+    case "topic":
+      return `topic:${target.thread}`;
     default:
       return target.type;
   }

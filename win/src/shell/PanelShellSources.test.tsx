@@ -56,6 +56,23 @@ describe("sidebar sources", () => {
     await waitFor(() => expect(within(within(sidebar()).getByRole("button", { name: "Reuniões" })).getByRole("img", { name: "Gravando" })).toBeInTheDocument());
   });
 
+  it("counts the Telegram topics with no conversation here only while Telegram is on", async () => {
+    const topic = (thread: number, conversation_id: string | null) => ({ thread, name: `T${thread}`, session_id: `s${thread}`, cwd: "", turns: 1, last_used: null, host: null, fixed: false, conversation: null, conversation_id });
+    const view = (enabled: boolean) => () => ({ enabled, status: { state: "up", detail: null }, topics: enabled ? [topic(1, "c1"), topic(2, null), topic(3, null)] : null, error: null });
+    const conversa = () => within(sidebar()).getByRole("button", { name: "Conversa" });
+
+    const on = render(<Shell fetchImpl={routes({ "GET /telegram": view(true) }).impl} />);
+    act(() => FakeEventSource.last().open());
+    // c1 is shown through its topic, c2 is local, and two topics have no conversation: 1 + 1 + 2.
+    await waitFor(() => expect(within(conversa()).getByText("4")).toBeInTheDocument());
+    on.unmount();
+
+    FakeEventSource.reset();
+    render(<Shell fetchImpl={routes({ "GET /telegram": view(false) }).impl} />);
+    act(() => FakeEventSource.last().open());
+    await waitFor(() => expect(within(conversa()).getByText("2")).toBeInTheDocument());
+  });
+
   it("hides Tarefas without a tasks file and Brain without a brain folder, and falls back to Início", async () => {
     localStorage.setItem("wisp.tab", "tasks");
     const { impl } = routes({ "GET /api/tasks/list": () => ({ configured: false }) });
@@ -92,6 +109,50 @@ describe("tab settings", () => {
     await userEvent.click(screen.getByRole("button", { name: "Todos os ajustes" }));
     expect(screen.getByRole("main", { name: "Ajustes" })).toBeInTheDocument();
     expect(localStorage.getItem("wisp.settings.section")).toBe("general");
+  });
+
+  it("Conversa draws its gear in its own header and opens the engine, permission and Telegram blocks, not the whole Ajustes", async () => {
+    const settings = {
+      version: "1", platform: "win32", engine: "claude", permission: { choice: "default", source: "standard", claude_mode: null, profile_is_link: false },
+      paths: { wisp_dir: "", has_wisp_dir: false, brain: null, brain_default: "", brain_missing: false, brain_learn: false },
+      profile: { name: "Wisp", user: "", avatar: null }, notices: {}, blocks: { routines: false, hooks: false, commands: false }, setup_finished: true,
+    };
+    const { impl } = routes({
+      "GET /api/settings/state": () => settings,
+      "GET /api/settings/telegram": () => ({ configured: false }),
+      "GET /telegram": () => ({ enabled: false, status: { state: "off", detail: null }, topics: null, error: null }),
+    });
+    localStorage.setItem("wisp.tab", "conversa");
+    render(<Shell fetchImpl={impl} />);
+    const gear = await screen.findByRole("button", { name: "Ajustes de Conversa" });
+    expect(screen.getAllByRole("button", { name: "Ajustes de Conversa" })).toHaveLength(1);
+    expect(within(screen.getByRole("navigation", { name: "Conversas" }).parentElement!).getByRole("button", { name: "Ajustes de Conversa" })).toBe(gear);
+    await userEvent.click(gear);
+    const page = screen.getByRole("region", { name: "Ajustes de Conversa" });
+    expect(await within(page).findByText("Motor")).toBeInTheDocument();
+    expect(within(page).getByText("Permissões do Claude")).toBeInTheDocument();
+    expect(within(page).getByText("Telegram")).toBeInTheDocument();
+    expect(within(page).getByText(/Telegram desligado/)).toBeInTheDocument();
+    expect(within(page).getByRole("button", { name: "Conectar Telegram" })).toBeInTheDocument();
+    // Blocks of other panes of Ajustes are not there.
+    expect(within(page).queryByText("Nome do seu Wisp")).toBeNull();
+    await userEvent.click(within(page).getByRole("button", { name: "Voltar" }));
+    expect(screen.queryByRole("region", { name: "Ajustes de Conversa" })).toBeNull();
+  });
+
+  it("shows the bot's state in the Conversa Telegram block while Telegram is on", async () => {
+    const { impl } = routes({
+      "GET /api/settings/state": () => ({ version: "1", platform: "win32", engine: "claude", permission: { choice: "default", source: "standard", claude_mode: null, profile_is_link: false }, paths: { brain: null, brain_missing: false }, profile: { name: "Wisp", user: "", avatar: null }, notices: {}, setup_finished: true }),
+      "GET /api/settings/telegram": () => ({ configured: true }),
+      "GET /telegram": () => ({ enabled: true, status: { state: "down", detail: "sem rede" }, topics: [], error: null }),
+    });
+    localStorage.setItem("wisp.tab", "conversa");
+    render(<Shell fetchImpl={impl} />);
+    act(() => FakeEventSource.last().open());
+    await userEvent.click(await screen.findByRole("button", { name: "Ajustes de Conversa" }));
+    const page = screen.getByRole("region", { name: "Ajustes de Conversa" });
+    expect(await within(page).findByText("Bot fora: sem rede")).toBeInTheDocument();
+    expect(await within(page).findByRole("button", { name: "Desconectar" })).toBeInTheDocument();
   });
 
   it("tabs without settings have no gear", async () => {

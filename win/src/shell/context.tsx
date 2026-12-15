@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef } from "react";
 import { createFeatureApi, type FeatureApi } from "../api/feature";
 import type { FeatureBus } from "../api/featureEvents";
-import type { FeatureEvent, SidecarInfo } from "../api/types";
+import type { FeatureEvent, Persona, SidecarInfo } from "../api/types";
 import type { useChat } from "../state/useChat";
 
 export type ChatSession = ReturnType<typeof useChat>;
@@ -14,6 +14,10 @@ export type ShellValue = {
   setDraft: (value: string) => void;
   focusComposer: boolean;
   navigate: (id: string) => void;
+  /** The persona's name and picture, from the one `usePersona` the app reads; "Wisp" and the drawn mascot when absent. */
+  persona?: Pick<Persona, "name" | "avatar">;
+  /** Opens the tab's own settings page (the gear that a tab draws in its own header). */
+  openTabSettings?: () => void;
 };
 
 export const ShellContext = createContext<ShellValue | null>(null);

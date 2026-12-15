@@ -4,7 +4,6 @@ import type {
   ConversationSummary,
   EngineOverview,
   Message,
-  Persona,
   Readiness,
   ServerEvent,
   StagedFile,
@@ -64,7 +63,6 @@ export type ChatState = {
   away: boolean;
   authRequired: boolean;
   readiness: Readiness | null;
-  persona: Persona | null;
   telegram: TelegramView | null;
   stamp: number | null;
   /** The Telegram topic whose session the screen is following (re-read while it is idle). */
@@ -97,7 +95,6 @@ export const initialChat: ChatState = {
   away: false,
   authRequired: false,
   readiness: null,
-  persona: null,
   telegram: null,
   stamp: null,
   following: null,
@@ -116,7 +113,6 @@ export type ChatAction =
   | { type: "topic-opened"; thread: number; title: string; messages: Message[]; stamp: number }
   | { type: "topic-read"; thread: number; messages: Message[]; stamp: number }
   | { type: "readiness"; readiness: Readiness }
-  | { type: "persona"; persona: Persona }
   | { type: "telegram"; view: TelegramView }
   | { type: "telegram-notice"; id: string; text: string | null }
   | { type: "note"; id: string; text: string }
@@ -165,8 +161,6 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return state.following === action.thread ? { ...state, messages: action.messages, stamp: action.stamp } : state;
     case "readiness":
       return { ...state, readiness: action.readiness, authRequired: action.readiness.state === "claudeLoggedOut" };
-    case "persona":
-      return { ...state, persona: action.persona };
     case "telegram":
       return { ...state, telegram: action.view };
     case "telegram-notice": {

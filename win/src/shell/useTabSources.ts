@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { createFeatureApi } from "../api/feature";
-import type { SidecarInfo } from "../api/types";
+import type { ConversationSummary, SidecarInfo, TelegramView } from "../api/types";
 import type { ApiEvent } from "../features/agenda/types";
+import { sections } from "../state/topics";
 
 /** The sidebar's counters and tab availability, read again every 30 s (the Mac's TabSources). */
 export const SOURCES_MS = 30_000;
@@ -19,6 +20,12 @@ const unknown: TabSources = { tasks: null, tasksConfigured: null, agenda: null }
 /** Today's events that have not ended and were not declined (the Mac's AgendaList.remaining). */
 export function remaining(events: ApiEvent[], now: number): number {
   return events.filter((e) => !e.declined && !e.cancelled && new Date(e.end).getTime() > now).length;
+}
+
+/** Open conversations plus the Telegram topics with no conversation here, the latter only while Telegram is on (the Mac's sections.wisp + sections.telegram). */
+export function conversationCount(conversations: ConversationSummary[], telegram: TelegramView | null): number {
+  const split = sections(conversations, telegram?.enabled ? telegram.topics : null, []);
+  return split.local.length + split.telegram.length;
 }
 
 export function useTabSources(info: SidecarInfo, fetchImpl: typeof fetch | undefined): TabSources {

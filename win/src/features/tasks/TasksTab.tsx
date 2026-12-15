@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
 import { CheckIcon, CircleIcon, TasksIcon, TrashIcon } from "../../shell/icons";
+import { revealPath } from "../../shell/bridge";
 import { useFeatureApi, useShell } from "../../shell/context";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { filterGroups, itemKey, urgentFirst, type TaskGroup, type TaskItem } from "./filter";
@@ -10,7 +11,7 @@ import styles from "./TasksTab.module.css";
 export const REFRESH_MS = 30_000;
 export const BRAIN_OPEN_KEY = "wisp.brain.open";
 
-type Listing = { configured: boolean; file?: string; brain_path?: string | null; groups: TaskGroup[]; open_count: number };
+type Listing = { configured: boolean; file?: string; path?: string; brain_path?: string | null; groups: TaskGroup[]; open_count: number };
 type State = { kind: "loading" } | { kind: "failed"; message: string } | { kind: "loaded"; listing: Listing };
 
 function ConfirmDelete({ onConfirm, busy }: { onConfirm: () => void; busy: boolean }) {
@@ -120,6 +121,9 @@ export function TasksTab() {
     if (listing.brain_path) {
       localStorage.setItem(BRAIN_OPEN_KEY, JSON.stringify({ path: listing.brain_path, line: item.index }));
       navigate("brain");
+    } else if (listing.path) {
+      // Outside the brain there is no reader here: the file is shown selected in Explorer.
+      revealPath(listing.path).catch(() => setOutside(`Não consegui mostrar ${listing.file ?? "o arquivo"} no Explorador de Arquivos.`));
     } else if (listing.file) setOutside(`O arquivo ${listing.file} está fora do brain; abra-o pelo Explorador de Arquivos.`);
   };
 

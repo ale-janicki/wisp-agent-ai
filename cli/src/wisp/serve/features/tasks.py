@@ -250,7 +250,8 @@ async def list_tasks(request: Request) -> Response:
     except (OSError, UnicodeDecodeError):
         return JSONResponse({"error": f"Não consegui ler {file.name}"}, status_code=500)
     groups = parse(text)
-    return JSONResponse({"configured": True, "file": file.name, "brain_path": brain_relative(file), "groups": groups,
+    return JSONResponse({"configured": True, "file": file.name, "path": str(file.resolve()), "brain_path": brain_relative(file),
+                         "groups": groups,
                          "open_count": sum(len(g["items"]) for g in groups)})
 
 
