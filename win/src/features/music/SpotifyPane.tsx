@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFeatureEvents } from "../../shell/context";
 import { TabCard } from "../../shell/TabCard";
-import { ChevronLeftIcon, LinkIcon, MusicIcon, PlayIcon } from "../../shell/icons";
+import { ChevronLeftIcon, LinkIcon, MusicIcon, PlayIcon, SpinnerIcon } from "../../shell/icons";
 import { copyText, useOpenExternal } from "../home/external";
 import { useRichApi } from "../home/richApi";
 import { count, duration } from "./format";
@@ -28,6 +28,8 @@ export function SpotifyPane() {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Load<Results>>({ state: "idle" });
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const busyRef = useRef<string | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const generation = useRef(0);
 
@@ -81,18 +83,28 @@ export function SpotifyPane() {
       .catch((error) => setTracks({ state: "failed", message: messageOf(error, "Não consegui abrir esta playlist.") }));
   };
 
-  const run = async (request: Promise<unknown>, success?: string) => {
+  // One Spotify command at a time (the Mac's busyURI): the rows show a spinner and refuse a second click until it ends.
+  const run = async (key: string, request: () => Promise<unknown>, success?: string) => {
+    if (busyRef.current !== null) return;
+    busyRef.current = key;
+    setBusy(key);
     say(null);
     try {
-      await request;
+      await request();
       if (success) say({ text: success, error: false });
     } catch (error) {
       say({ text: messageOf(error, "Não consegui falar com o Spotify."), error: true });
+    } finally {
+      busyRef.current = null;
+      setBusy(null);
     }
   };
-  const playContext = (uri: string) => run(api.post("/play", { context_uri: uri }));
-  const playTrack = (track: SpotifyTrack) => run(api.post("/play", { uris: [track.uri] }));
-  const enqueue = (track: SpotifyTrack) => run(api.post("/queue", { uri: track.uri }), `“${track.name}” entra a seguir na fila.`);
+  const playContext = (uri: string) => run(uri, () => api.post("/play", { context_uri: uri }));
+  const playTrack = (track: SpotifyTrack) => run(track.uri, () => api.post("/play", { uris: [track.uri] }));
+  /** A track inside an open playlist plays the playlist from it, so the queue follows the playlist. */
+  const playFrom = (playlist: Playlist, track: SpotifyTrack) => run(track.uri, () => api.post("/play", { context_uri: playlist.uri, start_at: track.uri }));
+  const enqueue = (track: SpotifyTrack) => run(track.uri, () => api.post("/queue", { uri: track.uri }), `“${track.name}” entra a seguir na fila.`);
+  const actions: Actions = { playContext, playTrack, enqueue, busy };
 
   const trailing =
     signedIn && !open && !query && playlists.state === "loaded" && playlists.value.length > 0
@@ -132,12 +144,13 @@ export function SpotifyPane() {
             </div>
           )}
           {query.trim() ? (
-            <SearchResults results={results} query={query.trim()} playContext={playContext} playTrack={playTrack} enqueue={enqueue} openPlaylist={openPlaylist} />
+            <SearchResults results={results} query={query.trim()} {...actions} openPlaylist={openPlaylist} />
           ) : open ? (
-            <PlaylistDetail playlist={open} tracks={tracks} back={() => (setOpen(null), setTracks({ state: "idle" }))} playContext={playContext} playTrack={playTrack} enqueue={enqueue} />
+            <PlaylistDetail playlist={open} tracks={tracks} back={() => (setOpen(null), setTracks({ state: "idle" }))} {...actions} playTrack={(track) => playFrom(open, track)} />
           ) : (
-            <PlaylistGrid playlists={playlists} reload={loadPlaylists} open={openPlaylist} play={(p) => playContext(p.uri)} />
+            <PlaylistGrid playlists={playlists} reload={loadPlaylists} open={openPlaylist} play={(p) => playContext(p.uri)} busy={busy} />
           )}
+          {!query.trim() && !open && <ClientIdEditor status={status} reload={loadStatus} />}
         </div>
       )}
     </TabCard>
@@ -185,6 +198,7 @@ function ConnectSection({ status, reload }: { status: Status; reload: () => Prom
         </div>
       )}
       {!status.has_client_id && steps && <SetupSteps status={status} reload={reload} />}
+      {status.has_client_id && <ClientIdEditor status={status} reload={reload} />}
     </div>
   );
 }
@@ -236,7 +250,51 @@ type Actions = {
   playContext: (uri: string) => void;
   playTrack: (track: SpotifyTrack) => void;
   enqueue: (track: SpotifyTrack) => void;
+  /** The uri of the command in flight, if any: every play button waits for it and its own row shows a spinner. */
+  busy: string | null;
 };
+
+function Busy() {
+  return (
+    <span className={styles.spin} role="img" aria-label="Aguardando o Spotify">
+      <SpinnerIcon size={12} />
+    </span>
+  );
+}
+
+/** The Client ID can be corrected at any time, not only before the first login (the Mac's SpotifySettingsCard field). */
+function ClientIdEditor({ status, reload }: { status: Status; reload: () => Promise<unknown> }) {
+  const api = useRichApi("music");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(status.client_id);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setDraft(status.client_id), [status.client_id]);
+  if (!editing)
+    return (
+      <div className={styles.clientRow}>
+        <button type="button" className={styles.linkButton} onClick={() => setEditing(true)}>
+          Trocar o Client ID
+        </button>
+      </div>
+    );
+  const save = () =>
+    api
+      .put("/client", { client_id: draft.trim() })
+      .then(() => (setFailed(false), setEditing(false), reload()))
+      .catch(() => setFailed(true));
+  return (
+    <div className={styles.clientRow}>
+      <input className={styles.clientId} aria-label="Spotify Client ID" placeholder="cole o Client ID do seu app" value={draft} onChange={(e) => setDraft(e.target.value)} />
+      <button type="button" className={styles.pill} disabled={!draft.trim()} onClick={() => void save()}>
+        Salvar
+      </button>
+      <button type="button" className={styles.pill} onClick={() => (setDraft(status.client_id), setEditing(false))}>
+        Cancelar
+      </button>
+      {failed && <span className={styles.inlineError}>Não consegui salvar o Client ID.</span>}
+    </div>
+  );
+}
 
 function Art({ url, round = false }: { url: string | null; round?: boolean }) {
   return <span className={`${styles.thumb} ${round ? styles.round2 : ""}`} aria-hidden>
@@ -244,7 +302,7 @@ function Art({ url, round = false }: { url: string | null; round?: boolean }) {
     </span>;
 }
 
-function PlaylistGrid({ playlists, reload, open, play }: { playlists: Load<Playlist[]>; reload: () => void; open: (p: Playlist) => void; play: (p: Playlist) => void }) {
+function PlaylistGrid({ playlists, reload, open, play, busy }: { playlists: Load<Playlist[]>; reload: () => void; open: (p: Playlist) => void; play: (p: Playlist) => void; busy: string | null }) {
   if (playlists.state === "failed") {
     return (
       <div className={styles.column}>
@@ -270,8 +328,8 @@ function PlaylistGrid({ playlists, reload, open, play }: { playlists: Load<Playl
               <span className={styles.tileName}>{p.name}</span>
               <span className={styles.caption}>{count(p.track_count)}</span>
             </button>
-            <button type="button" className={styles.tilePlay} onClick={() => play(p)} aria-label={`Tocar a playlist ${p.name}`} title="Tocar playlist">
-              <PlayIcon size={12} />
+            <button type="button" className={styles.tilePlay} data-busy={busy === p.uri ? "" : undefined} disabled={busy !== null} onClick={() => play(p)} aria-label={`Tocar a playlist ${p.name}`} title="Tocar playlist">
+              {busy === p.uri ? <Busy /> : <PlayIcon size={12} />}
             </button>
           </div>
         ))}
@@ -289,10 +347,11 @@ function TrackRow({ track, actions }: { track: SpotifyTrack; actions: Actions })
         <span className={styles.caption}>{track.artists}</span>
       </span>
       <span className={styles.caption}>{duration(track.duration_ms)}</span>
-      <button type="button" className={styles.pill} onClick={() => actions.playTrack(track)} aria-label="Tocar">
+      {actions.busy === track.uri && <Busy />}
+      <button type="button" className={styles.pill} disabled={actions.busy !== null} onClick={() => actions.playTrack(track)} aria-label="Tocar">
         Tocar
       </button>
-      <button type="button" className={styles.pill} onClick={() => actions.enqueue(track)} aria-label="Adicionar à fila">
+      <button type="button" className={styles.pill} disabled={actions.busy !== null} onClick={() => actions.enqueue(track)} aria-label="Adicionar à fila">
         + Fila
       </button>
     </li>
@@ -311,7 +370,8 @@ function PlaylistDetail({ playlist, tracks, back, ...actions }: { playlist: Play
           <span className={styles.preview}>{playlist.name}</span>
           <span className={styles.caption}>{[count(playlist.track_count), playlist.owner].filter(Boolean).join(" · ")}</span>
         </span>
-        <button type="button" className={`${styles.pill} ${styles.accent}`} onClick={() => actions.playContext(playlist.uri)} aria-label="Tocar playlist">
+        {actions.busy === playlist.uri && <Busy />}
+        <button type="button" className={`${styles.pill} ${styles.accent}`} disabled={actions.busy !== null} onClick={() => actions.playContext(playlist.uri)} aria-label="Tocar playlist">
           Tocar
         </button>
       </div>
@@ -357,7 +417,8 @@ function SearchResults({ results, query, openPlaylist, ...actions }: { results: 
         )}
         {subtitle && <span className={styles.caption}>{subtitle}</span>}
       </span>
-      <button type="button" className={styles.pill} onClick={() => actions.playContext(uri)} aria-label={label}>
+      {actions.busy === uri && <Busy />}
+      <button type="button" className={styles.pill} disabled={actions.busy !== null} onClick={() => actions.playContext(uri)} aria-label={label}>
         {label}
       </button>
     </li>

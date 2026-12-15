@@ -1,8 +1,9 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Skeleton } from "../../components/Skeleton";
 import { useFeatureApi } from "../../shell/context";
-import { ArrowDownIcon, ArrowUpIcon, BatteryIcon, CpuIcon, DriveIcon, FlameIcon, MemoryIcon, NetworkIcon, StackIcon, ThermometerIcon, type IconProps } from "../../shell/icons";
-import { bytes, celsius, duration, percent, processCpu, rate } from "./format";
+import { ArrowDownIcon, ArrowUpIcon, CpuIcon, DriveIcon, FlameIcon, MemoryIcon, NetworkIcon, StackIcon, ThermometerIcon, type IconProps } from "../../shell/icons";
+import { BatteryLevelIcon } from "./BatteryLevelIcon";
+import { bytes, celsius, duration, load, percent, processCpu, rate } from "./format";
 import type { Battery, Machine, Memory, ProcessRow, Sample, Volume } from "./types";
 import styles from "./MyMacTab.module.css";
 
@@ -97,18 +98,19 @@ function Header({ machine, now }: { machine: Machine | null; now: number }) {
     machine.cpu,
     machine.build ? `${machine.os} (${machine.build})` : machine.os,
     `ligado há ${duration(now / 1000 - machine.boot_time)}`,
+    machine.host,
   ].filter(Boolean);
   return (
-    <div className={styles.head}>
+    <div className={styles.head} title={[machine.model, machine.host].filter(Boolean).join(" · ")}>
       <h2 className={styles.name}>{machine.name}</h2>
       <div className={styles.subtitle}>{parts.join(" · ")}</div>
     </div>
   );
 }
 
-function Tile({ title, icon: Icon, trailing, dot, children }: { title: string; icon: ComponentType<IconProps>; trailing?: string; dot?: "ok" | "warning" | "critical"; children: ReactNode }) {
+function Tile({ title, icon: Icon, trailing, dot, hint, children }: { title: string; icon: ComponentType<IconProps>; trailing?: string; dot?: "ok" | "warning" | "critical"; hint?: string; children: ReactNode }) {
   return (
-    <section className={styles.tile} aria-label={title}>
+    <section className={styles.tile} aria-label={title} title={hint}>
       <header className={styles.tileHead}>
         <span className={styles.tileIcon}>
           <Icon size={14} />
@@ -165,11 +167,12 @@ const normalize = (values: number[], floor = 0) => {
 function CpuTile({ sample, machine, series }: { sample: Sample | null; machine: Machine | null; series: number[] }) {
   const cpu = sample?.cpu;
   return (
-    <Tile title="CPU" icon={CpuIcon}>
+    <Tile title="CPU" icon={CpuIcon} trailing={cpu?.load ? load(cpu.load) : undefined} hint={cpu?.load ? "Carga média de 1, 5 e 15 minutos à direita (a fila de processos prontos para rodar)" : undefined}>
       {cpu ? (
         <>
           <Figure value={percent(cpu.total)} detail="em uso" />
           {machine && <Detail text={`${machine.cores} núcleos · ${machine.threads} threads`} />}
+          {cpu.load && <Detail text="carga 1 · 5 · 15 min" />}
           <Sparkline series={[normalize(series, 1)]} />
         </>
       ) : (
@@ -186,7 +189,13 @@ function MemoryTile({ sample, series }: { sample: Sample | null; series: number[
   const dot = memory ? (memory.pressure === "normal" ? "ok" : memory.pressure === "warning" ? "warning" : "critical") : undefined;
   const color = memory?.pressure === "critical" ? "var(--error)" : memory?.pressure === "warning" ? "var(--busy)" : "var(--accent)";
   return (
-    <Tile title="Memória" icon={MemoryIcon} trailing={memory ? `Pressão ${PRESSURE[memory.pressure]}` : undefined} dot={dot}>
+    <Tile
+      title="Memória"
+      icon={MemoryIcon}
+      trailing={memory ? `Pressão ${PRESSURE[memory.pressure]}` : undefined}
+      dot={dot}
+      hint={memory ? (memory.swap_total > 0 ? `Arquivo de paginação ${bytes(memory.swap_used, true)} usados de ${bytes(memory.swap_total, true)}` : "Sem arquivo de paginação") : undefined}
+    >
       {memory ? (
         <>
           <Figure value={bytes(memory.used, true)} detail={`de ${bytes(memory.total, true)}`} />
@@ -258,7 +267,7 @@ function DiskTile({ sample }: { sample: Sample | null }) {
 function TemperatureTile({ sample }: { sample: Sample | null }) {
   const temperature = sample?.temperature;
   return (
-    <Tile title="Temperatura" icon={ThermometerIcon}>
+    <Tile title="Temperatura" icon={ThermometerIcon} hint="Zonas térmicas ACPI do Windows (média e máxima). Nem todo PC expõe sensores.">
       {!sample ? (
         <Loading />
       ) : temperature ? (
@@ -280,18 +289,25 @@ const BATTERY_LABEL: Record<Battery["state"], string> = {
   discharging: "Na bateria",
 };
 
+/** "312 ciclos · capacidade 84%", each half only when the PC reports it (the Mac hides what it cannot read). */
+const health = (battery: Battery) =>
+  [battery.cycles !== null ? `${battery.cycles} ${battery.cycles === 1 ? "ciclo" : "ciclos"}` : null, battery.health !== null ? `capacidade ${battery.health}%` : null].filter(Boolean).join(" · ");
+
 function BatteryTile({ battery }: { battery: Battery | null }) {
   return (
-    <Tile title="Bateria" icon={BatteryIcon} trailing={battery ? BATTERY_LABEL[battery.state] : undefined}>
+    <Tile title="Bateria" icon={(props) => <BatteryLevelIcon {...props} battery={battery} />} trailing={battery ? BATTERY_LABEL[battery.state] : undefined}>
       {battery ? (
-        <Figure
-          value={`${battery.percent}%`}
-          detail={
-            battery.state === "discharging" && battery.minutes_to_empty !== null
-              ? `${duration(battery.minutes_to_empty * 60)} restantes`
-              : BATTERY_LABEL[battery.state].toLowerCase()
-          }
-        />
+        <>
+          <Figure
+            value={`${battery.percent}%`}
+            detail={
+              battery.state === "discharging" && battery.minutes_to_empty !== null
+                ? `${duration(battery.minutes_to_empty * 60)} restantes`
+                : BATTERY_LABEL[battery.state].toLowerCase()
+            }
+          />
+          {health(battery) && <Detail text={health(battery)} />}
+        </>
       ) : (
         <Loading />
       )}

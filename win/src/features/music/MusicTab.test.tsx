@@ -17,7 +17,7 @@ const status = (over: Partial<Status> = {}): Status => ({
 });
 
 const TRACK = { player: "Spotify", title: "Garota de Ipanema", artist: "Tom Jobim", album: "Álbum", is_playing: true, position: 12, duration: 200, key: "k1" };
-const EMPTY = "Abra o Spotify ou o Music para ver o que está tocando";
+const EMPTY = "Abra o Spotify ou outro player de mídia para ver o que está tocando";
 const PLAYLISTS = [
   { id: "p1", name: "Bossa", uri: "spotify:playlist:p1", image: null, owner: "Eu", track_count: 2, collaborative: false },
   { id: "p2", name: "Rock", uri: "spotify:playlist:p2", image: null, owner: null, track_count: null, collaborative: false },
@@ -145,11 +145,40 @@ describe("Música tab: Spotify library", () => {
     await userEvent.click(within(row).getByRole("button", { name: "Adicionar à fila" }));
     const posts = seen.filter((c) => c.method === "POST").map((c) => [c.path, c.body]);
     expect(posts).toContainEqual(["/api/music/play", { context_uri: "spotify:playlist:p1" }]);
-    expect(posts).toContainEqual(["/api/music/play", { uris: ["spotify:track:t2"] }]);
+    expect(posts).toContainEqual(["/api/music/play", { context_uri: "spotify:playlist:p1", start_at: "spotify:track:t2" }]);
     expect(posts).toContainEqual(["/api/music/queue", { uri: "spotify:track:t2" }]);
     expect(await screen.findByText("“Desafinado” entra a seguir na fila.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Voltar às playlists" }));
     expect(await screen.findByText("Rock")).toBeInTheDocument();
+  });
+
+  it("plays a search result track alone, since it belongs to no open playlist", async () => {
+    const { seen } = mount({
+      extra: (c) =>
+        c.path === "/api/music/search"
+          ? { tracks: [{ uri: "spotify:track:s1", name: "Águas de Março", artists: "Elis", duration_ms: 180_000, image: null }], albums: [], playlists: [], artists: [] }
+          : undefined,
+    });
+    await userEvent.type(await screen.findByPlaceholderText("Buscar no Spotify"), "elis");
+    await userEvent.click(await screen.findByRole("button", { name: "Tocar" }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "POST", path: "/api/music/play", query: "", body: { uris: ["spotify:track:s1"] } }));
+  });
+
+  it("runs one Spotify command at a time and shows which row is waiting", async () => {
+    let release: (r: Response) => void = () => {};
+    const { seen } = mount({ extra: (c) => (c.path === "/api/music/play" ? new Promise<Response>((resolve) => (release = resolve)) : undefined) });
+    await userEvent.click(await screen.findByRole("button", { name: /^Bossa/ }));
+    const row = (await screen.findByText("Desafinado")).closest("li") as HTMLElement;
+    await userEvent.click(within(row).getByRole("button", { name: "Tocar" }));
+    expect(await within(row).findByRole("img", { name: "Aguardando o Spotify" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Tocar" })).toBeDisabled();
+    expect(within(row).getByRole("button", { name: "Adicionar à fila" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Tocar playlist" })).toBeDisabled();
+    await userEvent.click(within(row).getByRole("button", { name: "Tocar" }));
+    expect(seen.filter((c) => c.path === "/api/music/play")).toHaveLength(1);
+    release(new Response("{}", { status: 200 }));
+    await waitFor(() => expect(within(row).getByRole("button", { name: "Tocar" })).toBeEnabled());
+    expect(within(row).queryByRole("img", { name: "Aguardando o Spotify" })).toBeNull();
   });
 
   it("shows the Mac's sentence when Spotify refuses to list a playlist", async () => {
@@ -195,6 +224,24 @@ describe("Música tab: Spotify library", () => {
     mount({ extra: (c) => (c.path === "/api/music/search" ? { tracks: [], albums: [], playlists: [], artists: [] } : undefined) });
     await userEvent.type(await screen.findByPlaceholderText("Buscar no Spotify"), "zzz");
     expect(await screen.findByText("Nada no Spotify para “zzz”")).toBeInTheDocument();
+  });
+
+  it("corrects the Client ID after it was saved, even while connected", async () => {
+    const { seen } = mount({ status: status({ client_id: "velho" }) });
+    await userEvent.click(await screen.findByRole("button", { name: "Trocar o Client ID" }));
+    const field = screen.getByLabelText("Spotify Client ID");
+    expect(field).toHaveValue("velho");
+    await userEvent.clear(field);
+    await userEvent.type(field, "novo");
+    await userEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "PUT", path: "/api/music/client", query: "", body: { client_id: "novo" } }));
+    await waitFor(() => expect(screen.queryByLabelText("Spotify Client ID")).toBeNull());
+  });
+
+  it("offers the same correction before connecting", async () => {
+    mount({ status: status({ signed_in: false, client_id: "errado" }) });
+    await userEvent.click(await screen.findByRole("button", { name: "Trocar o Client ID" }));
+    expect(screen.getByLabelText("Spotify Client ID")).toHaveValue("errado");
   });
 
   it("signs out from the card", async () => {

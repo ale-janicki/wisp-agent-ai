@@ -111,6 +111,15 @@ describe("Copiados tab", () => {
     await waitFor(() => expect(screen.queryByText(/captura está desligada/)).not.toBeInTheDocument());
   });
 
+  it("turns the capture off from the tab and then offers to turn it back on", async () => {
+    const s = server({ items: [], capture: true, empty: "Nada copiado ainda" });
+    mountInShell(<ClipboardTab />, { fetchImpl: s.impl });
+    await userEvent.click(await screen.findByRole("switch", { name: "Guardar copiados" }));
+    await waitFor(() => expect(s.seen).toContainEqual({ method: "PUT", url: "/api/clipboard/capture", body: { enabled: false } }));
+    expect(await screen.findByText("A captura está desligada; ligue para guardar o que você copiar.")).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Guardar copiados" })).not.toBeInTheDocument();
+  });
+
   it("shows the store's notice and reloads when the sidecar says the history changed", async () => {
     const s = server({ items: [text("A", "velho")], notice: "o histórico de copiados estava corrompido" });
     const { bus } = mountInShell(<ClipboardTab />, { fetchImpl: s.impl });

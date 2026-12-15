@@ -18,10 +18,12 @@ from wisp.serve.store import format_time
 from wisp.soul_config import profile_path
 
 from .home_usage import UsageIndex
+from .settings import store as settings_store
 
 FIVE_HOUR = "five_hour"
 SEVEN_DAY = "seven_day"
 RECENT = 5
+TILES = ("music", "usage", "alerts", "conversation")
 
 
 def _profile(paths: WispPaths | None = None) -> dict:
@@ -77,7 +79,8 @@ def usage_rows(snapshot: dict, now: float) -> list[dict]:
     return rows
 
 
-def read_limits(paths: WispPaths | None = None, now: float | None = None) -> dict | None:
+def file_limits(paths: WispPaths | None = None) -> tuple[float, dict] | None:
+    """The limits file the profile names: (captured_at, {five_hour, seven_day} as the file spells them)."""
     blocks = _profile(paths).get("blocks")
     usage = blocks.get("usage") if isinstance(blocks, dict) else None
     path = _text(usage.get("limits")) if isinstance(usage, dict) else None
@@ -88,9 +91,52 @@ def read_limits(paths: WispPaths | None = None, now: float | None = None) -> dic
     except (OSError, ValueError):
         return None
     captured = data.get("captured_at") if isinstance(data, dict) else None
-    if not isinstance(captured, (int, float)) or not any(_window(data.get(k), 0) for k in (FIVE_HOUR, SEVEN_DAY)):
+    if not isinstance(captured, (int, float)) or isinstance(captured, bool) \
+            or not any(_window(data.get(k), 0) for k in (FIVE_HOUR, SEVEN_DAY)):
         return None
-    return {"captured_at": captured, "rows": usage_rows(data, time.time() if now is None else now)}
+    return float(captured), {k: data.get(k) for k in (FIVE_HOUR, SEVEN_DAY)}
+
+
+def own_limits(host) -> tuple[float, dict] | None:
+    """What this app's own Claude sessions last reported (`rate_limit_event`), in the limits file's spelling."""
+    seen = getattr(host, "rate_limit", None)
+    if not isinstance(seen, dict):
+        return None
+    windows = {}
+    for key in (FIVE_HOUR, SEVEN_DAY):
+        window = seen.get(key)
+        utilization = window.get("utilization") if isinstance(window, dict) else None
+        if isinstance(utilization, bool) or not isinstance(utilization, (int, float)):
+            continue
+        windows[key] = {"used_percentage": utilization * 100, "resets_at": window.get("resets_at")}
+    if not windows:
+        return None
+    return float(getattr(host, "rate_limit_at", 0.0) or 0.0), windows
+
+
+def newest_limits(a: tuple[float, dict] | None, b: tuple[float, dict] | None) -> tuple[float, dict] | None:
+    """The newer reading wins; a window it lacks comes from the older one (the Mac's PlanLimitsSnapshot.newest)."""
+    if a is None or b is None:
+        return a or b
+    (newer, fresh), (_, older) = (b, a) if b[0] > a[0] else (a, b)
+    return newer, {k: fresh.get(k) if _window(fresh.get(k), 0) else older.get(k) for k in (FIVE_HOUR, SEVEN_DAY)}
+
+
+def read_limits(paths: WispPaths | None = None, now: float | None = None, host=None) -> dict | None:
+    found = newest_limits(file_limits(paths), own_limits(host) if host is not None else None)
+    if found is None:
+        return None
+    captured, windows = found
+    return {"captured_at": captured, "rows": usage_rows(windows, time.time() if now is None else now)}
+
+
+def normalize_order(saved) -> list[str]:
+    """The Mac's DashboardTileID.normalized: known tiles once each in the saved order, the missing ones after."""
+    kept = []
+    for tile in saved if isinstance(saved, list) else []:
+        if tile in TILES and tile not in kept:
+            kept.append(tile)
+    return kept + [t for t in TILES if t not in kept]
 
 
 async def get_profile(request: Request) -> Response:
@@ -117,7 +163,25 @@ def usage_index() -> UsageIndex:
 
 async def get_usage(request: Request) -> Response:
     import asyncio
-    return JSONResponse({"limits": read_limits(), "tokens": await asyncio.to_thread(usage_index().summary)})
+    return JSONResponse({"limits": read_limits(host=request.app.state.host),
+                         "tokens": await asyncio.to_thread(usage_index().summary)})
+
+
+async def get_order(request: Request) -> Response:
+    return JSONResponse({"order": normalize_order(settings_store.read_settings().get("dashboardOrder"))})
+
+
+async def put_order(request: Request) -> Response:
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    order = body.get("order") if isinstance(body, dict) else None
+    if order is not None and not isinstance(order, list):
+        return JSONResponse({"error": "order deve ser uma lista"}, status_code=400)
+    # null puts the default order back (the Mac's "Restaurar ordem").
+    settings_store.write_settings({"dashboardOrder": None if order is None else normalize_order(order)})
+    return JSONResponse({"order": normalize_order(settings_store.read_settings().get("dashboardOrder"))})
 
 
 OPENABLE_SCHEMES = {"http", "https", "zoommtg", "zoomus", "msteams", "webex", "facetime"}
@@ -155,4 +219,5 @@ async def post_open(request: Request) -> Response:
 
 
 routes = [Route("/profile", get_profile, methods=["GET"]), Route("/conversations", get_conversations, methods=["GET"]),
-          Route("/usage", get_usage, methods=["GET"]), Route("/open", post_open, methods=["POST"])]
+          Route("/usage", get_usage, methods=["GET"]), Route("/order", get_order, methods=["GET"]),
+          Route("/order", put_order, methods=["PUT"]), Route("/open", post_open, methods=["POST"])]

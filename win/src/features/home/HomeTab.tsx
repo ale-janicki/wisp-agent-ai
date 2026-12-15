@@ -1,27 +1,39 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useRichApi } from "./richApi";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { FeatureError, useRichApi } from "./richApi";
 import { Skeleton } from "../../components/Skeleton";
 import { WispAvatar } from "../../components/WispAvatar";
-import { useShell } from "../../shell/context";
-import { ChatIcon, MusicIcon, PauseIcon, PlayIcon, SendIcon, SkipBackIcon, SkipForwardIcon, UsageIcon } from "../../shell/icons";
+import { useFeatureEvents, useShell } from "../../shell/context";
+import { BellIcon, ChatIcon, MusicIcon, PauseIcon, PlayIcon, SendIcon, SkipBackIcon, SkipForwardIcon, UsageIcon } from "../../shell/icons";
+import { sections } from "../../state/topics";
 import { Composer } from "../conversa/Composer";
 import { clock } from "../music/format";
 import { useNowPlaying } from "../music/useNowPlaying";
+import type { TaskItem } from "../tasks/filter";
 import { age, clockTime, conversationDate, dayTime, tokens } from "./format";
-import type { ConversationItem, LimitRow, Profile, Usage } from "./types";
+import { normalizeOrder, type TileId } from "./tiles";
+import { useTileDrag } from "./useTileDrag";
+import type { AlertsState, LimitRow, Profile, Usage } from "./types";
 import styles from "./HomeTab.module.css";
 
 const USAGE_POLL_MS = 15_000;
+const ALERTS_POLL_MS = 30_000;
+const RECENT = 5;
 
 export function HomeTab() {
   const api = useRichApi("home");
   const { session, draft, setDraft, focusComposer, navigate, persona } = useShell();
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [order, setOrder] = useState<TileId[]>(() => normalizeOrder(null));
+  const alerts = useAlerts();
   useEffect(() => {
     let alive = true;
     api
       .get<Profile>("/profile")
       .then((p) => alive && setProfile(p))
+      .catch(() => {});
+    api
+      .get<{ order: unknown }>("/order")
+      .then((r) => alive && setOrder(normalizeOrder(r.order)))
       .catch(() => {});
     return () => {
       alive = false;
@@ -31,11 +43,47 @@ export function HomeTab() {
   const chat = session.state;
   const thinking = chat.currentId !== null && chat.status[chat.currentId] === "thinking";
   const first = profile?.first_name;
+  const name = persona?.name || "Wisp";
+  const blocked = chat.readiness?.blocks === true ? chat.readiness : null;
+
+  const visible = useMemo(() => order.filter((id) => id !== "alerts" || alerts.configured), [order, alerts.configured]);
+  const save = useCallback(
+    (next: TileId[]) => {
+      setOrder(next);
+      api
+        .put<{ order: unknown }>("/order", { order: next })
+        .then((r) => setOrder(normalizeOrder(r.order)))
+        .catch(() => {});
+    },
+    [api],
+  );
+  const { grid, drag, tileProps } = useTileDrag(visible, (next) => {
+    // A hidden tile (Notificações without a tasks file) keeps its place in the saved order.
+    const full = [...next];
+    order.forEach((id, index) => {
+      if (!next.includes(id)) full.splice(index, 0, id);
+    });
+    save(full);
+  });
+  const lastAlone = visible.length % 2 === 1 ? visible[visible.length - 1] : null;
+
+  const tile = (id: TileId): ReactNode => {
+    switch (id) {
+      case "music":
+        return <MusicTile />;
+      case "usage":
+        return <UsageTile />;
+      case "alerts":
+        return <AlertsTile alerts={alerts} />;
+      default:
+        return <ConversationsTile />;
+    }
+  };
 
   return (
     <div className={styles.home}>
       <h2 className={styles.greeting}>{first ? `Olá, ${first}!` : "Olá!"}</h2>
-      <p className={styles.sub}>{`Escreva para o ${persona?.name ?? "Wisp"}`}</p>
+      <p className={styles.sub}>{`Escreva para o ${name}`}</p>
       <div className={styles.composer}>
         <Composer
           value={draft}
@@ -49,12 +97,39 @@ export function HomeTab() {
           onStop={() => void session.stop()}
           thinking={thinking}
           autoFocus={focusComposer}
+          placeholder={`Pergunte ao ${name}…`}
+          disabled={blocked !== null}
+          loadImage={session.imageUrl}
+          pending={chat.pending}
+          notice={chat.attachNotice}
+          onAttachFiles={(files) => void session.attachFiles(files)}
+          onRemove={session.detach}
         />
+        {blocked && blocked.detail && (
+          <div className={styles.setup} role="status">
+            <span className={styles.setupText}>{blocked.detail}</span>
+            {blocked.action === "settings" ? (
+              <button type="button" className={styles.pill} onClick={() => navigate("settings")}>
+                Abrir Ajustes &gt; Modelo
+              </button>
+            ) : (
+              <button type="button" className={styles.pill} onClick={() => void session.recheck()}>
+                Tentar de novo
+              </button>
+            )}
+          </div>
+        )}
       </div>
-      <div className={styles.tiles}>
-        <MusicTile />
-        <UsageTile />
-        <ConversationsTile />
+      <div ref={grid} className={`${styles.tiles} ${drag ? styles.dragging : ""}`}>
+        {drag && <div className={styles.target} style={drag.outline} aria-hidden />}
+        {visible.map((id) => {
+          const props = tileProps(id);
+          return (
+            <div key={id} className={styles.slot} {...props} style={{ ...props.style, ...(id === lastAlone ? { gridColumn: "1 / -1" } : {}) }}>
+              {tile(id)}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -169,35 +244,95 @@ function LimitBar({ row }: { row: LimitRow }) {
   );
 }
 
-function ConversationsTile() {
-  const api = useRichApi("home");
-  const { session, navigate } = useShell();
-  const [data, setData] = useState<{ items: ConversationItem[]; total: number } | null>(null);
-  useEffect(() => {
-    let alive = true;
-    api
-      .get<{ items: ConversationItem[]; total: number }>("/conversations")
-      .then((d) => alive && setData(d))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
+/** The urgent lines of Tarefas (the Mac's TasksModel.urgent): the tile exists only when the profile has a tasks file. */
+function useAlerts(): AlertsState {
+  const api = useRichApi("tasks");
+  const [state, setState] = useState<AlertsState>({ configured: false, urgent: null, failed: null });
+  const load = useCallback(async () => {
+    try {
+      const list = await api.get<{ configured: boolean; groups: { items: TaskItem[] }[] }>("/list");
+      setState({ configured: list.configured === true, urgent: list.groups.flatMap((g) => g.items).filter((i) => i.urgent), failed: null });
+    } catch (error) {
+      // An unreadable file still means the profile has tasks; any other failure keeps the last answer.
+      if (error instanceof FeatureError && error.status === 500) setState({ configured: true, urgent: null, failed: "Não consegui ler o arquivo de tarefas" });
+    }
   }, [api]);
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), ALERTS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [load]);
+  useFeatureEvents("brain", (event) => {
+    if (event.type === "changed") void load();
+  });
+  return state;
+}
+
+function AlertsTile({ alerts }: { alerts: AlertsState }) {
+  const items = alerts.urgent;
+  return (
+    <Tile title="Notificações" trailing={items && items.length > 0 ? String(items.length) : null} icon={<BellIcon size={12} />}>
+      {alerts.failed ? (
+        <p className={styles.message}>{alerts.failed}</p>
+      ) : items === null ? (
+        <div className={styles.alertRows} aria-busy>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} height={16} radius={6} />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <p className={styles.message}>Nenhum alerta</p>
+      ) : (
+        <ul className={`${styles.alertRows} ${styles.alertScroll}`}>
+          {items.map((item) => (
+            <li key={`${item.occurrence}|${item.line}`} className={styles.alert} title={item.title}>
+              <span className={styles.alertDot} aria-hidden />
+              <span className={styles.alertTitle}>{item.title}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Tile>
+  );
+}
+
+type ConversationRow = { id: string; title: string; date: Date | null; telegram: boolean; preview: string | null; open: () => void };
+
+/** Open conversations and Telegram topics together, newest first, from the app's own live state (the Mac's `sections.wisp + sections.telegram`). */
+function ConversationsTile() {
+  const { session, navigate, persona } = useShell();
+  const chat = session.state;
+  const rows = useMemo<ConversationRow[]>(() => {
+    const split = sections(chat.conversations ?? [], chat.telegram?.enabled ? chat.telegram.topics : null, []);
+    const valid = (d: Date) => (Number.isNaN(d.getTime()) ? null : d);
+    const local = split.local.map((c): ConversationRow => ({ id: c.id, title: c.title, date: valid(new Date(c.updated_at)), telegram: false, preview: c.preview ?? null, open: () => void session.open(c.id) }));
+    const topics = split.telegram.map(
+      ({ topic, record }): ConversationRow => ({
+        id: `t${topic.thread}`,
+        title: record?.title ?? topic.name,
+        date: record ? valid(new Date(record.updated_at)) : topic.last_used ? valid(new Date(topic.last_used * 1000)) : null,
+        telegram: true,
+        preview: record?.preview ?? null,
+        open: () => void session.openTopic(topic),
+      }),
+    );
+    return [...local, ...topics].sort((a, b) => (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0));
+  }, [chat.conversations, chat.telegram, session]);
 
   return (
-    <Tile title="Conversas" trailing={data && data.total > 0 ? String(data.total) : null} icon={<ChatIcon size={12} />}>
-      {data && data.items.length === 0 ? (
+    <Tile title="Conversas" trailing={rows.length > 0 ? String(rows.length) : null} icon={<ChatIcon size={12} />}>
+      {rows.length === 0 ? (
         <p className={styles.message}>Nenhuma conversa ainda</p>
       ) : (
         <ul className={styles.rows}>
-          {data?.items.map((item) => (
+          {rows.slice(0, RECENT).map((item) => (
             <li key={item.id}>
               <button
                 type="button"
                 className={styles.row}
                 title={item.title}
                 onClick={() => {
-                  void session.open(item.id);
+                  item.open();
                   navigate("conversa");
                 }}
               >
@@ -206,12 +341,12 @@ function ConversationsTile() {
                     <SendIcon size={12} />
                   </span>
                 ) : (
-                  <WispAvatar size={24} animates={false} />
+                  <WispAvatar size={24} animates={false} imageUrl={persona?.avatar ?? undefined} />
                 )}
                 <span className={styles.rowText}>
                   <span className={styles.rowHead}>
                     <span className={styles.rowTitle}>{item.title}</span>
-                    <span className={styles.caption}>{conversationDate(new Date(item.updated_at))}</span>
+                    {item.date && !Number.isNaN(item.date.getTime()) && <span className={styles.caption}>{conversationDate(item.date)}</span>}
                   </span>
                   {item.preview && <span className={styles.caption}>{item.preview}</span>}
                 </span>

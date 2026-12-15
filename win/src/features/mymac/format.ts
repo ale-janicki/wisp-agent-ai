@@ -36,6 +36,9 @@ export function processCpu(value: number): string {
 
 export const celsius = (value: number) => `${Math.round(value)} °C`;
 
+/** "0,52 · 0,40 · 0,31": the load average as the Mac shows it, two decimals. */
+export const load = (values: number[]) => values.map((v) => Math.max(0, v).toFixed(2).replace(".", ",")).join(" · ");
+
 export function duration(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const days = Math.floor(total / 86_400);
