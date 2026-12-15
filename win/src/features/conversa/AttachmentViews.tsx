@@ -3,25 +3,34 @@ import { useContextMenu } from "../../components/ContextMenu";
 import { openTarget, revealPath } from "../../shell/bridge";
 import { AlertIcon, CloseIcon, FileIcon, ImageIcon } from "../../shell/icons";
 import { displayName, formatBytes, isImage, type AttachmentItem, type ParsedAttachments } from "../../state/attachments";
-import type { StagedFile } from "../../api/types";
+import type { FileInfo, StagedFile } from "../../api/types";
 import styles from "./AttachmentViews.module.css";
 
 export type LoadImage = (path: string) => Promise<string>;
+export type LoadInfo = (path: string, reply: boolean) => Promise<FileInfo>;
 
-export function AttachmentStack({ attachments, loadImage }: { attachments: ParsedAttachments; loadImage: LoadImage }) {
+export function AttachmentStack({
+  attachments,
+  loadImage,
+  loadInfo,
+}: {
+  attachments: ParsedAttachments;
+  loadImage: LoadImage;
+  loadInfo?: LoadInfo;
+}) {
   return (
     <div className={styles.stack}>
       {attachments.items.map((item, i) => (
-        <AttachmentTile key={i} item={item} loadImage={loadImage} />
+        <AttachmentTile key={i} item={item} loadImage={loadImage} loadInfo={loadInfo} />
       ))}
     </div>
   );
 }
 
-function AttachmentTile({ item, loadImage }: { item: AttachmentItem; loadImage: LoadImage }) {
+function AttachmentTile({ item, loadImage, loadInfo }: { item: AttachmentItem; loadImage: LoadImage; loadInfo?: LoadInfo }) {
   if (item.kind === "failed") return <Chip title={item.label} detail="não baixou" warn />;
   if (isImage(item.name)) return <ImageTile path={item.path} name={displayName(item.name)} loadImage={loadImage} />;
-  return <Chip title={displayName(item.name)} detail={formatBytes(item.bytes)} path={item.path} />;
+  return <Chip title={displayName(item.name)} detail={formatBytes(item.bytes)} path={item.path} loadInfo={loadInfo} />;
 }
 
 const ignore = () => undefined;
@@ -83,7 +92,41 @@ function ImageTile({ path, name, loadImage }: { path: string; name: string; load
   );
 }
 
-function Chip({ title, detail, warn = false, path }: { title: string; detail: string; warn?: boolean; path?: string }) {
+/** A file that is not on this PC (it came from another computer) says so and does not pretend to open. */
+function usePresent(path: string | undefined, loadInfo: LoadInfo | undefined): boolean | null {
+  const [present, setPresent] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!path || !loadInfo) return;
+    let live = true;
+    loadInfo(path, false).then(
+      (info) => live && setPresent(info.exists),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [path, loadInfo]);
+  return present;
+}
+
+function Chip({
+  title,
+  detail,
+  warn = false,
+  path,
+  loadInfo,
+}: {
+  title: string;
+  detail: string;
+  warn?: boolean;
+  path?: string;
+  loadInfo?: LoadInfo;
+}) {
+  const present = usePresent(path, loadInfo);
+  if (present === false) {
+    path = undefined;
+    detail = "no outro computador";
+  }
   const { open, menu } = useFileActions(path);
   const props =
     path === undefined
@@ -105,20 +148,56 @@ function Chip({ title, detail, warn = false, path }: { title: string; detail: st
   );
 }
 
-export function PendingAttachments({ files, onRemove }: { files: StagedFile[]; onRemove: (path: string) => void }) {
+export function PendingAttachments({
+  files,
+  onRemove,
+  loadImage,
+}: {
+  files: StagedFile[];
+  onRemove: (path: string) => void;
+  loadImage?: LoadImage;
+}) {
   return (
     <div className={styles.pending}>
       {files.map((f) => (
-        <div className={styles.tile} key={f.path}>
-          <span className={styles.tileIcon} aria-hidden>
-            {f.image ? <ImageIcon size={14} /> : <FileIcon size={14} />}
-          </span>
-          <span className={styles.tileName}>{displayName(f.name)}</span>
+        <div className={f.image && loadImage ? `${styles.tile} ${styles.photo}` : styles.tile} key={f.path}>
+          {f.image && loadImage ? (
+            <Thumbnail path={f.path} name={displayName(f.name)} loadImage={loadImage} />
+          ) : (
+            <>
+              <span className={styles.tileIcon} aria-hidden>
+                {f.image ? <ImageIcon size={14} /> : <FileIcon size={14} />}
+              </span>
+              <span className={styles.tileName}>{displayName(f.name)}</span>
+            </>
+          )}
           <button type="button" className={styles.remove} onClick={() => onRemove(f.path)} title="Remover" aria-label={`Remover ${displayName(f.name)}`}>
             <CloseIcon size={12} />
           </button>
         </div>
       ))}
     </div>
+  );
+}
+
+/** The 52 px square a pending photo shows before it goes out; it falls back to the icon when the bytes do not come. */
+function Thumbnail({ path, name, loadImage }: { path: string; name: string; loadImage: LoadImage }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadImage(path).then(
+      (u) => live && setUrl(u),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [path, loadImage]);
+  return url ? (
+    <img className={styles.thumb} src={url} alt={name} />
+  ) : (
+    <span className={styles.thumbEmpty} aria-label={name}>
+      <ImageIcon size={18} />
+    </span>
   );
 }

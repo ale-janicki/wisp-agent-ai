@@ -357,6 +357,14 @@ def remove_staged(path: str, root: Path) -> bool:
     return True
 
 
+AUTH_MARKERS = ("invalid api key", "/login", "401", "authentication", "not logged in", "oauth")
+
+
+def is_auth_error(text: str) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in AUTH_MARKERS)
+
+
 def is_lost_session(text: str) -> bool:
     lowered = text.lower()
     return any(marker in lowered for marker in LOST_SESSION_MARKERS)

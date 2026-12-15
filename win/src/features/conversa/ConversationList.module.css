@@ -192,3 +192,77 @@
   background: var(--surface-hi);
   color: var(--text-secondary);
 }
+.date {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.section {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-s) var(--space-s) 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.up {
+  background: var(--ok, #6cc070);
+}
+.down {
+  background: var(--error);
+}
+.checking {
+  background: var(--text-tertiary);
+}
+.note {
+  padding: 2px var(--space-s);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.connect {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.connectButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  min-height: var(--control);
+  padding: 0 var(--space-s);
+  border: 0;
+  border-radius: var(--radius-nav);
+  background: none;
+  color: var(--text-secondary);
+  text-align: left;
+}
+.connectButton:hover {
+  background: var(--highlight);
+}
+.skeletonRow {
+  display: block;
+  height: 40px;
+  margin: 0 2px;
+  border-radius: var(--radius-nav);
+  background: var(--surface-hi);
+  opacity: 0.6;
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

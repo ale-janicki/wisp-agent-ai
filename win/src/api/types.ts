@@ -18,9 +18,44 @@ export type ConversationSummary = {
   engine: string;
   preview?: string | null;
   closed?: boolean;
+  /** The conversation was handed to the phone (Telegram). */
+  away?: boolean;
+  has_session?: boolean;
 };
 
-export type Conversation = { id: string; title: string; messages: Message[]; closed?: boolean };
+export type Conversation = { id: string; title: string; messages: Message[]; closed?: boolean; away?: boolean };
+
+export type Persona = { name: string; user: string; avatar: string | null };
+
+export type FileInfo = { exists: boolean; name: string; size: number | null; image: boolean };
+
+export type ReadinessState =
+  | "ready"
+  | "profileInvalid"
+  | "claudeMissing"
+  | "claudeLoggedOut"
+  | "codexMissing"
+  | "codexLoggedOut"
+  | "localChecking"
+  | "localRuntimeInstalling";
+export type Readiness = { state: ReadinessState; title: string; detail: string; action: "settings" | null; blocks: boolean; engine?: string };
+
+export type TelegramTopic = {
+  thread: number;
+  name: string;
+  session_id: string;
+  cwd: string;
+  turns: number;
+  last_used: number | null;
+  host: string | null;
+  fixed: boolean;
+  conversation: string | null;
+  /** The open conversation here that belongs to the topic, when there is one. */
+  conversation_id: string | null;
+};
+export type TelegramStatus = { state: "off" | "up" | "down"; detail: string | null };
+export type TelegramView = { enabled: boolean; status: TelegramStatus; topics: TelegramTopic[] | null; error: string | null };
+export type TopicTranscript = { unchanged: boolean; stamp: number; title?: string; messages?: Message[] };
 
 export type ThinkingState = "thinking" | "idle" | "error";
 
@@ -61,6 +96,11 @@ export type ServerEvent =
   | (Base & { type: "error"; message: string })
   | (Base & { type: "title"; title: string })
   | (Base & { type: "system"; text: string })
+  | (Base & { type: "permission_cancelled"; request_id: string })
+  | (Base & { type: "auth_required" })
+  | (Base & { type: "waiting"; waiting: boolean; step: string | null })
+  | (Base & { type: "phone"; away: boolean })
+  | (Base & { type: "telegram_notice"; text: string })
   | (Base & ({ type: "usage" } & UsageWindows));
 
 export type SidecarInfo = { port: number; token: string };

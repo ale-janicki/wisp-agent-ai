@@ -35,6 +35,7 @@ DENY_RULES = [
 WINDOWS_DENY_RULES = [f"{tool}(~/AppData/{root}/{name}/**)" for root in ("Roaming", "Local") for name in ("wisp", "Wisp")
                       for tool in ("Write", "Edit")]
 PHONE_DISALLOWED_TOOLS = ("AskUserQuestion",)
+ON_THE_PHONE = "The user is on the phone: ask any question as plain text at the end of your reply."
 
 APP_FILES = """The user is reading the Wisp app: "here" means the app. To give the user a file or an image, \
 reply with a Markdown link to its absolute path, like [name](file:///abs/path/name.ext) (percent-encode spaces as %20); \
@@ -178,5 +179,6 @@ class Launch:
 
 def prepare(data_dir: Path, away_on_phone: bool = False) -> Launch:
     settings, binary = guard_settings_file()
-    return Launch(settings, permission_mode(data_dir), instructions(soul_text()),
+    return Launch(settings, permission_mode(data_dir),
+                  instructions(soul_text(), extra="\n\n" + ON_THE_PHONE if away_on_phone else ""),
                   PHONE_DISALLOWED_TOOLS if away_on_phone else (), {"WISP_BIN": binary})

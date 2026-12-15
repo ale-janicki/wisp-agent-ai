@@ -4,8 +4,11 @@ import type {
   ConversationSummary,
   EngineOverview,
   Message,
+  Persona,
+  Readiness,
   ServerEvent,
   StagedFile,
+  TelegramView,
   ThinkingState,
   ToolResultBlock,
   ToolUseBlock,
@@ -27,6 +30,20 @@ export type PendingPermission = {
   asker?: string;
 };
 
+/** A note from the app (not from the model): it sits in the transcript where it arrived, `at` messages in. */
+export type Note = { text: string; at: number };
+
+/** The step the pill and the header show while a tool runs: "Bash: ls -la". */
+export function toolStep(name: string, input: unknown): string {
+  const values = input && typeof input === "object" ? Object.keys(input).sort().map((k) => (input as Record<string, unknown>)[k]) : [];
+  const first = values.find((v): v is string => typeof v === "string" && v.trim() !== "");
+  const summary = first ? first.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  return summary ? `${name}: ${summary}` : name;
+}
+
+export const topicId = (thread: number) => `tg:${thread}`;
+export const topicOf = (id: string | null): number | null => (id?.startsWith("tg:") ? Number(id.slice(3)) : null);
+
 export type ChatState = {
   conversations: ConversationSummary[];
   currentId: string | null;
@@ -38,7 +55,20 @@ export type ChatState = {
   permissions: PendingPermission[];
   error: string | null;
   closed: boolean;
-  notes: Record<string, string[]>;
+  notes: Record<string, Note[]>;
+  steps: Record<string, string>;
+  lines: Record<string, string>;
+  waiting: Record<string, boolean>;
+  telegramNotice: Record<string, string>;
+  loading: boolean;
+  away: boolean;
+  authRequired: boolean;
+  readiness: Readiness | null;
+  persona: Persona | null;
+  telegram: TelegramView | null;
+  stamp: number | null;
+  /** The Telegram topic whose session the screen is following (re-read while it is idle). */
+  following: number | null;
   unseen: string[];
   usage: UsageWindows | null;
   engines: EngineOverview | null;
@@ -59,6 +89,18 @@ export const initialChat: ChatState = {
   error: null,
   closed: false,
   notes: {},
+  steps: {},
+  lines: {},
+  waiting: {},
+  telegramNotice: {},
+  loading: false,
+  away: false,
+  authRequired: false,
+  readiness: null,
+  persona: null,
+  telegram: null,
+  stamp: null,
+  following: null,
   unseen: [],
   usage: null,
   engines: null,
@@ -69,11 +111,21 @@ export const initialChat: ChatState = {
 
 export type ChatAction =
   | { type: "list"; items: ConversationSummary[] }
-  | { type: "opened"; conversation: Conversation }
+  | { type: "opening" }
+  | { type: "opened"; conversation: Conversation; following?: number | null; stamp?: number | null }
+  | { type: "topic-opened"; thread: number; title: string; messages: Message[]; stamp: number }
+  | { type: "topic-read"; thread: number; messages: Message[]; stamp: number }
+  | { type: "readiness"; readiness: Readiness }
+  | { type: "persona"; persona: Persona }
+  | { type: "telegram"; view: TelegramView }
+  | { type: "telegram-notice"; id: string; text: string | null }
+  | { type: "note"; id: string; text: string }
+  | { type: "away"; id: string; away: boolean }
   | { type: "reset-current" }
   | { type: "sent"; text: string }
   | { type: "failed"; message: string }
   | { type: "permission-answered"; requestId: string }
+  | { type: "permission-gone"; requestId: string }
   | { type: "renamed"; id: string; title: string }
   | { type: "removed"; id: string }
   | { type: "reopened"; id: string }
@@ -92,6 +144,43 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "list":
       return { ...state, conversations: action.items };
+    case "opening":
+      return { ...state, loading: true };
+    case "topic-opened":
+      return {
+        ...state,
+        currentId: topicId(action.thread),
+        title: action.title,
+        messages: action.messages,
+        closed: false,
+        away: false,
+        loading: false,
+        stamp: action.stamp,
+        following: action.thread,
+        streaming: "",
+        liveTools: [],
+        error: null,
+      };
+    case "topic-read":
+      return state.following === action.thread ? { ...state, messages: action.messages, stamp: action.stamp } : state;
+    case "readiness":
+      return { ...state, readiness: action.readiness, authRequired: action.readiness.state === "claudeLoggedOut" };
+    case "persona":
+      return { ...state, persona: action.persona };
+    case "telegram":
+      return { ...state, telegram: action.view };
+    case "telegram-notice": {
+      const { [action.id]: _gone, ...rest } = state.telegramNotice;
+      return { ...state, telegramNotice: action.text ? { ...rest, [action.id]: action.text } : rest };
+    }
+    case "note":
+      return withNote(state, action.id, action.text);
+    case "away":
+      return {
+        ...state,
+        away: action.id === state.currentId ? action.away : state.away,
+        conversations: state.conversations.map((c) => (c.id === action.id ? { ...c, away: action.away } : c)),
+      };
     case "opened":
       return {
         ...state,
@@ -99,13 +188,18 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         title: action.conversation.title,
         messages: action.conversation.messages,
         closed: action.conversation.closed === true,
+        away: action.conversation.away === true,
+        loading: false,
+        stamp: action.stamp ?? null,
+        following: action.following ?? null,
+        telegramNotice: Object.fromEntries(Object.entries(state.telegramNotice).filter(([id]) => id !== action.conversation.id)),
         unseen: state.unseen.filter((id) => id !== action.conversation.id),
         streaming: "",
         liveTools: [],
         error: null,
       };
     case "reset-current":
-      return { ...state, currentId: null, title: "", messages: [], streaming: "", liveTools: [], error: null, closed: false };
+      return { ...state, currentId: null, title: "", messages: [], streaming: "", liveTools: [], error: null, closed: false, away: false, loading: false, stamp: null, following: null };
     case "sent":
       return {
         ...state,
@@ -128,7 +222,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         permissions: state.permissions.filter((p) => p.conversationId !== action.id),
         unseen: state.unseen.filter((id) => id !== action.id),
         ...(action.id === state.currentId
-          ? { currentId: null, title: "", messages: [], streaming: "", liveTools: [], error: null, closed: false }
+          ? { currentId: null, title: "", messages: [], streaming: "", liveTools: [], error: null, closed: false, away: false, following: null }
           : {}),
       };
     case "reopened":
@@ -159,8 +253,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "attach-failed":
       return { ...state, attachNotice: action.message };
     case "failed":
-      return { ...state, error: action.message };
+      return { ...state, error: action.message, loading: false };
     case "permission-answered":
+    case "permission-gone":
       return { ...state, permissions: state.permissions.filter((p) => p.requestId !== action.requestId) };
     case "event":
       return applyEvent(state, action.event);
@@ -174,6 +269,8 @@ function applyEvent(state: ChatState, event: ServerEvent): ChatState {
       return {
         ...state,
         status: { ...state.status, [event.conversation_id]: event.state },
+        steps: event.state === "thinking" ? state.steps : without(state.steps, event.conversation_id),
+        waiting: event.state === "thinking" ? state.waiting : without(state.waiting, event.conversation_id),
         streaming: current && event.state === "idle" ? "" : state.streaming,
       };
     case "text_delta":
@@ -181,8 +278,8 @@ function applyEvent(state: ChatState, event: ServerEvent): ChatState {
     case "assistant_message":
       return current ? { ...state, streaming: "", messages: [...state.messages, event.message] } : state;
     case "tool_use":
-      if (!current) return state;
-      return { ...state, liveTools: [...state.liveTools, { type: "tool_use", id: event.id, name: event.name, input: event.input }] };
+      if (!current) return { ...state, steps: { ...state.steps, [event.conversation_id]: toolStep(event.name, event.input) } };
+      return { ...state, steps: { ...state.steps, [event.conversation_id]: toolStep(event.name, event.input) }, liveTools: [...state.liveTools, { type: "tool_use", id: event.id, name: event.name, input: event.input }] };
     case "tool_result":
       if (!current) return state;
       return {
@@ -216,10 +313,23 @@ function applyEvent(state: ChatState, event: ServerEvent): ChatState {
       };
     case "error":
       return { ...state, error: event.message, status: { ...state.status, [event.conversation_id]: "error" } };
-    case "result":
+    case "result": {
+      const line = event.is_error ? undefined : event.status;
+      const lines = line ? { ...state.lines, [event.conversation_id]: line } : without(state.lines, event.conversation_id);
       return event.is_error || current || state.unseen.includes(event.conversation_id)
-        ? state
-        : { ...state, unseen: [...state.unseen, event.conversation_id] };
+        ? { ...state, lines }
+        : { ...state, lines, unseen: [...state.unseen, event.conversation_id] };
+    }
+    case "permission_cancelled":
+      return { ...state, permissions: state.permissions.filter((p) => p.requestId !== event.request_id) };
+    case "auth_required":
+      return { ...state, authRequired: true };
+    case "waiting":
+      return { ...state, waiting: { ...state.waiting, [event.conversation_id]: event.waiting } };
+    case "phone":
+      return chatReducer(state, { type: "away", id: event.conversation_id, away: event.away });
+    case "telegram_notice":
+      return chatReducer(state, { type: "telegram-notice", id: event.conversation_id, text: event.text });
     case "title":
       return {
         ...state,
@@ -227,10 +337,21 @@ function applyEvent(state: ChatState, event: ServerEvent): ChatState {
         conversations: state.conversations.map((c) => (c.id === event.conversation_id ? { ...c, title: event.title } : c)),
       };
     case "system":
-      return { ...state, notes: { ...state.notes, [event.conversation_id]: [...(state.notes[event.conversation_id] ?? []), event.text] } };
+      return withNote(state, event.conversation_id, event.text);
     case "usage":
       return { ...state, usage: { five_hour: event.five_hour, seven_day: event.seven_day } };
   }
+}
+
+function without<T>(map: Record<string, T>, id: string): Record<string, T> {
+  if (!(id in map)) return map;
+  const { [id]: _gone, ...rest } = map;
+  return rest;
+}
+
+function withNote(state: ChatState, id: string, text: string): ChatState {
+  const at = id === state.currentId ? state.messages.length : Infinity;
+  return { ...state, notes: { ...state.notes, [id]: [...(state.notes[id] ?? []), { text, at }] } };
 }
 
 export const togglePinned = (pins: string[], id: string): string[] =>

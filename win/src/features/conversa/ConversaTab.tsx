@@ -3,6 +3,7 @@ import { useShell } from "../../shell/context";
 import { Composer } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { EnginePicker } from "./EnginePicker";
+import { Onboarding } from "./Onboarding";
 import { PermissionCard } from "./PermissionCard";
 import { Transcript } from "./Transcript";
 import { UsageIndicator } from "./UsageIndicator";
@@ -10,7 +11,7 @@ import { useFileDrop } from "./useFileDrop";
 import styles from "./ConversaTab.module.css";
 
 export function ConversaTab() {
-  const { session, draft, setDraft, focusComposer } = useShell();
+  const { session, draft, setDraft, focusComposer, navigate } = useShell();
   const chat = session.state;
   const mine = chat.permissions.filter((r) => r.conversationId === chat.currentId);
   const attention = new Set([...chat.permissions.map((r) => r.conversationId), ...chat.unseen]);
@@ -21,10 +22,24 @@ export function ConversaTab() {
   const { refreshEngines, attachPaths } = session;
   const dropping = useFileDrop(attachPaths, !chat.closed);
   const enginesKnown = chat.engines !== null;
+  const persona = chat.persona?.name || "Wisp";
+  const blocked = chat.readiness?.blocks === true ? chat.readiness : null;
+  const telegramOn = chat.telegram?.enabled === true;
+  const step = chat.currentId ? chat.steps[chat.currentId] : undefined;
+  const line = chat.currentId ? chat.lines[chat.currentId] : undefined;
+  const mirrored = chat.currentId ? chat.telegramNotice[chat.currentId] : undefined;
+  const waitingPhone = chat.currentId ? chat.waiting[chat.currentId] === true : false;
+  const current = chat.conversations.find((c) => c.id === chat.currentId);
+  const canShare = telegramOn && current?.has_session === true && !thinking && session.sharingId === null;
+  const typing = !thinking || request ? null : waitingPhone ? "Respondendo pelo Telegram…" : (step ?? `${persona} pensando…`);
 
   useEffect(() => {
     if (!enginesKnown) void refreshEngines();
   }, [enginesKnown, refreshEngines]);
+
+  if (blocked) {
+    return <Onboarding readiness={blocked} onSettings={() => navigate("settings")} onRecheck={() => void session.recheck()} />;
+  }
 
   return (
     <div className={`${styles.conversa} ${dropping ? styles.dropping : ""}`}>
@@ -40,17 +55,57 @@ export function ConversaTab() {
         onRename={(id, title) => void session.rename(id, title)}
         onTogglePin={session.togglePin}
         onMovePin={session.movePin}
+        telegram={chat.telegram}
+        closing={session.closingTopics}
+        sharing={session.sharingId}
+        onOpenTopic={(topic) => void session.openTopic(topic)}
+        onCloseTopic={(thread) => void session.closeTopic(thread)}
+        onDragTopics={session.dragTopics}
+        onShare={(id) => void session.shareToTelegram(id)}
+        onPhone={(id) => void session.continueOnPhone(id)}
+        onReturn={(id) => void session.returnToDesktop(id)}
+        onConnectTelegram={() => navigate("settings")}
       />
       <section className={styles.chat}>
         <header className={styles.header}>
           <span className={styles.title}>{chat.title || "Nova conversa"}</span>
-          {thinking && <span className={styles.step}>{request ? "esperando tua aprovação" : "Pensando…"}</span>}
+          {thinking ? (
+            <span className={styles.step}>{request ? "esperando tua aprovação" : (step ?? "Pensando…")}</span>
+          ) : (
+            line && <span className={styles.step}>{line}</span>
+          )}
+          {mirrored && (
+            <span className={styles.step} role="status" title={mirrored}>
+              Telegram: {mirrored}
+            </span>
+          )}
           <span className={styles.spacer} />
+          {telegramOn && current && !chat.closed && (
+            <>
+              {chat.away ? (
+                <button type="button" className={styles.action} onClick={() => void session.returnToDesktop(current.id)}>
+                  Voltar ao PC
+                </button>
+              ) : (
+                <>
+                  <button type="button" className={styles.action} disabled={!canShare} onClick={() => void session.shareToTelegram(current.id)}>
+                    Compartilhar no Telegram
+                  </button>
+                  <button type="button" className={styles.action} disabled={!canShare} onClick={() => void session.continueOnPhone(current.id)}>
+                    Continuar no celular
+                  </button>
+                </>
+              )}
+            </>
+          )}
           <UsageIndicator usage={chat.usage} />
           <EnginePicker overview={chat.engines} onChoose={(engine) => void session.chooseEngine(engine)} />
         </header>
         {empty ? (
-          <div className={styles.empty}>Pergunte qualquer coisa ao Wisp</div>
+          <div className={styles.empty}>
+            {chat.persona?.avatar && <img className={styles.avatar} src={chat.persona.avatar} alt="" />}
+            <span>Pergunte qualquer coisa ao {persona}</span>
+          </div>
         ) : (
           <Transcript
             messages={chat.messages}
@@ -58,15 +113,11 @@ export function ConversaTab() {
             liveTools={chat.liveTools}
             notes={notes}
             loadImage={session.imageUrl}
+            loadInfo={session.fileInfo}
+            loading={chat.loading}
+            typing={typing}
+            failure={chat.error ? { reason: chat.error, onRetry: session.retry } : null}
           />
-        )}
-        {chat.error && (
-          <div className={styles.error} role="alert">
-            <span className={styles.reason}>{chat.error}</span>
-            <button type="button" className={styles.retry} onClick={session.retry}>
-              Retomar
-            </button>
-          </div>
         )}
         {request && (
           <div className={styles.permission}>
@@ -93,6 +144,8 @@ export function ConversaTab() {
             onStop={() => void session.stop()}
             thinking={thinking}
             autoFocus={focusComposer}
+            placeholder={`Pergunte ao ${persona}…`}
+            loadImage={session.imageUrl}
             pending={chat.pending}
             notice={chat.attachNotice}
             onAttachFiles={(files) => void session.attachFiles(files)}

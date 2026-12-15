@@ -20,14 +20,20 @@ from starlette.routing import Route
 from wisp import __version__
 from wisp import engines as engine_settings
 from wisp.paths import WispPaths
-from wisp.serve import engines, features, guards, protocol
-from wisp.serve.claude_session import ClaudeNotFound, ConversationSession, SessionGone, locate_claude
+from wisp.serve import chat_routes, engines, features, guards, protocol, telegram
+from wisp.serve.claude_session import (ClaudeNotFound, ConversationSession, SessionGone, locate_claude,
+                                       preview_line)
+from wisp.serve.features.settings import store as settings_store
 from wisp.serve.engines import choose, title
-from wisp.serve.store import (ATTACHMENT_LIMIT, ConversationStore, TranscriptStore, attachments_root, claude_history,
-                              conversas_dir, data_dir, format_time, is_image, locate_claude_session, refusal,
-                              is_inside, remove_staged, save_upload, stage_files, too_big_notice, wisp_history, wisp_root)
+from wisp.serve.store import (ATTACHMENT_LIMIT, ConversationStore, TranscriptStore, attachments_root, conversas_dir,
+                              data_dir, format_time, is_image, is_inside, refusal, remove_staged, save_upload,
+                              stage_files, too_big_notice, wisp_root)
 
 PREFIX_TTL = 5.0
+SWEEP_SECONDS = 60.0
+KEEP_WARM = 4
+IDLE_SECONDS = 600.0
+TAIL_PREVIEW_BATCH = 12
 USER_PREFIX = "Você: "
 TITLE_RENAME_LIMIT = 120
 
@@ -59,12 +65,52 @@ class Host:
         self.rate_limit: dict[str, Any] | None = None
         self._permissions: dict[str, ConversationSession] = {}
         self._prefix: tuple[float, str | None] = (0.0, None)
+        self.telegram = telegram.Telegram()
+        self.auth_required = False
+        self.current_id: str | None = None
+        self._tails: dict[tuple, str] = {}
 
     def publish(self, conversation_id: str, type_: str, **fields: Any) -> None:
         self.hub.publish(protocol.event(conversation_id, type_, **fields))
 
     def publish_feature(self, feature: str, type_: str, **fields: Any) -> None:
         self.hub.publish(protocol.feature_event(feature, type_, **fields))
+
+    def persona_user(self) -> str:
+        persona = (settings_store.read_profile() or {}).get("persona")
+        user = persona.get("user") if isinstance(persona, dict) else None
+        return user.strip() if isinstance(user, str) else ""
+
+    def permission_mode_changed(self) -> None:
+        for session in list(self.sessions.values()):
+            session.permission_mode_changed()
+
+    def sweep_idle(self, now: float | None = None) -> list[str]:
+        """The Mac's RuntimeLifecycle: only the 4 latest idle processes stay warm, none past 10 minutes idle,
+        and the conversation being looked at keeps its own."""
+        now = time.monotonic() if now is None else now
+        idle = sorted((s for s in self.sessions.values() if s.has_process and not s.busy),
+                      key=lambda s: s.last_used, reverse=True)
+        stopped = []
+        for rank, session in enumerate(idle):
+            if session.id != self.current_id and (rank >= KEEP_WARM or now - session.last_used > IDLE_SECONDS):
+                session.stop_idle_process()
+                stopped.append(session.id)
+        return stopped
+
+    def history(self, record: dict) -> list[dict]:
+        return chat_routes.history_of(self, record)
+
+    def tail_preview(self, record: dict) -> str | None:
+        """What a conversation with no stored preview ended on, read from its transcript once per change."""
+        key = (record["id"], record.get("sessionId"), str(record.get("updatedAt")))
+        if key not in self._tails:
+            last = next((m for m in reversed(self.history(record))
+                         if any(b["type"] == "text" and b["text"].strip() for b in m["blocks"])), None)
+            text = "\n".join(b["text"] for b in last["blocks"] if b["type"] == "text") if last else ""
+            line = preview_line(text) if text.strip() else ""
+            self._tails[key] = (USER_PREFIX + line if last["role"] == "user" else line) if line else ""
+        return self._tails[key] or None
 
     def claude_path(self) -> str:
         return locate_claude(os.environ.get("WISP_CLAUDE_BIN") or guards.profile_text("claudePath"))
@@ -190,9 +236,16 @@ def create_app(token: str, heartbeat: float = protocol.HEARTBEAT_SECONDS) -> COR
                 return None
             return USER_PREFIX + text if record.get("lastFrom") == "user" else text
 
+        records = host.store.all()
         items = [{"id": public_id(r), "title": r["title"], "updated_at": format_time(r["updatedAt"]),
-                  "engine": protocol.ENGINE, "preview": preview(r), "closed": "closedAt" in r}
-                 for r in host.store.all()]
+                  "engine": protocol.ENGINE, "preview": preview(r), "closed": "closedAt" in r,
+                  "away": bool(r.get("awayOnPhone")), "has_session": bool(r.get("sessionId"))}
+                 for r in records]
+        missing = [(r, i) for r, i in zip(records, items) if i["preview"] is None and r.get("sessionId")]
+        if missing:
+            tails = await asyncio.to_thread(lambda: [host.tail_preview(r) for r, _ in missing[:TAIL_PREVIEW_BATCH]])
+            for (_, item), tail in zip(missing, tails):
+                item["preview"] = tail
         return JSONResponse({"items": items})
 
     async def create_conversation(request: Request) -> Response:
@@ -205,17 +258,10 @@ def create_app(token: str, heartbeat: float = protocol.HEARTBEAT_SECONDS) -> COR
         record = host.store.get(request.path_params["id"])
         if record is None:
             return not_found()
-        messages = None
-        if record.get("sessionId"):
-            path = locate_claude_session(record["sessionId"], record.get("cwd"))
-            messages = claude_history(path, host.status_prefix()) if path else None
-        if not messages:
-            key = public_id(record)
-            if not (host.transcripts.folder / f"{key}.jsonl").exists():
-                key = host.transcripts.find(record.get("sessionId")) or key
-            messages = wisp_history(host.transcripts.messages(key))
+        host.current_id = public_id(record)
+        messages = await asyncio.to_thread(host.history, record)
         return JSONResponse({"id": public_id(record), "title": record["title"], "messages": messages,
-                             "closed": "closedAt" in record})
+                             "closed": "closedAt" in record, "away": bool(record.get("awayOnPhone"))})
 
     async def rename_conversation(request: Request) -> Response:
         record = host.store.get(request.path_params["id"])
@@ -377,10 +423,18 @@ def create_app(token: str, heartbeat: float = protocol.HEARTBEAT_SECONDS) -> COR
         return StreamingResponse(stream(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    async def sweep() -> None:
+        while True:
+            await asyncio.sleep(SWEEP_SECONDS)
+            with contextlib.suppress(Exception):
+                host.sweep_idle()
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         stops = features.start(host)
+        sweeper = asyncio.get_running_loop().create_task(sweep())
         yield
+        sweeper.cancel()
         for stop in stops:
             with contextlib.suppress(Exception):
                 stop()
@@ -405,6 +459,7 @@ def create_app(token: str, heartbeat: float = protocol.HEARTBEAT_SECONDS) -> COR
         Route("/engines/active", set_engine, methods=["PUT"]),
         Route("/usage", usage, methods=["GET"]),
         Route("/events", events, methods=["GET"]),
+        *chat_routes.build(host),
         *features.mounts(),
     ], lifespan=lifespan)
     app.state.host = host

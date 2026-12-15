@@ -125,6 +125,8 @@ async def post_path(request: Request) -> Response:
 
 async def post_permission(request: Request) -> Response:
     problem = await off_loop(store.set_permission, (await body(request)).get("choice"))
+    if problem is None:
+        request.app.state.host.permission_mode_changed()
     return JSONResponse({"ok": problem is None, "error": problem, "permission": await off_loop(store.permission)})
 
 

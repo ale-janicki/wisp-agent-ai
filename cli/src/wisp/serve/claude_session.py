@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import traceback
 import uuid
 from collections import deque
@@ -19,18 +20,21 @@ from pathlib import Path
 from typing import Any
 
 from wisp.compat import kill_process_tree, new_session_kwargs
-from wisp.serve import engines, guards, protocol
+from wisp.serve import engines, guards, protocol, telegram
 from wisp.serve.engines import card
 from wisp.serve.engines.card import ASK_TOOLS
 from wisp.serve.guards import GuardsUnavailable
-from wisp.serve.store import (attachments_summary, is_lost_session, parse_attachments, prime, reply_split,
-                              title_fallback, unparsed_attachments)
+from wisp.serve.store import (attachments_summary, is_auth_error, is_lost_session, locate_claude_session,
+                              parse_attachments, prime, reply_split, title_fallback, unparsed_attachments)
 
 SUMMARY_LIMIT = 80
 DENY_MESSAGE = ("O usuário negou esta ação no Wisp. Não tente de novo do mesmo jeito; siga sem ela ou pergunte o que "
                 "fazer.")
 STDERR_LIMIT = 2048
 PREVIEW_LIMIT = 120
+WAITING_STEP = "Respondendo pelo Telegram…"
+MODE_AFTER_TURN = "o novo modo de permissão vale depois desta resposta"
+SESSION_GRACE = 2.0
 NO_CAPTION = "(sem texto — veja o que é e me diga)"
 
 
@@ -651,12 +655,32 @@ class ConversationSession:
         self._forget_engine = False
         self._link_reason = "new"
         self._approval_noted = False
+        self._restart_after_turn = False
+        self._launched_away = False
+        self._lease: Any = None
+        self._waiting = False
+        self._sent_to_telegram: set[str] = set()
+        self._reply_at: str | None = None
+        self._turn_ended: float | None = None
+        self.last_used = time.monotonic()
         record = host.store.get(self.id) or {}
         self._title_requested = bool(record.get("titleGenerated") or record.get("lastFrom"))
         self._first_user: str | None = None
 
+    @property
+    def has_process(self) -> bool:
+        return (self._proc is not None and self._proc.alive) or self._turn is not None
+
+    @property
+    def busy(self) -> bool:
+        return self.ledger.pending > 0 or bool(self._queue) or bool(self.permissions)
+
     def submit(self, text: str, attachments: list[str]) -> None:
-        prompt = compose_attachments(attachments, text) if attachments else text
+        self.last_used = time.monotonic()
+        self.host.current_id = self.id
+        self.set_away(False)
+        prompt = (compose_attachments(attachments, text, user=self.host.persona_user() or "usuario")
+                  if attachments else text)
         item = Delivery(uuid.uuid4().hex, prompt, text)
         self.ledger.submit(item.id, prompt, text, list(attachments))
         self._queue.append(item)
@@ -685,6 +709,7 @@ class ConversationSession:
         self._publish("status", state=protocol.STATE_IDLE)
 
     async def close(self) -> None:
+        self._release_turn()
         proc = self._discard(kill=False)
         if proc:
             await proc.stop()
@@ -702,6 +727,9 @@ class ConversationSession:
     async def _deliver(self, item: Delivery) -> None:
         gen = self._generation
         try:
+            gen = await self._take_turn(gen)
+            if gen != self._generation:
+                return
             kind, gen = await self._choose_engine(gen)
             if gen != self._generation:
                 return
@@ -897,15 +925,14 @@ class ConversationSession:
         self._generation += 1
         self.ledger.process_restarted()
         self._prime = None
-        for request_id in list(self.permissions):
-            self.host.forget_permission(request_id)
-        self.permissions.clear()
+        self._clear_permissions()
         proc, self._proc = self._proc, None
         if proc:
             proc.kill()
 
     def _fail(self, message: str) -> None:
         self._discard()
+        self._flag_auth(message)
         self._publish("error", message=message)
         self._publish("status", state=protocol.STATE_ERROR)
 
@@ -918,9 +945,8 @@ class ConversationSession:
         self._queue.clear()
         self.ledger.reset()
         self._prime = None
-        for request_id in list(self.permissions):
-            self.host.forget_permission(request_id)
-        self.permissions.clear()
+        self._clear_permissions()
+        self._release_turn()
         proc, self._proc = self._proc, None
         turn, self._turn = self._turn, None
         if turn and kill:
@@ -939,8 +965,10 @@ class ConversationSession:
         cwd = record.get("cwd")
         workdir = Path(cwd) if cwd and Path(cwd).is_dir() else self.host.workspace
         workdir.mkdir(parents=True, exist_ok=True)
-        launch = await asyncio.to_thread(guards.prepare, self.host.store.directory)
+        away = bool(record.get("awayOnPhone"))
+        launch = await asyncio.to_thread(guards.prepare, self.host.store.directory, away)
         self._session_mode = launch.permission_mode
+        self._launched_away = away
         env = await asyncio.to_thread(child_environment, executable)
         env.update(launch.environment)
         arguments = claude_arguments(model=guards.profile_text("model"), resume=plan.resume, permission_mode=launch.permission_mode,
@@ -978,10 +1006,10 @@ class ConversationSession:
         self._proc = None
         self.ledger.reset()
         self._queue.clear()
-        for request_id in list(self.permissions):
-            self.host.forget_permission(request_id)
-        self.permissions.clear()
+        self._clear_permissions()
+        self._release_turn()
         if had_work or code != 0:
+            self._flag_auth(tail)
             self._publish("error", message=f"claude encerrou (código {code})" + (f": {tail}" if tail else ""))
             self._publish("status", state=protocol.STATE_ERROR)
 
@@ -1000,6 +1028,7 @@ class ConversationSession:
             elif event.kind == "text_delta":
                 self._publish("text_delta", text=data["text"])
             elif event.kind == "tool_use":
+                self._sent_to_telegram.update(telegram.enviar_files(data["name"], data["input"]))
                 self._publish("tool_use", id=data["id"], name=data["name"], input=data["input"])
             elif event.kind == "tool_result":
                 self._publish("tool_result", tool_use_id=data["tool_use_id"], content=data["text"],
@@ -1011,7 +1040,8 @@ class ConversationSession:
                 self._publish("permission_request", request_id=request.request_id, tool_name=request.tool_name,
                               input=request.input, **request.card())
             elif event.kind == "permission_cancelled":
-                self.permissions.pop(data["id"], None)
+                if self.permissions.pop(data["id"], None) is not None:
+                    self._publish("permission_cancelled", request_id=data["id"])
                 self.host.forget_permission(data["id"])
             elif event.kind == "permission_mode":
                 self._reported_mode(data["mode"])
@@ -1032,7 +1062,11 @@ class ConversationSession:
         text, is_error, session = data["text"], data["is_error"], data["session_id"]
         if is_error and is_lost_session(text) and self._rebuild_after_lost():
             return
-        self.ledger.result(is_error=is_error, engine=self._kind or "claude")
+        closed = self.ledger.result(is_error=is_error, engine=self._kind or "claude")
+        if is_error:
+            self._flag_auth(text)
+        elif (self._kind or "claude") == "claude" and self.host.auth_required:
+            self.host.auth_required = False
         if session:
             self._link_session(session)
             self._set_record(sessionId=session)
@@ -1043,8 +1077,16 @@ class ConversationSession:
         self._publish("result", usage=data["usage"], text=body, is_error=is_error, session_id=session, status=status)
         if is_error:
             self._publish("error", message=text or "erro")
+        if not is_error and body.strip() and closed:
+            self._spawn(self._mirror(closed, body, self._reply_at))
         if self.ledger.pending == 0:
+            self._turn_ended = time.time()
+            self.last_used = time.monotonic()
+            self._release_turn()
             self._publish("status", state=protocol.STATE_ERROR if is_error else protocol.STATE_IDLE)
+            if self._restart_after_turn:
+                self._restart_after_turn = False
+                self._restart_process()
 
     def _reported_mode(self, mode: str) -> None:
         if self._session_mode == "auto" and mode != "auto":
@@ -1102,6 +1144,132 @@ class ConversationSession:
         self._wake.set()
         return True
 
+
+    def _clear_permissions(self) -> None:
+        """A request that can no longer be answered takes its card with it: the front would only get a 404."""
+        gone = list(self.permissions)
+        self.permissions.clear()
+        for request_id in gone:
+            self.host.forget_permission(request_id)
+            self._publish("permission_cancelled", request_id=request_id)
+
+    def _flag_auth(self, text: str) -> None:
+        if (self._kind or "claude") == "claude" and is_auth_error(text) and not self.host.auth_required:
+            self.host.auth_required = True
+            self._publish("auth_required")
+
+    def set_away(self, value: bool) -> None:
+        def apply(record: dict) -> None:
+            if value:
+                record["awayOnPhone"] = True
+            else:
+                record.pop("awayOnPhone", None)
+
+        record = self.host.store.get(self.id)
+        if record is not None and bool(record.get("awayOnPhone")) != value:
+            self.host.store.update(self.id, apply)
+            self._publish("phone", away=value)
+
+    def permission_mode_changed(self) -> None:
+        """A new permission mode only reaches a process when it is born: restart it now, or after the answer."""
+        if not self.has_process:
+            return
+        if not self.busy:
+            self._restart_process()
+        else:
+            if not self._restart_after_turn:
+                self._publish("system", text=MODE_AFTER_TURN)
+            self._restart_after_turn = True
+
+    def stop_idle_process(self) -> None:
+        if self.has_process and not self.busy:
+            self._restart_process()
+
+    def _release_turn(self) -> None:
+        lease, self._lease = self._lease, None
+        if lease is not None:
+            lease.release()
+        self._set_waiting(False)
+
+    def _set_waiting(self, value: bool) -> None:
+        if self._waiting != value:
+            self._waiting = value
+            self._publish("waiting", waiting=value, step=WAITING_STEP if value else None)
+
+    def _session_changed(self, session_id: str, cwd: str | None) -> bool:
+        path = locate_claude_session(session_id, cwd)
+        if path is None or self._turn_ended is None:
+            return False
+        try:
+            return path.stat().st_mtime > self._turn_ended + SESSION_GRACE
+        except OSError:
+            return False
+
+    def _adopt_topic_session(self, topic: dict | None) -> None:
+        """The bot answered in the topic's own session; the next turn here has to continue that one."""
+        record = self.host.store.get(self.id) or {}
+        if (self._kind == "codex" or topic is None or not topic["turns"] or not topic["session_id"]
+                or topic["session_id"] == record.get("sessionId")):
+            return
+        self._set_record(sessionId=topic["session_id"])
+        if self.has_process:
+            self._restart_process()
+
+    async def _take_turn(self, gen: int) -> int:
+        """The Mac's acquireTurn: wait for the bot's turn on the same session, then restart a process whose context
+        went stale (the bot answered in between, the session file moved on, the phone mode changed)."""
+        if self._lease is not None or not self.host.telegram.enabled:
+            return gen
+        topic = None
+        try:
+            topic = telegram.topic_for(await self.host.telegram.topics(telegram.TOPICS_MAX_AGE),
+                                       (self.host.store.get(self.id) or {}).get("sessionId"), self.id)
+        except telegram.TelegramFailure:
+            pass
+        self._adopt_topic_session(topic)
+        gen = self._generation
+        record = self.host.store.get(self.id) or {}
+        session_id = record.get("sessionId")
+        contended = False
+        if session_id:
+            try:
+                lease = telegram.TurnLease(session_id)
+            except ValueError:
+                lease = None
+            if lease is not None:
+                if not await lease.try_acquire():
+                    contended = True
+                    self._set_waiting(True)
+                    await lease.acquire()
+                if gen != self._generation:
+                    lease.release()
+                    return gen
+                self._lease = lease
+                self._set_waiting(False)
+        away = bool(record.get("awayOnPhone"))
+        if self._proc is not None and self._proc.alive and not self.ledger.in_flight_entries and (
+                topic is not None or contended or away != self._launched_away
+                or (session_id and self._session_changed(session_id, record.get("cwd")))):
+            self._restart_process()
+            gen = self._generation
+        return gen
+
+    async def _mirror(self, closed: list[LedgerEntry], reply: str, turn_at: str | None) -> None:
+        """One post to the linked topic for the messages a result closed (their reply is shared)."""
+        bridge = self.host.telegram
+        if not bridge.enabled:
+            return
+        record = self.host.store.get(self.id) or {}
+        try:
+            topic = telegram.topic_for(await bridge.topics(telegram.TOPICS_MAX_AGE), record.get("sessionId"), self.id)
+            if topic is None:
+                return
+            files = telegram.unsent([f for e in closed for f in e.files] + telegram.reply_files(reply),
+                                    self._sent_to_telegram)
+            await bridge.post(topic["thread"], "\n".join(e.user for e in closed), reply, files, self.id, turn_at)
+        except telegram.TelegramFailure as failure:
+            self._publish("telegram_notice", text=failure.sentence if not failure.retry else
+                          "o Telegram não respondeu; esta conversa chega lá quando ele voltar")
 
     def _publish(self, type_: str, **fields: Any) -> None:
         self.host.publish(self.id, type_, **fields)
@@ -1174,8 +1342,9 @@ class ConversationSession:
         record = self.host.store.get(self.id) or {}
         key = self._key(record)
         engine = self._kind or "claude"
-        self._safely(lambda: self.host.transcripts.append_assistant(key, record.get("sessionId"), text, "app",
-                                                                    engine, self._model))
+        self._reply_at = None
+        self._safely(lambda: setattr(self, "_reply_at", self.host.transcripts.append_assistant(
+            key, record.get("sessionId"), text, "app", engine, self._model)))
         self._set_record(lastPreview=preview_line(text), lastFrom="agent")
 
     def _safely(self, write) -> None:

@@ -3,8 +3,13 @@ import type {
   ConversationSummary,
   EngineId,
   EngineOverview,
+  FileInfo,
+  Persona,
+  Readiness,
   SidecarInfo,
   StageResult,
+  TelegramView,
+  TopicTranscript,
   UsageWindows,
 } from "./types";
 
@@ -68,9 +73,10 @@ export function createClient(info: SidecarInfo, fetchImpl: typeof fetch = (...a)
     return (await res.json()) as StageResult;
   }
 
+  /** A photo from anywhere on this PC that the bot's deny list lets out, as the bytes the chat draws. */
   async function attachmentImage(path: string): Promise<Blob> {
-    const res = await fetchImpl(`${baseUrl(info)}/attachments/file?path=${enc(path)}`, { headers: auth });
-    if (!res.ok) throw new ApiError(res.status, `GET /attachments/file -> ${res.status}`);
+    const res = await fetchImpl(`${baseUrl(info)}/files/image?path=${enc(path)}`, { headers: auth });
+    if (!res.ok) throw new ApiError(res.status, `GET /files/image -> ${res.status}`);
     return res.blob();
   }
 
@@ -101,6 +107,19 @@ export function createClient(info: SidecarInfo, fetchImpl: typeof fetch = (...a)
     engines: () => call<EngineOverview>("GET", "/engines"),
     setEngine: (engine: EngineId) => call<{ active: EngineId }>("PUT", "/engines/active", { engine }),
     usage: () => call<UsageWindows>("GET", "/usage"),
+    persona: () => call<Persona>("GET", "/persona"),
+    fileInfo: (path: string, reply = false) => call<FileInfo>("GET", `/files/info?path=${enc(path)}${reply ? "&scope=reply" : ""}`),
+    readiness: (recheck = false) => call<Readiness>("GET", `/readiness${recheck ? "?recheck=1" : ""}`),
+    telegram: (fresh = false) => call<TelegramView>("GET", `/telegram${fresh ? "?fresh=1" : ""}`),
+    shareToTelegram: (conversationId: string) =>
+      call<{ thread: number }>("POST", "/telegram/share", { conversation_id: conversationId }),
+    setPhone: (conversationId: string, away: boolean) =>
+      call<{ away: boolean }>("POST", "/telegram/phone", { conversation_id: conversationId, away }),
+    closeTopic: (thread: number) => call<void>("POST", "/telegram/close", { thread }),
+    setTopicOrder: (order: number[]) => call<{ order: number[] }>("PUT", "/telegram/order", { order }),
+    topicTranscript: (thread: number, since?: number) =>
+      call<TopicTranscript>("GET", `/telegram/topics/${thread}${since === undefined ? "" : `?since=${since}`}`),
+    adoptTopic: async (thread: number) => (await call<{ id: string }>("POST", `/telegram/topics/${thread}/adopt`)).id,
     pins: async () => (await call<{ pins: string[] }>("GET", "/api/settings/pins")).pins,
     setPins: async (pins: string[]) => (await call<{ pins: string[] }>("PUT", "/api/settings/pins", { pins })).pins,
   };
