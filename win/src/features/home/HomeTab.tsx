@@ -46,7 +46,7 @@ export function HomeTab() {
   const name = persona?.name || "Wisp";
   const blocked = chat.readiness?.blocks === true ? chat.readiness : null;
 
-  const visible = useMemo(() => order.filter((id) => id !== "alerts" || alerts.configured), [order, alerts.configured]);
+  const visible = useMemo(() => order.filter((id) => id !== "alerts" || alerts.configured !== false), [order, alerts.configured]);
   const save = useCallback(
     (next: TileId[]) => {
       setOrder(next);
@@ -244,10 +244,10 @@ function LimitBar({ row }: { row: LimitRow }) {
   );
 }
 
-/** The urgent lines of Tarefas (the Mac's TasksModel.urgent): the tile exists only when the profile has a tasks file. */
+/** The urgent lines of Tarefas (the Mac's TasksModel.urgent): the tile shows a skeleton until Tarefas answers and goes away when the profile has no tasks file. */
 function useAlerts(): AlertsState {
   const api = useRichApi("tasks");
-  const [state, setState] = useState<AlertsState>({ configured: false, urgent: null, failed: null });
+  const [state, setState] = useState<AlertsState>({ configured: null, urgent: null, failed: null });
   const load = useCallback(async () => {
     try {
       const list = await api.get<{ configured: boolean; groups: { items: TaskItem[] }[] }>("/list");
@@ -255,6 +255,7 @@ function useAlerts(): AlertsState {
     } catch (error) {
       // An unreadable file still means the profile has tasks; any other failure keeps the last answer.
       if (error instanceof FeatureError && error.status === 500) setState({ configured: true, urgent: null, failed: "Não consegui ler o arquivo de tarefas" });
+      else setState((last) => (last.configured === null ? { configured: true, urgent: null, failed: "Não consegui ler as tarefas" } : last));
     }
   }, [api]);
   useEffect(() => {

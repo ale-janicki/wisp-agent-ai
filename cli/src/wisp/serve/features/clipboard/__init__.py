@@ -131,6 +131,8 @@ async def get_thumbnail(request: Request) -> Response:
     from .store import thumbnail_name
     service = _hook(request)
     item = service.find(request.path_params["id"])
+    if item and item.image:
+        await asyncio.to_thread(service.slim_thumbnail, item)
     path = service.store.path_of(thumbnail_name(item.image)) if item and item.image else None
     if path is None or not path.exists():
         return JSONResponse({"error": "not found"}, status_code=404)

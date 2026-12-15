@@ -11,5 +11,5 @@ export type Usage = {
   tokens: { today: number; week: number } | null;
 };
 
-/** The Notificações tile's source: `configured` is whether the profile has a tasks file; `urgent` is null while loading. */
-export type AlertsState = { configured: boolean; urgent: TaskItem[] | null; failed: string | null };
+/** The Notificações tile's source: `configured` is whether the profile has a tasks file (null until Tarefas answers); `urgent` is null while loading. */
+export type AlertsState = { configured: boolean | null; urgent: TaskItem[] | null; failed: string | null };

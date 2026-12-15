@@ -1,4 +1,8 @@
+import asyncio
+import os
+import queue
 import struct
+import threading
 import zlib
 
 import pytest
@@ -6,6 +10,7 @@ import pytest
 from serve_tab_helpers import client, host_of
 from wisp.serve.features import clipboard as clipboard_tab
 from wisp.serve.features.clipboard import images
+from wisp.serve.features.clipboard import service as service_module
 from wisp.serve.features.clipboard.service import Clipboard, ClipboardBusy
 from wisp.serve.features.clipboard.store import (CAPACITY, ClipboardStore, ClipItem, History, REFERENCE_EPOCH, fingerprint,
                                                  kind_of, should_capture)
@@ -393,3 +398,303 @@ def test_the_app_calls_every_feature_startup_and_stops_it_on_shutdown(monkeypatc
     with client():
         assert calls == ["up"]
     assert calls == ["up", "down"]
+
+
+windows_only = pytest.mark.skipif(__import__("sys").platform != "win32", reason="the system image decoder is Windows-only")
+
+
+@windows_only
+def test_the_system_decoder_makes_a_real_thumbnail_far_smaller_than_the_image():
+    big = images.encode(dib(1200, 600, (10, 200, 30)))[0]
+    thumb = images.png_thumbnail(big)
+    assert png_size(thumb) == (160, 80) and len(thumb) < len(big) / 10
+
+
+def test_a_png_source_keeps_its_own_bytes_at_capture_and_never_decodes_there(monkeypatch):
+    big = images.encode(dib(400, 400))[0]
+    monkeypatch.setattr(images, "_decoder", None)  # any decode attempt on this path would blow up
+    assert images.encode(big) == (big, big)
+
+
+def test_a_header_promising_a_huge_picture_is_refused_before_any_decoding(monkeypatch):
+    class Boom:
+        def run(self, *args):
+            raise AssertionError("decoded")
+
+    monkeypatch.setattr(images, "_decoder", Boom())
+    header = images.encode_png(1, 1, [b""])
+    huge = header[:16] + struct.pack(">II", 60000, 60000) + header[24:]
+    assert images.png_size(huge) == (60000, 60000) and images.png_thumbnail(huge) is None
+
+
+def test_a_decoder_failure_is_logged_and_leaves_no_thumbnail(monkeypatch, caplog):
+    class Failing:
+        def run(self, *args):
+            raise RuntimeError("codec")
+
+    monkeypatch.setattr(images, "_decoder", Failing())
+    big = images.encode(dib(400, 400))[0]
+    with caplog.at_level("WARNING"):
+        assert images.png_thumbnail(big) is None
+    assert "could not make a thumbnail" in caplog.text
+
+
+def test_png_size_reads_the_header_only_and_refuses_anything_else():
+    assert images.png_size(images.encode_png(3, 2, [b"\0" * 9] * 2)) == (3, 2)
+    assert images.png_size(b"") is None and images.png_size(b"\x89PNG\r\n\x1a\n" + b"\0" * 20) is None
+    assert images.png_thumbnail(b"not a png") is None
+
+
+WAIT = 10  # seconds a test waits on an Event before declaring a hang; never part of the logic under test
+BIG = images.encode(dib(400, 400))[0]
+SMALL = images.encode(dib(400, 400))[1]
+
+
+def legacy_item(board, name="A1"):
+    """An image saved before real thumbnails existed: its thumbnail is the full-size PNG."""
+    stored = board.store.write_image(BIG, BIG, name)
+    saved = ClipItem.new("image", None, stored, fingerprint(name.encode()), 2_000_000.0, name)
+    board._add(saved)
+    return saved
+
+
+def thumb_path(board, saved):
+    return board.store.directory / saved.image.replace(".png", "-thumb.png")
+
+
+def leftovers(board):
+    return [n.name for n in board.store.directory.iterdir() if n.name.endswith(".tmp")]
+
+
+class DecodeGate:
+    """A fake images.png_thumbnail that counts calls and holds each one until released."""
+
+    def __init__(self, result=SMALL):
+        self.result, self.calls, self.entered, self.release = result, 0, threading.Event(), threading.Event()
+        self.threads = []
+
+    def __call__(self, raw, limit=160):
+        self.calls += 1
+        self.threads.append(threading.current_thread().name)
+        self.entered.set()
+        assert self.release.wait(WAIT)
+        return self.result
+
+
+def test_replace_thumbnail_swaps_the_file_atomically_and_leaves_no_temp_file(tmp_path):
+    board = make(tmp_path)
+    saved = legacy_item(board)
+    assert board.store.replace_thumbnail(saved.image, SMALL, len(BIG)) is True
+    assert thumb_path(board, saved).read_bytes() == SMALL and leftovers(board) == []
+    assert (board.store.directory / saved.image).read_bytes() == BIG
+
+
+def test_replace_thumbnail_refuses_when_the_thumbnail_is_gone(tmp_path):
+    board = make(tmp_path)
+    saved = legacy_item(board)
+    thumb_path(board, saved).unlink()
+    assert board.store.replace_thumbnail(saved.image, SMALL, len(BIG)) is False
+    assert not thumb_path(board, saved).exists() and leftovers(board) == []
+
+
+def test_replace_thumbnail_refuses_when_the_thumbnail_size_changed(tmp_path):
+    board = make(tmp_path)
+    saved = legacy_item(board)
+    assert board.store.replace_thumbnail(saved.image, SMALL, len(BIG) + 1) is False
+    assert thumb_path(board, saved).read_bytes() == BIG and leftovers(board) == []
+
+
+def test_replace_thumbnail_removes_its_temp_file_when_the_swap_fails(tmp_path, monkeypatch):
+    board = make(tmp_path)
+    saved = legacy_item(board)
+
+    def broken(*args):
+        raise OSError("disk")
+
+    monkeypatch.setattr(os, "replace", broken)
+    with pytest.raises(OSError):
+        board.store.replace_thumbnail(saved.image, SMALL, len(BIG))
+    assert thumb_path(board, saved).read_bytes() == BIG and leftovers(board) == []
+
+
+def test_two_concurrent_slims_of_one_id_decode_once_and_a_reader_never_sees_a_partial_png(tmp_path, monkeypatch):
+    board = make(tmp_path)
+    saved = legacy_item(board)
+    gate = DecodeGate()
+    monkeypatch.setattr(images, "png_thumbnail", gate)
+    path, seen, stop = thumb_path(board, saved), [], threading.Event()
+
+    def poll():
+        while not stop.is_set():
+            try:
+                seen.append(path.read_bytes())
+            except OSError:
+                continue
+
+    first = threading.Thread(target=board.slim_thumbnail, args=(saved,))
+    second = threading.Thread(target=board.slim_thumbnail, args=(saved,))
+    reader = threading.Thread(target=poll)
+    first.start()
+    assert gate.entered.wait(WAIT)
+    reader.start()
+    second.start()
+    gate.release.set()
+    first.join(WAIT)
+    second.join(WAIT)
+    stop.set()
+    reader.join(WAIT)
+    assert gate.calls == 1 and path.read_bytes() == SMALL and seen
+    assert all(data in (BIG, SMALL) for data in seen) and leftovers(board) == []
+
+
+def test_an_item_deleted_mid_decode_leaves_no_thumbnail_and_no_temp_file(tmp_path, monkeypatch):
+    board = make(tmp_path)
+    saved = legacy_item(board)
+    gate = DecodeGate()
+    monkeypatch.setattr(images, "png_thumbnail", gate)
+    worker = threading.Thread(target=board.slim_thumbnail, args=(saved,))
+    worker.start()
+    assert gate.entered.wait(WAIT)
+    assert board.remove(saved.id)
+    gate.release.set()
+    worker.join(WAIT)
+    assert not worker.is_alive() and gate.calls == 1
+    assert not thumb_path(board, saved).exists() and not (board.store.directory / saved.image).exists()
+    assert leftovers(board) == []
+
+
+def test_capture_never_decodes_and_the_worker_thread_makes_the_real_thumbnail(tmp_path, monkeypatch):
+    source = FakeSource()
+    board = make(tmp_path, source)
+    gate, swapped = DecodeGate(), threading.Event()
+    monkeypatch.setattr(images, "png_thumbnail", gate)
+    replace = board.store.replace_thumbnail
+    monkeypatch.setattr(board.store, "replace_thumbnail", lambda *args: (replace(*args), swapped.set())[0])
+    source.copy(image=BIG, types=["CF_DIB"])
+    assert board.tick() is True  # returns while the decode is still held: capture does not wait for it
+    assert gate.entered.wait(WAIT) and not gate.release.is_set()
+    saved = board.items()[0]
+    assert thumb_path(board, saved).read_bytes() == BIG
+    gate.release.set()
+    assert swapped.wait(WAIT) and thumb_path(board, saved).read_bytes() == SMALL
+    assert gate.threads == ["wisp-clipboard-thumbs"]
+
+
+class GatedQueue(queue.Queue):
+    """Its second get() times out only when the test says so, after the test has had its chance to enqueue."""
+
+    def __init__(self):
+        super().__init__()
+        self.gets, self.timing_out, self.proceed = 0, threading.Event(), threading.Event()
+
+    def get(self, block=True, timeout=None):
+        self.gets += 1
+        if self.gets == 2:
+            self.timing_out.set()
+            assert self.proceed.wait(WAIT)
+            raise queue.Empty
+        return super().get(block, timeout)
+
+
+def test_the_slim_worker_starts_on_the_first_job_and_exits_when_idle(tmp_path, monkeypatch):
+    board = make(tmp_path)
+    monkeypatch.setattr(service_module, "SLIM_IDLE_SECONDS", 0.05)
+    done = []
+    monkeypatch.setattr(board, "slim_thumbnail", lambda job: done.append((job.id, threading.current_thread().name)))
+    assert board._slim_worker is None
+    board._slim_later(legacy_item(board, "B1"))
+    worker = board._slim_worker
+    assert worker is not None and worker.name == "wisp-clipboard-thumbs"
+    worker.join(WAIT)
+    assert not worker.is_alive() and board._slim_worker is None and done == [("B1", "wisp-clipboard-thumbs")]
+    board._slim_later(legacy_item(board, "B2"))
+    second = board._slim_worker
+    assert second is not worker
+    second.join(WAIT)
+    assert [d[0] for d in done] == ["B1", "B2"] and board._slim_worker is None
+
+
+def test_a_job_enqueued_exactly_as_the_worker_times_out_is_still_processed(tmp_path, monkeypatch):
+    board = make(tmp_path)
+    board._slim_jobs = GatedQueue()
+    monkeypatch.setattr(service_module, "SLIM_IDLE_SECONDS", 0.05)
+    done = {"B1": threading.Event(), "B2": threading.Event()}
+    names = []
+    monkeypatch.setattr(board, "slim_thumbnail", lambda job: (names.append(threading.current_thread()), done[job.id].set()))
+    board._slim_later(legacy_item(board, "B1"))
+    worker = board._slim_worker
+    assert done["B1"].wait(WAIT) and board._slim_jobs.timing_out.wait(WAIT)  # the worker is inside its timing-out get()
+    board._slim_later(legacy_item(board, "B2"))
+    board._slim_jobs.proceed.set()
+    assert done["B2"].wait(WAIT)
+    assert names == [worker, worker] and board._slim_worker is worker
+    worker.join(WAIT)
+    assert board._slim_worker is None
+
+
+def test_a_legacy_full_size_thumbnail_is_shrunk_once(tmp_path, monkeypatch):
+    board = make(tmp_path)
+    saved = legacy_item(board)
+    gate = DecodeGate()
+    gate.release.set()
+    monkeypatch.setattr(images, "png_thumbnail", gate)
+    board.slim_thumbnail(saved)
+    board.slim_thumbnail(saved)
+    assert gate.calls == 1 and png_size(thumb_path(board, saved).read_bytes()) == (160, 160)
+    assert len(thumb_path(board, saved).read_bytes()) < len(BIG) and leftovers(board) == []
+
+
+def test_a_failed_decode_keeps_the_full_thumbnail_and_is_not_retried(tmp_path, monkeypatch):
+    board = make(tmp_path)
+    saved = legacy_item(board)
+    gate = DecodeGate(result=None)
+    gate.release.set()
+    monkeypatch.setattr(images, "png_thumbnail", gate)
+    board.slim_thumbnail(saved)
+    board.slim_thumbnail(saved)
+    assert gate.calls == 1 and thumb_path(board, saved).read_bytes() == BIG
+
+
+def test_the_slimmed_ids_are_bounded(tmp_path, monkeypatch):
+    board = make(tmp_path)
+    monkeypatch.setattr(service_module, "SLIMMED_REMEMBERED", 3)
+    for n in range(10):
+        board._remember_slimmed(f"X{n}")
+    assert list(board._slimmed) == ["X7", "X8", "X9"]
+
+
+def test_a_decoder_timeout_cancels_the_coroutine():
+    loop, started, cancelled = images._DecoderLoop(), threading.Event(), threading.Event()
+
+    async def hang():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    with pytest.raises(TimeoutError):
+        loop.run(hang, 0.2)
+    assert started.is_set() and cancelled.wait(WAIT)
+
+
+def test_decodes_that_ignore_cancellation_get_a_fresh_decoder_thread():
+    loop, release = images._DecoderLoop(), threading.Event()
+
+    async def stubborn():
+        release.wait(WAIT)  # holds the decoder thread: cancellation cannot land
+
+    async def fine():
+        return "ok"
+
+    try:
+        assert loop.run(fine, WAIT) == "ok"
+        old = loop._loop
+        for _ in range(images._DecoderLoop.MAX_STUCK + 1):
+            with pytest.raises(TimeoutError):
+                loop.run(stubborn, 0.1)
+        assert loop._loop is None
+        assert loop.run(fine, WAIT) == "ok" and loop._loop is not old
+    finally:
+        release.set()
