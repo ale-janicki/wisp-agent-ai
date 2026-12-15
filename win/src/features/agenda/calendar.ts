@@ -20,8 +20,9 @@ const localDay = (iso: string) => {
 };
 
 export function parseEvent(e: ApiEvent): CalEvent {
-  if (e.all_day) return { ...e, start: localDay(e.start), end: addDays(localDay(e.end), 1) };
-  return { ...e, start: new Date(e.start), end: new Date(e.end) };
+  const base = { ...e, attendees: e.attendees ?? [] };
+  if (e.all_day) return { ...base, start: localDay(e.start), end: addDays(localDay(e.end), 1) };
+  return { ...base, start: new Date(e.start), end: new Date(e.end) };
 }
 
 export const lastDay = (e: CalEvent) => startOfDay(e.end > e.start ? new Date(e.end.getTime() - 1) : e.start);
@@ -100,8 +101,12 @@ export function monthWeeks(anchor: Date): Date[][] {
   return weeks;
 }
 
+/** How far the list mode reads ahead of its first day before the user scrolls for more. */
+export const SCHEDULE_DAYS = 45;
+
 export function rangeFor(mode: ViewMode, anchor: Date): { start: Date; end: Date } {
   if (mode === "day") return { start: startOfDay(anchor), end: addDays(startOfDay(anchor), 1) };
+  if (mode === "schedule") return { start: startOfDay(anchor), end: addDays(startOfDay(anchor), SCHEDULE_DAYS) };
   if (mode === "week") return { start: weekStart(anchor), end: addDays(weekStart(anchor), 7) };
   const weeks = monthWeeks(anchor);
   return { start: weeks[0]![0]!, end: addDays(weeks.at(-1)!.at(-1)!, 1) };
@@ -116,7 +121,7 @@ export function titleFor(mode: ViewMode, anchor: Date): string {
 
 export function step(mode: ViewMode, anchor: Date, direction: 1 | -1): Date {
   if (mode === "day") return addDays(anchor, direction);
-  if (mode === "week") return addDays(anchor, 7 * direction);
+  if (mode === "week" || mode === "schedule") return addDays(anchor, 7 * direction);
   return new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
 }
 
@@ -134,9 +139,23 @@ export function whenLabel(e: CalEvent): string {
 
 export const msUntil = (a: Date, b: Date) => (b.getTime() - a.getTime()) / DAY_MS;
 
-export type AgendaKey = { type: "step"; direction: 1 | -1 } | { type: "today" } | { type: "mode"; mode: ViewMode } | { type: "new" };
+export const DEFAULT_COLOR = "#60A5FA";
 
-/** The same keys as CalendarModel.handleKey on macOS: arrows and J/K step, T is today, D/W/M the view, N a new event. */
+/** An invitation the user has not answered yet: drawn translucent with stripes until they do. */
+export const awaitingReply = (e: Pick<ApiEvent, "attendees" | "my_status">): boolean =>
+  e.attendees.some((a) => a.me && !a.organizer && a.status === "needsAction");
+
+export const isWritable = (e: { writable?: boolean }): boolean => e.writable !== false;
+
+export function matches(e: CalEvent, query: string): boolean {
+  const fold = (t: string) => t.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  const needle = fold(query.trim());
+  return needle.length >= 2 && fold([e.title, e.location ?? "", e.notes ?? ""].join("\n")).includes(needle);
+}
+
+export type AgendaKey = { type: "step"; direction: 1 | -1 } | { type: "today" } | { type: "mode"; mode: ViewMode } | { type: "new" } | { type: "search" };
+
+/** The same keys as CalendarModel.handleKey on macOS: arrows and J/K step, T is today, D/W/M/A the view, / search, N a new event. */
 export function agendaKey(key: string): AgendaKey | null {
   switch (key) {
     case "ArrowLeft":
@@ -159,6 +178,10 @@ export function agendaKey(key: string): AgendaKey | null {
       return { type: "mode", mode: "week" };
     case "m":
       return { type: "mode", mode: "month" };
+    case "a":
+      return { type: "mode", mode: "schedule" };
+    case "/":
+      return { type: "search" };
     case "n":
       return { type: "new" };
     default:

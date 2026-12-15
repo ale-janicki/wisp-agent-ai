@@ -19,9 +19,11 @@ const startOf = (e: ApiEvent) => new Date(e.start).getTime();
 const endOf = (e: ApiEvent) => new Date(e.end).getTime();
 
 /** Up to two alerts per timed, not declined event that has a link: an early one and a near-start one (the Mac's MeetingLinks.alerts). */
-export function alertsFor(events: ApiEvent[], now: number): MeetingAlert[] {
-  const lead = LEAD_MINUTES * MINUTE;
-  const early = EARLY_MINUTES * MINUTE;
+export type AlertTimes = { leadMinutes: number; earlyMinutes: number };
+
+export function alertsFor(events: ApiEvent[], now: number, times: AlertTimes = { leadMinutes: LEAD_MINUTES, earlyMinutes: EARLY_MINUTES }): MeetingAlert[] {
+  const lead = times.leadMinutes * MINUTE;
+  const early = times.earlyMinutes * MINUTE;
   const alerts: MeetingAlert[] = [];
   for (const e of events) {
     const startAt = startOf(e);
@@ -45,12 +47,12 @@ export function due(alerts: MeetingAlert[], posted: ReadonlySet<string>, now: nu
     .sort((a, b) => a.fireAt - b.fireAt || a.id.localeCompare(b.id));
 }
 
-export function noticeFor(alert: MeetingAlert, now: number): Notice {
+export function noticeFor(alert: MeetingAlert, now: number, hideTitle = false): Notice {
   const minutes = Math.max(0, Math.round((alert.startAt - now) / MINUTE));
   return {
     sourceId: `meeting:${alert.id}`,
     kind: "meeting",
-    title: alert.title,
+    title: hideTitle ? "Reunião" : alert.title,
     preview: minutes === 0 ? "Começando agora" : `Começa em ${minutes} min`,
     time: now,
     target: { type: "event", id: alert.key },
@@ -75,12 +77,12 @@ export function countdown(start: number, end: number, now: number): string {
 export type NextMeeting = { label: string; url: string | null };
 
 /** The tray's line for the next timed, not declined meeting within 12 hours (the Mac's menu bar item). */
-export function nextMeeting(events: ApiEvent[], now: number): NextMeeting | null {
+export function nextMeeting(events: ApiEvent[], now: number, hideTitle = false): NextMeeting | null {
   const next = events
     .filter((e) => !e.all_day && !e.declined && !e.cancelled && endOf(e) > now && startOf(e) - now < MENU_HORIZON_MS)
     .sort((a, b) => startOf(a) - startOf(b))[0];
   if (!next) return null;
-  const title = next.title || "Reunião";
+  const title = hideTitle ? "Reunião" : next.title || "Reunião";
   const clipped = title.length > MENU_TITLE_LIMIT ? `${title.slice(0, MENU_TITLE_LIMIT - 1)}…` : title;
   return { label: `${clipped} · ${countdown(startOf(next), endOf(next), now)}`, url: next.meeting?.url ?? null };
 }

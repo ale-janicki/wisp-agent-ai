@@ -3,6 +3,7 @@ import { createFeatureApi } from "./api/feature";
 import type { ServerEvent, TelegramView } from "./api/types";
 import { NoticeCard } from "./components/NoticeCard";
 import { Pill, type PillTone } from "./components/Pill";
+import { requestReveal } from "./features/agenda/reveal";
 import type { Choice } from "./features/agenda/types";
 import { SECTION_KEY } from "./features/settings/SettingsTab";
 import { noticeFor, type Notice, type NoticeTarget, type Tone } from "./notices";
@@ -175,7 +176,10 @@ export function App({ deps }: { deps?: ChatDeps }) {
       else if (target.type === "update") {
         store(SECTION_KEY, "about");
         goTo("settings");
-      } else goTo("agenda");
+      } else {
+        if (target.type === "event") requestReveal(target.id);
+        goTo("agenda");
+      }
       if (modeRef.current === "pill") show("panel", false);
     },
     [goTo, show],

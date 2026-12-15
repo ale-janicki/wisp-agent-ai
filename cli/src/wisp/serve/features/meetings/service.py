@@ -139,6 +139,37 @@ class _Job:
     fraction: float | None = None
 
 
+def _text(value, limit: int = 4000) -> str:
+    return value.strip()[:limit] if isinstance(value, str) else ""
+
+
+def _person(value) -> dict | None:
+    if not isinstance(value, dict):
+        return None
+    name, email = _text(value.get("name"), 200), _text(value.get("email"), 200)
+    return {"name": name, "email": email or None} if name or email else None
+
+
+def event_info(event: dict | None) -> dict | None:
+    """The agenda event a recording is linked to, in the shape `wisp reuniao brain` reads from meta.event."""
+    if not isinstance(event, dict) or not _text(event.get("title"), 300):
+        return None
+    people = [p for p in map(_person, event.get("attendees") if isinstance(event.get("attendees"), list) else []) if p]
+    info = {"title": _text(event.get("title"), 300), "attendees": people}
+    for key, limit in (("calendar", 200), ("notes", 4000), ("url", 1000)):
+        if _text(event.get(key), limit):
+            info[key] = _text(event.get(key), limit)
+    organizer = _person(event.get("organizer"))
+    if organizer:
+        info["organizer"] = organizer
+    return info
+
+
+def copilot_event(info: dict, raw: dict) -> dict:
+    return {"title": info["title"], "start": _text(raw.get("start"), 40),
+            "attendees": [p["name"] or p["email"] for p in info["attendees"]], "notes": info.get("notes", "")}
+
+
 class MeetingsService:
     def __init__(self, host, env: Env):
         self._host = host
@@ -311,7 +342,8 @@ class MeetingsService:
         self._publish_state()
         return self.state()
 
-    def start(self, sources: str | None = None) -> dict:
+    def start(self, sources: str | None = None, event: dict | None = None) -> dict:
+        info = event_info(event)
         with self._lock:
             if self._phase != "idle":
                 raise Conflict("já tem uma gravação em andamento")
@@ -326,6 +358,8 @@ class MeetingsService:
             values = self._values()
             self._picker = LanguagePicker(values["language"])
             self._reset_copilot(keep_prep=True)
+            if info is not None:
+                self._context_event = copilot_event(info, event)
             live_ready = self.env.store.is_installed(LIVE_MODEL)
             self._store = TranscriptStore(self.env.now(), LIVE_ENGINE_NAME, values["language"])
             self._live = None
@@ -340,6 +374,8 @@ class MeetingsService:
                 limit_seconds=settings.limit_seconds(values), clock=self.env.clock, now=self.env.now, live=self._live,
                 on_event=self._on_recorder_event, **({"free_bytes": self.env.free_bytes} if self.env.free_bytes else {}))
             folder = rec.start()
+            if info is not None:
+                recordings.update_meta(folder, lambda m: m.update(event=info, title=info["title"]))
             self._store.attach(folder)
             self._recorder = rec
         except Exception as problem:

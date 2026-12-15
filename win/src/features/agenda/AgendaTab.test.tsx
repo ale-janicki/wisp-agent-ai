@@ -31,6 +31,11 @@ const event = (over: Partial<ApiEvent> = {}): ApiEvent => ({
   ...over,
 });
 
+const CALENDARS = [
+  { id: "google|eu@exemplo.com|primary", title: "Pessoal", account: "eu@exemplo.com", provider: "google", color: "#4285f4", writable: true, primary: true, visible: true },
+  { id: "google|eu@exemplo.com|feriados", title: "Feriados", account: "eu@exemplo.com", provider: "google", color: "#0b8043", writable: false, primary: false, visible: true },
+];
+
 type Setup = { status?: Status; events?: ApiEvent[]; extra?: (c: Seen) => unknown };
 
 function mount(setup: Setup = {}) {
@@ -41,7 +46,11 @@ function mount(setup: Setup = {}) {
     const key = `${c.method} ${c.path}`;
     if (key === "GET /api/agenda/status") return state.status;
     if (key === "GET /api/agenda/events") return { items: state.events };
-    if (c.method === "POST" || c.method === "PUT" || c.method === "DELETE") return { ok: true };
+    if (key === "GET /api/agenda/calendars") return { items: CALENDARS };
+    if (key === "GET /api/agenda/reminders") return { access: "granted", items: [] };
+    if (key === "POST /api/agenda/events") return event({ id: "novo" });
+    if (key === "POST /api/agenda/events/ev1/rsvp") return event({ my_status: "tentative" });
+    if (c.method === "POST" || c.method === "PUT" || c.method === "DELETE" || c.method === "PATCH") return { ok: true };
     return undefined;
   });
   const view = mountInShell(<AgendaTab now={() => NOW} />, { fetchImpl: impl });
@@ -150,12 +159,12 @@ describe("Agenda: event detail and RSVP", () => {
 
   it("shows when, where, who and the notes", async () => {
     const { panel } = await open();
-    expect(within(panel).getByRole("heading", { name: "Alinhamento" })).toBeInTheDocument();
+    expect(within(panel).getByLabelText("Título")).toHaveValue("Alinhamento");
     expect(within(panel).getByText("qui., 3 de dez. · 10:00–11:00")).toBeInTheDocument();
-    expect(within(panel).getByText("Sala 3")).toBeInTheDocument();
-    expect(within(panel).getByText("Pauta da semana")).toBeInTheDocument();
+    expect(within(panel).getByLabelText("Local")).toHaveValue("Sala 3");
+    expect(within(panel).getByLabelText("Notas")).toHaveValue("Pauta da semana");
     expect(within(panel).getByText("Convidados")).toBeInTheDocument();
-    expect(within(panel).getByText("Chefe")).toBeInTheDocument();
+    expect(within(panel).getByText(/Chefe \(organizador\)/)).toBeInTheDocument();
     await userEvent.click(within(panel).getByRole("button", { name: "Fechar" }));
     expect(screen.queryByRole("complementary", { name: "Evento" })).not.toBeInTheDocument();
   });
@@ -168,7 +177,7 @@ describe("Agenda: event detail and RSVP", () => {
 
   it("answers an invitation with Sim, Talvez or Não and reloads", async () => {
     const { panel, seen, fetched } = await open();
-    expect(within(panel).getByText("Vai?")).toBeInTheDocument();
+    expect(within(panel).getByText("Vai participar?")).toBeInTheDocument();
     const before = fetched().length;
     await userEvent.click(within(panel).getByRole("radio", { name: "Talvez" }));
     await waitFor(() => expect(seen).toContainEqual({ method: "POST", path: "/api/agenda/events/ev1/rsvp", query: "", body: { choice: "tentative" } }));
@@ -177,13 +186,14 @@ describe("Agenda: event detail and RSVP", () => {
 
   it("shows the Mac's sentence when Google refuses the answer", async () => {
     const { panel } = await open({ extra: (c) => (c.path.endsWith("/rsvp") ? failure(409, "Esta conta do Google não está entre os convidados do evento.") : undefined) });
-    await userEvent.click(within(panel).getByRole("radio", { name: "Sim" }));
+    await userEvent.click(within(panel).getByRole("radio", { name: "Aceitar" }));
     expect(await within(panel).findByRole("alert")).toHaveTextContent("Esta conta do Google não está entre os convidados do evento.");
   });
 
-  it("has no RSVP for an event the user organises", async () => {
+  it("disables the RSVP, saying why, when the account cannot answer", async () => {
     const { panel } = await open({ events: [event({ can_respond: false, my_status: "accepted" })] });
-    expect(within(panel).queryByText("Vai?")).not.toBeInTheDocument();
+    for (const name of ["Aceitar", "Talvez", "Recusar"]) expect(within(panel).getByRole("radio", { name })).toBeDisabled();
+    expect(within(panel).getByText(/responda pelo Google Agenda/)).toBeInTheDocument();
   });
 
   it("asks before deleting and warns when guests will be told", async () => {
@@ -191,11 +201,11 @@ describe("Agenda: event detail and RSVP", () => {
     await userEvent.click(within(panel).getByRole("button", { name: "Apagar" }));
     expect(screen.getByText("Apagar \"Alinhamento\"?")).toBeInTheDocument();
     expect(screen.getByText(/1 convidado receberá um cancelamento\. Isso não pode ser desfeito/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancelar" }));
     expect(seen.some((c) => c.method === "DELETE")).toBe(false);
     await userEvent.click(within(panel).getByRole("button", { name: "Apagar" }));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Apagar" }));
-    await waitFor(() => expect(seen).toContainEqual({ method: "DELETE", path: "/api/agenda/events/ev1", query: "", body: undefined }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "DELETE", path: "/api/agenda/events/ev1", query: "?scope=thisOnly", body: undefined }));
   });
 });
 
@@ -224,10 +234,10 @@ describe("Agenda: quick create", () => {
         method: "POST",
         path: "/api/agenda/events",
         query: "",
-        body: { title: "Almoço", start: parsed.start, end: parsed.end, all_day: false, location: "Centro" },
+        body: { title: "Almoço", start: parsed.start, end: parsed.end, all_day: false, location: "Centro", calendar_id: CALENDARS[0]!.id },
       }),
     );
-    await waitFor(() => expect(field).toHaveValue(""));
+    await waitFor(() => expect(screen.queryByPlaceholderText(/almoço amanhã/)).not.toBeInTheDocument());
   });
 
   it("creates an all-day event from a date alone, sending dates", async () => {
@@ -237,7 +247,7 @@ describe("Agenda: quick create", () => {
     await userEvent.click(screen.getByRole("button", { name: "Novo evento" }));
     await userEvent.type(screen.getByPlaceholderText(/almoço amanhã/), "20/12{enter}");
     await waitFor(() =>
-      expect(seen).toContainEqual({ method: "POST", path: "/api/agenda/events", query: "", body: { title: "Sem título", start: "2026-12-20", end: "2026-12-20", all_day: true } }),
+      expect(seen).toContainEqual({ method: "POST", path: "/api/agenda/events", query: "", body: { title: "Sem título", start: "2026-12-20", end: "2026-12-20", all_day: true, calendar_id: CALENDARS[0]!.id } }),
     );
   });
 });
@@ -247,11 +257,12 @@ describe("Agenda: side panel", () => {
     const { seen } = mount();
     await screen.findByRole("button", { name: /Alinhamento/ });
     await userEvent.click(screen.getByRole("button", { name: "Calendários, lembretes e fusos" }));
-    const side = screen.getByRole("complementary", { name: "Calendários e lembretes" });
-    expect(within(side).getByText("eu@exemplo.com")).toBeInTheDocument();
+    const side = screen.getByRole("complementary", { name: "Calendários, lembretes e fusos" });
+    expect(await within(side).findByText("eu@exemplo.com")).toBeInTheDocument();
+    expect(within(side).getByRole("checkbox", { name: /Feriados/ })).toBeInTheDocument();
     expect(within(side).getByText("Lembretes de hoje")).toBeInTheDocument();
     expect(within(side).getByText("Nada para hoje")).toBeInTheDocument();
-    await userEvent.click(within(side).getByRole("button", { name: "Desconectar" }));
+    await userEvent.click(within(side).getByRole("button", { name: "Desconectar eu@exemplo.com" }));
     await waitFor(() => expect(seen.some((c) => c.path === "/api/agenda/signout")).toBe(true));
   });
 });

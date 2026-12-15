@@ -45,6 +45,7 @@ export function useRichApi(feature: string) {
       get: <T,>(path: string, query?: Query) => send<T>("GET", path, query),
       post: <T,>(path: string, body?: unknown) => send<T>("POST", path, undefined, body ?? {}),
       put: <T,>(path: string, body?: unknown) => send<T>("PUT", path, undefined, body ?? {}),
+      patch: <T,>(path: string, body?: unknown) => send<T>("PATCH", path, undefined, body ?? {}),
       delete: <T,>(path: string) => send<T>("DELETE", path),
     };
   }, [info, feature, fetchImpl]);

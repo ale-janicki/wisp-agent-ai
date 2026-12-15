@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createFeatureApi } from "./api/feature";
 import type { SidecarInfo } from "./api/types";
-import type { ApiEvent, Status } from "./features/agenda/types";
+import type { ApiEvent, Prefs, Status } from "./features/agenda/types";
 import { setNextMeeting } from "./features/meetings/tray";
 import { INVITE_HORIZON_MS, fresh, loadLedger, noticesFor as inviteNotices, saveLedger } from "./inviteNotices";
 import { alertsFor, due, nextMeeting, noticeFor } from "./meetingNotices";
@@ -25,6 +25,7 @@ export function useMeetingWatch({ info, fetchImpl, post }: Options): void {
     if (!info) return;
     const api = createFeatureApi(info, "agenda", fetchImpl);
     let events: ApiEvent[] = [];
+    let prefs: Pick<Prefs, "meeting_alerts" | "alert_lead_minutes" | "early_alert_minutes" | "menu_bar_next" | "hide_titles_in_alerts"> = { meeting_alerts: true, alert_lead_minutes: 1, early_alert_minutes: 10, menu_bar_next: true, hide_titles_in_alerts: false };
     let loadedAt = Number.NEGATIVE_INFINITY;
     let shownInTray: string | null = null;
     const posted = new Set<string>();
@@ -44,6 +45,7 @@ export function useMeetingWatch({ info, fetchImpl, post }: Options): void {
             end: new Date(now + INVITE_HORIZON_MS).toISOString(),
           });
           events = r.items;
+          prefs = { ...prefs, ...(await api.get<Partial<Prefs>>("/prefs").catch(() => ({}))) };
           read = true;
         }
       } catch {
@@ -53,7 +55,7 @@ export function useMeetingWatch({ info, fetchImpl, post }: Options): void {
     };
 
     const tray = (now: number) => {
-      const next = nextMeeting(events, now);
+      const next = prefs.menu_bar_next ? nextMeeting(events, now, prefs.hide_titles_in_alerts) : null;
       const key = next ? `${next.label}|${next.url ?? ""}` : null;
       if (key === shownInTray) return;
       shownInTray = key;
@@ -69,7 +71,7 @@ export function useMeetingWatch({ info, fetchImpl, post }: Options): void {
         if (!alive) return;
         const at = Date.now();
         tray(at);
-        const alerts = alertsFor(events, at);
+        const alerts = prefs.meeting_alerts ? alertsFor(events, at, { leadMinutes: prefs.alert_lead_minutes, earlyMinutes: prefs.early_alert_minutes }) : [];
         for (const id of [...posted]) if (!alerts.some((a) => a.id === id)) posted.delete(id);
         if (read) {
           const seen = fresh(ledger, events, at);
@@ -79,7 +81,7 @@ export function useMeetingWatch({ info, fetchImpl, post }: Options): void {
         }
         for (const alert of due(alerts, posted, at)) {
           posted.add(alert.id);
-          latest.current.post(noticeFor(alert, at));
+          latest.current.post(noticeFor(alert, at, prefs.hide_titles_in_alerts));
         }
       } finally {
         busy = false;
