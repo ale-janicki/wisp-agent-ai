@@ -109,7 +109,11 @@ routes = [
     Route("/copilot", _guard(lambda s, r, b: s.set_copilot(**{k: v for k, v in b.items() if k in (
         "assist", "lookup", "lookup_others", "nudges")})), methods=["PUT"]),
     Route("/copilot/nudge/dismiss", _guard(lambda s, r, b: s.dismiss_nudge()), methods=["POST"]),
-    Route("/copilot/prep", _guard(lambda s, r, b: s.prepare(_text(b, "title"), _text(b, "description"))), methods=["POST"]),
+    Route("/copilot/prep", _guard(lambda s, r, b: s.prepare(_text(b, "title"), _text(b, "description"),
+                                                              b.get("event") if isinstance(b.get("event"), dict) else None)),
+          methods=["POST"]),
+    Route("/copilot/prep/cancel", _guard(lambda s, r, b: s.cancel_prep()), methods=["POST"]),
+    Route("/permissions/{page}/open", _guard(lambda s, r, b: s.open_settings(r.path_params["page"])), methods=["POST"]),
     Route("/copilot/checklist/{item}", _guard(lambda s, r, b: s.toggle_check(r.path_params["item"], b.get("done") is True)),
           methods=["PUT"]),
 ]

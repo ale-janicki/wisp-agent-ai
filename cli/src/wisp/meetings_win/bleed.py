@@ -20,6 +20,7 @@ class BleedConfig:
     short_segment_frames: int = 80
     short_min_correlation: float = 0.85
     history_seconds: float = 90.0
+    enabled: bool = True
 
     @property
     def max_lag_frames(self) -> int:
@@ -113,6 +114,8 @@ class BleedDetector:
     @staticmethod
     def judge(mic, system_window, config: BleedConfig | None = None) -> bool:
         config = config or BleedConfig()
+        if not config.enabled:
+            return False
         frame = config.frame_samples
         lag_frames = config.max_lag_frames
         mic_frames = len(mic) // frame

@@ -1,5 +1,5 @@
 import type { ModelItem } from "./types";
-import { sizeText } from "./view";
+import { downloadText, sizeText } from "./view";
 import styles from "./Meetings.module.css";
 
 type Props = {
@@ -38,6 +38,7 @@ export function ModelCard({ models, attribution, onDownload, onCancel, onlyMissi
           ) : m.downloading ? (
             <>
               <progress className={styles.progress} value={m.progress ?? 0} max={1} aria-label={`Baixando ${m.label}`} />
+              <span className={styles.rowMeta}>{downloadText(m.progress ?? 0, m.size_bytes)}</span>
               <button type="button" className={styles.ghost} onClick={() => onCancel(m.id)}>
                 Cancelar
               </button>

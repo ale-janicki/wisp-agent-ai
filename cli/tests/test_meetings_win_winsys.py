@@ -41,3 +41,56 @@ def test_away_from_windows_the_system_calls_say_so(tmp_path):
         winsys.dpapi_protect(b"x")
     with pytest.raises(winsys.NotWindows):
         winsys.reveal(tmp_path)
+
+
+class FakeRegistry:
+    """Stands in for winreg: maps a sub key of the microphone consent store to its Value."""
+
+    HKEY_CURRENT_USER = 1
+
+    def __init__(self, values):
+        self.values = values
+
+    def OpenKey(self, root, path):
+        tail = path.split(r"ConsentStore\microphone", 1)[1]
+        if tail not in self.values:
+            raise OSError("no such key")
+        found = self.values[tail]
+
+        class Key:
+            def __enter__(self):
+                return found
+
+            def __exit__(self, *exc):
+                return False
+
+        return Key()
+
+    def QueryValueEx(self, key, name):
+        return (key, 4)
+
+
+@pytest.mark.parametrize("values,expected", [
+    ({"": "Allow", r"\NonPackaged": "Allow"}, True),
+    ({"": "Allow", r"\NonPackaged": "Deny"}, False),
+    ({"": "Deny"}, False),
+    ({r"\NonPackaged": "Allow"}, True),
+    ({}, None),
+])
+def test_the_microphone_privacy_switch_is_read_from_the_consent_store(monkeypatch, values, expected):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winreg", FakeRegistry(values))
+    assert winsys.microphone_allowed() is expected
+
+
+def test_only_known_settings_pages_open_and_other_systems_cannot_read_the_switch(monkeypatch):
+    opened = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(winsys.os, "startfile", opened.append, raising=False)
+    winsys.open_settings("microphone")
+    winsys.open_settings("sound")
+    assert opened == ["ms-settings:privacy-microphone", "ms-settings:sound"]
+    with pytest.raises(ValueError):
+        winsys.open_settings("camera")
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert winsys.microphone_allowed() is None

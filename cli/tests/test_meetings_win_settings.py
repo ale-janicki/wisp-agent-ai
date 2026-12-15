@@ -10,7 +10,7 @@ from wisp.meetings_win.language import (LanguagePicker, POST_CALL_ENGINES, engin
 def test_defaults_match_the_mac(tmp_path):
     got = settings.read(tmp_path / "settings.json")
     assert got == {"webhookEnabled": False, "webhookSigns": False, "limitMinutes": 120, "autoSummary": True,
-                   "language": "pt", "postCallEngine": "whisperLargeV3", "cleanupDays": 0}
+                   "language": "pt", "postCallEngine": "whisperLargeV3", "echoCancel": "automatic", "cleanupDays": 0}
     assert settings.limit_seconds(got) == 7200
 
 
@@ -23,6 +23,29 @@ def test_values_outside_the_choices_fall_back_and_the_limit_is_clamped(tmp_path)
     assert got["autoSummary"] is True and got["cleanupDays"] == 365
     assert settings.limit_seconds(got) == 15 * 60
     assert settings.limit_seconds({"limitMinutes": 9999}) == 720 * 60
+
+
+def test_echo_cancel_keeps_the_mac_key_values_and_reads_its_old_boolean(tmp_path):
+    path = tmp_path / "settings.json"
+    for stored, expected in (("always", "always"), ("never", "never"), (False, "never"), (True, "automatic"), ("loud", "automatic")):
+        path.write_text(json.dumps({"meetings": {"echoCancel": stored}}), encoding="utf-8")
+        assert settings.read(path)["echoCancel"] == expected
+    settings.update(path, {"echoCancel": "never"})
+    assert json.loads(path.read_text("utf-8"))["meetings"]["echoCancel"] == "never"
+    with pytest.raises(ValueError):
+        settings.update(path, {"echoCancel": "sometimes"})
+
+
+def test_echo_cancel_falls_back_to_the_macs_older_cancel_echo_boolean(tmp_path):
+    path = tmp_path / "settings.json"
+    for block, expected in (
+        ({"cancelEcho": False}, "never"),
+        ({"cancelEcho": True}, "automatic"),
+        ({"echoCancel": "always", "cancelEcho": False}, "always"),
+        ({"echoCancel": True, "cancelEcho": False}, "automatic"),
+    ):
+        path.write_text(json.dumps({"meetings": block}), encoding="utf-8")
+        assert settings.read(path)["echoCancel"] == expected
 
 
 def test_a_broken_file_reads_as_defaults(tmp_path):

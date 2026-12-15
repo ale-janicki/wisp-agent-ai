@@ -44,12 +44,16 @@ export function RecorderBar({ state, onStart, onStop, onPause, onResume, onSourc
           <button type="button" className={styles.ghost} onClick={state.paused ? onResume : onPause}>
             {state.paused ? "Retomar" : "Pausar"}
           </button>
-          <span className={styles.timer} aria-label="Tempo de gravação">
+          <span className={`${styles.timer} ${state.paused ? styles.timerPaused : ""}`} aria-label="Tempo de gravação">
             {clock(state.elapsed)}
           </span>
-          <span className={styles.meter} role="meter" aria-label="Nível do áudio" aria-valuemin={0} aria-valuemax={1} aria-valuenow={meterFraction(state.levels)}>
-            <span style={{ width: `${Math.round(meterFraction(state.levels) * 100)}%` }} />
-          </span>
+          {state.paused ? (
+            <span className={styles.pausedLabel}>Pausado</span>
+          ) : (
+            <span className={styles.meter} role="meter" aria-label="Nível do áudio" aria-valuemin={0} aria-valuemax={1} aria-valuenow={meterFraction(state.levels)}>
+              <span style={{ width: `${Math.round(meterFraction(state.levels) * 100)}%` }} />
+            </span>
+          )}
         </>
       )}
     </div>

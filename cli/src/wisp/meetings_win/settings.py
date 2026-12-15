@@ -10,8 +10,10 @@ DEFAULT_LIMIT_MINUTES = 120
 LIMIT_CHOICES = (30, 60, 90, 120, 180, 240)
 MAX_CLEANUP_DAYS = 365
 DEFAULTS = {"webhookEnabled": False, "webhookSigns": False, "limitMinutes": DEFAULT_LIMIT_MINUTES, "autoSummary": True,
-            "language": "pt", "postCallEngine": "whisperLargeV3", "cleanupDays": 0}
+            "language": "pt", "postCallEngine": "whisperLargeV3", "echoCancel": "automatic", "cleanupDays": 0}
 ENGINE_IDS = tuple(e["id"] for e in POST_CALL_ENGINES)
+ECHO_MODES = ({"id": "automatic", "label": "Automático"}, {"id": "always", "label": "Sempre"}, {"id": "never", "label": "Nunca"})
+ECHO_IDS = tuple(e["id"] for e in ECHO_MODES)
 
 
 def _load(path: Path) -> dict:
@@ -30,6 +32,15 @@ def _int(value, default: int) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
+def _echo(value, legacy=None) -> str:
+    if value in ECHO_IDS:
+        return value
+    # The Mac used to store a boolean here, or in the older "cancelEcho" key: on became "automatic", off "never".
+    if not isinstance(value, bool) and isinstance(legacy, bool):
+        value = legacy
+    return "never" if value is False else "automatic"
+
+
 def read(path: Path) -> dict:
     raw = _load(path).get("meetings")
     raw = raw if isinstance(raw, dict) else {}
@@ -42,6 +53,7 @@ def read(path: Path) -> dict:
         "autoSummary": _bool(raw.get("autoSummary"), True),
         "language": language if language in LANGUAGES else "pt",
         "postCallEngine": engine if engine in ENGINE_IDS else "whisperLargeV3",
+        "echoCancel": _echo(raw.get("echoCancel"), raw.get("cancelEcho")),
         "cleanupDays": min(max(_int(raw.get("cleanupDays"), 0), 0), MAX_CLEANUP_DAYS),
     }
 
@@ -58,6 +70,8 @@ def update(path: Path, changes: dict) -> dict:
             raise ValueError("idioma inválido")
         if key == "postCallEngine" and value not in ENGINE_IDS:
             raise ValueError("motor inválido")
+        if key == "echoCancel" and value not in ECHO_IDS:
+            raise ValueError("modo de eco inválido")
         if key == "limitMinutes" and value not in LIMIT_CHOICES:
             raise ValueError("limite inválido")
         if key == "cleanupDays" and (not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= MAX_CLEANUP_DAYS):

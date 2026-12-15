@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 from array import array
 from datetime import datetime, timezone
@@ -568,3 +569,220 @@ def test_a_recording_started_from_an_agenda_event_keeps_its_title_and_participan
     assert saved["attendees"] == [{"name": "Ana", "email": "ana@x.com"}, {"name": "", "email": "bia@x.com"}]
     assert saved["url"] == "https://meet.google.com/abc-defg-hij" and saved["notes"] == "pauta"
     world.client.post("/api/meetings/record/stop")
+
+
+def service_of(world):
+    world.client.get("/api/meetings/state")
+    return world.client.app.app.app.state.meetings
+
+
+def collect(world, seen):
+    seen.extend(drain(world.events))
+    return seen
+
+
+def test_echo_cancel_is_a_mac_setting_that_switches_the_loopback_bleed_suppression(world):
+    got = world.client.get("/api/meetings/settings").json()
+    assert got["values"]["echoCancel"] == "automatic"
+    assert [m["id"] for m in got["echo_modes"]] == ["automatic", "always", "never"]
+    assert [m["label"] for m in got["echo_modes"]] == ["Automático", "Sempre", "Nunca"]
+    world.client.post("/api/meetings/record/start", json={})
+    svc = service_of(world)
+    assert svc._live._bleed.enabled is True
+    world.client.post("/api/meetings/record/stop")
+    world.client.put("/api/meetings/settings", json={"echoCancel": "never"})
+    assert world.client.put("/api/meetings/settings", json={"echoCancel": "maybe"}).status_code == 400
+    raw = json.loads((world.env.data_dir / "settings.json").read_text("utf-8"))
+    assert raw["meetings"]["echoCancel"] == "never"
+    world.client.post("/api/meetings/record/start", json={})
+    assert svc._live._bleed.enabled is False
+    assert svc._pipeline().transcriber.bleed.enabled is False
+    world.client.post("/api/meetings/record/stop")
+
+
+def test_a_blocked_microphone_shows_a_card_with_the_windows_privacy_page(world):
+    opened = []
+    world.env.mic_allowed = lambda: False
+    world.env.open_settings = opened.append
+    cards = world.client.get("/api/meetings/state").json()["cards"]
+    assert [c["id"] for c in cards] == ["mic"] and cards[0]["action"] == "microphone" and cards[0]["neutral"] is False
+    assert cards[0]["title"] == "O Wisp não pode usar o microfone"
+    world.client.put("/api/meetings/record/sources", json={"sources": "system"})
+    assert world.client.get("/api/meetings/state").json()["cards"] == []
+    assert world.client.post("/api/meetings/permissions/microphone/open").status_code == 200
+    assert world.client.post("/api/meetings/permissions/camera/open").status_code == 400
+    assert opened == ["microphone"]
+
+
+def test_an_allowed_or_unreadable_microphone_shows_no_card(world):
+    for answer in (True, None):
+        world.env.mic_allowed = lambda answer=answer: answer
+        svc = service_of(world)
+        svc._mic_probe = None
+        assert world.client.get("/api/meetings/state").json()["cards"] == []
+
+
+def test_a_silent_computer_is_a_neutral_card_not_a_warning_line(world):
+    from wisp.meetings_win.recorder import MESSAGES
+
+    world.client.post("/api/meetings/record/start", json={})
+    svc = service_of(world)
+    svc._recorder.warnings = lambda: [MESSAGES["system_silent"], MESSAGES["mic_stalled"]]
+    state = world.client.get("/api/meetings/state").json()
+    assert state["warnings"] == [MESSAGES["mic_stalled"]]
+    assert [(c["id"], c["neutral"], c["action"]) for c in state["cards"]] == [("system-silence", True, "sound")]
+    world.client.put("/api/meetings/record/sources", json={"sources": "mic"})
+    world.client.post("/api/meetings/record/stop")
+    world.client.put("/api/meetings/record/sources", json={"sources": "mic"})
+    world.client.post("/api/meetings/record/start", json={})
+    svc._recorder.warnings = lambda: [MESSAGES["system_silent"]]
+    assert world.client.get("/api/meetings/state").json()["cards"] == []
+    world.client.post("/api/meetings/record/stop")
+
+
+def test_launch_recovery_tells_the_user_what_it_recovered(tmp_path, monkeypatch):
+    holder = Env(tmp_path)
+    folder = holder.env.wisp_dir / "reunioes" / "2026-04-04_09-00-00"
+    folder.mkdir(parents=True)
+    recordings.write_meta(folder, recordings.new_meta(datetime(2026, 4, 4, 9, 0, tzinfo=timezone.utc)))
+    from wisp.meetings_win.wavfile import StereoWavWriter
+
+    writer = StereoWavWriter(folder / "audio.wav")
+    writer.write(array("f", ([0.0, 0.0] * R) + ([0.1, 0.0] * R)))
+    writer._file.flush()
+    writer._file.close()
+    monkeypatch.setattr(service, "ENV_FACTORY", lambda: holder.env)
+    monkeypatch.setenv("WISP_DATA_DIR", str(tmp_path / "data"))
+    with TestClient(create_app(TOKEN)) as client:
+        client.headers.update(AUTH)
+        client.get("/api/meetings/state")
+        message = wait_for(lambda: client.get("/api/meetings/state").json()["message"])
+        assert message == {"text": "Recuperei 1 gravação interrompida da última vez e vou transcrever.", "tone": "info"}
+        client.app.app.app.state.meetings.close()
+
+
+def test_open_brain_note_hands_the_brain_path_to_the_app_and_reveals_only_a_note_outside_the_brain(world, tmp_path, monkeypatch):
+    from wisp.serve.features import brain as brain_feature
+
+    vault = tmp_path / "vault"
+    (vault / "meetings").mkdir(parents=True)
+    inside = vault / "meetings" / "plano.md"
+    inside.write_text("# Plano\n", encoding="utf-8")
+    outside = tmp_path / "elsewhere.md"
+    outside.write_text("# x\n", encoding="utf-8")
+    monkeypatch.setattr(brain_feature, "configured_root", lambda: vault)
+    a = make_noted_meeting(world, "2026-04-06_10-00-00", brain=inside)
+    b = make_noted_meeting(world, "2026-04-07_10-00-00", brain=outside)
+    assert world.client.post(f"/api/meetings/meetings/{a.name}/open-brain-note").json() == {"path": "meetings/plano.md"}
+    assert world.revealed == []
+    assert world.client.post(f"/api/meetings/meetings/{b.name}/open-brain-note").json() == {"path": None}
+    assert world.revealed == [outside]
+    gone = make_noted_meeting(world, "2026-04-08_10-00-00", brain=tmp_path / "missing.md")
+    assert world.client.post(f"/api/meetings/meetings/{gone.name}/open-brain-note").status_code == 404
+
+
+def test_saving_to_the_brain_says_where_it_went_in_the_mac_words(world):
+    folder = make_noted_meeting(world)
+    seen = []
+    assert world.client.post(f"/api/meetings/meetings/{folder.name}/brain", json={}).status_code == 200
+    wait_for(lambda: [e for e in collect(world, seen) if e["type"] == "notice"])
+    notice = next(e for e in seen if e["type"] == "notice")
+    assert notice["message"] == "Salvo no brain: meetings/plano.md" and notice["tone"] == "info"
+
+
+def test_a_failed_brain_save_is_an_error_notice(world):
+    folder = make_noted_meeting(world)
+
+    class Broken:
+        def sync_note(self, folder, cancel=None):
+            raise RuntimeError("cofre trancado")
+
+    world.env.brain_writer = Broken()
+    seen = []
+    world.client.post(f"/api/meetings/meetings/{folder.name}/brain", json={})
+    wait_for(lambda: [e for e in collect(world, seen) if e["type"] == "notice"])
+    notice = next(e for e in seen if e["type"] == "notice")
+    assert notice["message"] == "Não consegui salvar no brain: cofre trancado" and notice.get("tone") is None
+
+
+def test_cleaning_old_recordings_tells_how_many_went_to_the_recycle_bin(world, tmp_path):
+    brain = tmp_path / "brain" / "n.md"
+    brain.parent.mkdir()
+    brain.write_text("# Antiga\n", encoding="utf-8")
+    folder = make_noted_meeting(world, brain=brain)
+    seen = []
+    world.client.put("/api/meetings/settings", json={"cleanupDays": 7})
+    wait_for(lambda: world.trashed == [folder])
+    wait_for(lambda: [e for e in collect(world, seen) if e["type"] == "notice"])
+    notice = next(e for e in seen if e["type"] == "notice")
+    assert notice["message"] == "Limpei 1 gravação antiga (foi para a Lixeira)." and notice["tone"] == "info"
+
+
+def test_the_webhook_offer_names_the_meeting_and_the_result_names_where_it_went(world):
+    webhook_setup(world, signs=False)
+    record_a_meeting(world)
+    meeting = world.client.get("/api/meetings/state").json()["meeting"]
+    world.client.post("/api/meetings/record/stop")
+    offer = wait_for(lambda: world.client.get("/api/meetings/state").json()["webhook_offers"].get(meeting))
+    assert offer["title"] == "Plano"
+    seen = []
+    nonce = world.client.post(f"/api/meetings/meetings/{meeting}/webhook/confirm").json()["confirm"]
+    world.client.post(f"/api/meetings/meetings/{meeting}/webhook/allow", json={"confirm": nonce})
+    wait_for(lambda: [e for e in collect(world, seen) if e["type"] == "webhook_result"])
+    result = next(e for e in seen if e["type"] == "webhook_result")
+    assert result["ok"] is True and result["host"] == "hooks.example.org" and result["title"] == "Plano"
+
+
+def test_prep_from_an_agenda_event_sends_its_notes_and_people_and_keeps_it_as_the_live_context(world):
+    world.run_result = (0, json.dumps({"checklist": ["Revisar proposta"], "perguntas": []}), "")
+    event = {"title": "Kickoff", "start": "2026-12-15T10:00:00-03:00", "notes": "pauta do dia",
+             "attendees": [{"name": "Ana", "email": "ana@x.com"}, {"name": "", "email": "bia@x.com"}]}
+    done = world.client.post("/api/meetings/copilot/prep", json={"description": "alinhar escopo", "event": event})
+    assert done.status_code == 200
+    payload = json.loads(world.runs[-1][1])
+    assert payload == {"titulo": "Kickoff", "descricao": "alinhar escopo", "notas": "pauta do dia",
+                       "participantes": ["Ana", "bia@x.com"]}
+    typed = world.client.post("/api/meetings/copilot/prep", json={"title": "Outro", "event": event})
+    assert typed.status_code == 200 and json.loads(world.runs[-1][1])["titulo"] == "Outro"
+    world.client.post("/api/meetings/copilot/prep", json={"description": "alinhar escopo", "event": event})
+    svc = service_of(world)
+    world.client.post("/api/meetings/record/start", json={})
+    assert svc._context_event["title"] == "Kickoff" and svc._description == "alinhar escopo"
+    world.client.post("/api/meetings/record/stop")
+    assert world.client.post("/api/meetings/copilot/prep", json={"event": {"notes": "sem título"}}).status_code == 400
+
+
+def test_a_running_prep_can_be_cancelled_and_leaves_the_checklist_alone(world):
+    from wisp.meetings_win.transcriber import Cancelled
+
+    started = threading.Event()
+
+    def blocking(argv, stdin=None, cancel=None):
+        started.set()
+        assert cancel.wait(10)
+        raise Cancelled()
+
+    world.env.run = blocking
+    svc = service_of(world)
+    svc._prep = [{"id": "p0", "text": "antigo", "done": False}]
+    answers = []
+    worker = threading.Thread(target=lambda: answers.append(svc.prepare("Kickoff", "")))
+    worker.start()
+    assert started.wait(5)
+    with pytest.raises(service.Conflict):
+        svc.prepare("Outro", "")
+    assert world.client.post("/api/meetings/copilot/prep/cancel").status_code == 200
+    worker.join(5)
+    assert answers == [{"checklist": [{"id": "p0", "text": "antigo", "done": False}], "cancelled": True}]
+    assert svc._prep_cancel is None
+    assert world.client.post("/api/meetings/copilot/prep/cancel").status_code == 200
+
+
+def test_the_suggestions_card_says_when_the_engine_gave_nothing(world):
+    world.run_result = (1, "", json.dumps({"erro": "a IA local não está pronta"}))
+    svc = service_of(world)
+    world.client.put("/api/meetings/copilot", json={"assist": True})
+    svc._assist_call([], 30.0)
+    assert world.client.get("/api/meetings/state").json()["copilot"]["assist_status"] == "Sem sugestões agora: a IA local não está pronta"
+    world.client.put("/api/meetings/copilot", json={"assist": False})
+    assert world.client.get("/api/meetings/state").json()["copilot"]["assist_status"] is None

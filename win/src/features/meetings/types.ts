@@ -35,6 +35,8 @@ export type Metrics = { duration_s: number; you: ChannelMetrics; others: Channel
 
 export type Copilot = {
   assist: boolean;
+  /** "Pensando…" while a round runs, why the last one gave nothing; null otherwise. */
+  assist_status: string | null;
   lookup: boolean;
   lookup_others: boolean;
   nudges: boolean;
@@ -48,6 +50,7 @@ export type Copilot = {
 
 export type WebhookOffer = {
   id: string;
+  title: string;
   host: string;
   masked_url: string;
   preview: string;
@@ -59,6 +62,16 @@ export type WebhookOffer = {
 
 export type JobInfo = { kind: string; stage: string | null; fraction: number | null };
 
+/** A card above the meeting: a blocked microphone (the button opens that Windows page) or a silent computer (neutral). */
+export type PermissionCard = {
+  id: string;
+  title: string;
+  message: string;
+  button: string;
+  action: "microphone" | "sound";
+  neutral: boolean;
+};
+
 export type MeetingsState = {
   phase: Phase;
   meeting: string | null;
@@ -67,6 +80,7 @@ export type MeetingsState = {
   sources: Sources;
   source_labels: Record<Sources, string>;
   warnings: string[];
+  cards: PermissionCard[];
   levels: { mic: number; system: number };
   lag: boolean;
   saving: number | null;
@@ -121,6 +135,7 @@ export type SettingsValues = {
   autoSummary: boolean;
   language: string;
   postCallEngine: string;
+  echoCancel: string;
   cleanupDays: number;
 };
 
@@ -130,6 +145,7 @@ export type SettingsPayload = {
   values: SettingsValues;
   languages: { id: string; label: string }[];
   engines: { id: string; label: string }[];
+  echo_modes: { id: string; label: string }[];
   limit_choices: number[];
   cleanup_choices: number[];
   recordings_path: string;
