@@ -1,11 +1,11 @@
 import type { TerminalBackend, PtyEvent } from "./backend";
-import { BlockTracker, clearsScreen, decideRerun, IDLE, inputBytes, pasteBytes, type Activity, type RerunDecision } from "./blocks";
+import { BlockTracker, clearsScreen, decideRerun, IDLE, inputBytes, pasteBytes, REFUSAL_EMPTY, sanitize, type Activity, type RerunDecision } from "./blocks";
 import { captureLines, type BufferLike } from "./capture";
-import { directoryFromReport, folderName } from "./directory";
+import { directoryFromReport, folderName, windowsPathFromMsys } from "./directory";
 import type { CommandHistory } from "./history";
 import { RESET_GRID, ShellStream, type ShellEvent } from "./marks";
 import { DEFAULT_ALLOWLIST, decidePaneMode, type PaneMode } from "./paneMode";
-import { makeNonce, planLaunch, type ShellId } from "./shellIntegration";
+import { clearLineFor, cmdCommandLine, makeNonce, planLaunch, type ShellId } from "./shellIntegration";
 import type { StyledLine } from "./styled";
 
 export type TermBuffer = BufferLike & { readonly baseY: number; readonly cursorX: number; readonly cursorY: number };
@@ -28,7 +28,15 @@ export type Engine = {
   fit?(): { cols: number; rows: number } | null;
   focus?(): void;
   selection?(): string;
-  find?: { next(query: string): boolean; previous(query: string): boolean; clear(): void };
+  /** How many rows of history the terminal keeps. */
+  setScrollback?(rows: number): void;
+  find?: {
+    next(query: string): boolean;
+    previous(query: string): boolean;
+    clear(): void;
+    /** Called with the active match (-1 when unknown) and how many there are, whenever the search result changes. */
+    onResults(listener: (index: number, count: number) => void): void;
+  };
   dispose(): void;
 };
 
@@ -46,12 +54,18 @@ export type SessionOptions = {
   nativeBlocks?: () => boolean;
   allowlist?: ReadonlySet<string>;
   now?: () => number;
+  /** How long a shell may stay silent before its first prompt before the pane shows the raw terminal (0.5 s, as on the Mac app). */
+  startupGrace?: number;
 };
 
 export const DEFAULT_SIZE = { cols: 120, rows: 30 } as const;
-const MAX_OUTPUT_LINES = 100_000;
-const LIVE_ROWS = 80;
+export const MAX_OUTPUT_LINES = 100_000;
+/** The history of a terminal without blocks (the Mac's SwiftTerm default). */
+export const PLAIN_SCROLLBACK = 500;
 const LIVE_DELAY_MS = 60;
+/** Rows of a running command shown at once (the Mac's maxLiveRows); the finished block keeps up to MAX_OUTPUT_LINES. */
+export const LIVE_ROWS = 500;
+const STARTUP_GRACE_MS = 500;
 
 export const failureText = (reason: string): string => `Não abriu o shell: ${reason}`;
 
@@ -67,6 +81,8 @@ export class TerminalSession {
   isIntegrated = false;
   isNative = false;
   selectedBlockId: number | null = null;
+  /** The moving end of a Shift selection (the other end is selectedBlockId). */
+  rangeEnd: number | null = null;
   private picked = new Set<number>();
   historyFile: string | null = null;
   readonly blocks = new BlockTracker();
@@ -74,6 +90,8 @@ export class TerminalSession {
   engine: Engine;
   onDirectory: ((path: string) => void) | null = null;
   onHistoryFile: ((path: string) => void) | null = null;
+  /** The shell process ended on its own (`exit`, a crash): the workspace closes the pane. */
+  onExit: (() => void) | null = null;
 
   private readonly opts: SessionOptions;
   private readonly allowlist: ReadonlySet<string>;
@@ -93,6 +111,15 @@ export class TerminalSession {
   private size: { cols: number; rows: number } = { ...DEFAULT_SIZE };
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private subscriptions: { dispose(): void }[] = [];
+  private spawned = false;
+  /** cmd: the block whose D mark never came (a trailing rem, :: or if swallowed it); the exit code is asked for at the next prompt. */
+  private awaitingExit: number | null = null;
+  /** The exit-code request was sent for that block (once only), and whether the user typed at the prompt meanwhile. */
+  private exitAsked = false;
+  private typedWhileAwaiting = false;
+  private queued: string[] = [];
+  private startupStalled = false;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: SessionOptions) {
     this.opts = options;
@@ -125,7 +152,10 @@ export class TerminalSession {
   get isCommandRunning(): boolean {
     return this.blocks.running !== undefined;
   }
+  /** The shell's own title wins, as on the Mac, unless it is only the program's path (what cmd and PowerShell set by default). */
   get name(): string {
+    const title = this.title.trim();
+    if (title !== "" && !/\.exe$|^[A-Za-z]:\\|^\/\S*$/i.test(title)) return title;
     return this.directory ? folderName(this.directory, this.home) : this.shell;
   }
 
@@ -154,7 +184,7 @@ export class TerminalSession {
     if (size.cols < 2 || size.rows < 1) return;
     this.size = size;
     this.engine.term.resize(size.cols, size.rows);
-    if (this.isRunning) this.opts.backend.resize(this.id, size.cols, size.rows);
+    if (this.isRunning && this.spawned) this.opts.backend.resize(this.id, size.cols, size.rows);
   }
 
   close(): void {
@@ -162,6 +192,7 @@ export class TerminalSession {
     if (this.phase.kind === "running") this.opts.backend.kill(this.id);
     this.phase = { kind: "idle" };
     if (this.liveTimer) clearTimeout(this.liveTimer);
+    this.stopStartupTimer();
   }
 
   dispose(): void {
@@ -183,6 +214,8 @@ export class TerminalSession {
     const plan = planLaunch(this.shell, this.opts.integrationEnabled?.() ?? true, nonce);
     this.isIntegrated = plan.integrated;
     this.isNative = plan.integrated && (this.opts.nativeBlocks?.() ?? true);
+    // As on the Mac: the long history is only for a shell that runs blocks, whose output is read from the buffer.
+    this.engine.setScrollback?.(this.isNative ? MAX_OUTPUT_LINES : PLAIN_SCROLLBACK);
     this.stream = new ShellStream(plan.nonce, this.isNative);
     this.chain = Promise.resolve();
     this.atPrompt = false;
@@ -194,6 +227,11 @@ export class TerminalSession {
     this.manualMode = null;
     this.historyFile = null;
     this.title = "";
+    this.spawned = false;
+    this.queued = [];
+    this.startupStalled = false;
+    this.awaitingExit = null;
+    this.stopStartupTimer();
     this.refreshMode();
     const term = this.engine.term;
     this.subscriptions.push(
@@ -207,17 +245,43 @@ export class TerminalSession {
       }),
     );
     this.phase = { kind: "running" };
+    const asked = this.size;
     try {
       await this.opts.backend.spawn(
-        { id: this.id, shell: plan.shell, cwd: this.directory || null, cols: this.size.cols, rows: this.size.rows, nonce: plan.nonce, integration: plan.integration },
+        { id: this.id, shell: plan.shell, cwd: this.directory || null, cols: asked.cols, rows: asked.rows, nonce: plan.nonce, integration: plan.integration },
         (event) => {
           if (this.generation === mine) this.receive(event);
         },
       );
+      if (this.generation === mine) this.spawnDone(asked);
     } catch (error) {
       if (this.generation === mine) this.phase = { kind: "failed", message: failureText(error instanceof Error ? error.message : String(error)) };
     }
     this.changed();
+  }
+
+  /** The shell exists now: what was typed and resized while it started goes in, in the order it came. */
+  private spawnDone(asked: { cols: number; rows: number }): void {
+    this.spawned = true;
+    if (this.size.cols !== asked.cols || this.size.rows !== asked.rows) this.opts.backend.resize(this.id, this.size.cols, this.size.rows);
+    const pending = this.queued.join("");
+    this.queued = [];
+    if (pending !== "") this.opts.backend.write(this.id, pending);
+    if (this.isNative && this.phase.kind === "running" && !this.sawPrompt) {
+      const mine = this.generation;
+      this.startupTimer = setTimeout(() => {
+        this.startupTimer = null;
+        if (this.generation !== mine || this.sawPrompt || this.phase.kind !== "running") return;
+        this.startupStalled = true;
+        this.refreshMode();
+        this.changed();
+      }, this.opts.startupGrace ?? STARTUP_GRACE_MS);
+    }
+  }
+
+  private stopStartupTimer(): void {
+    if (this.startupTimer) clearTimeout(this.startupTimer);
+    this.startupTimer = null;
   }
 
   private receive(event: PtyEvent): void {
@@ -238,6 +302,8 @@ export class TerminalSession {
     this.blocks.shellEnded(this.now());
     this.live = null;
     this.syncActivity();
+    this.stopStartupTimer();
+    this.onExit?.();
   }
 
   private async process(text: string): Promise<boolean> {
@@ -258,8 +324,9 @@ export class TerminalSession {
 
   private apply(event: ShellEvent): void {
     if (event.type === "historyFile") {
-      this.historyFile = event.path;
-      this.onHistoryFile?.(event.path);
+      const path = windowsPathFromMsys(event.path) ?? event.path;
+      this.historyFile = path;
+      this.onHistoryFile?.(path);
     }
     if (event.type === "declined") {
       this.isIntegrated = false;
@@ -267,11 +334,70 @@ export class TerminalSession {
     }
     if (this.isNative && event.type === "cleared") return;
     const runningBefore = this.blocks.running?.id ?? null;
+    if (this.isNative && this.shell === "cmd" && this.recoverExit(event, runningBefore)) return;
     this.blocks.apply(event, this.now());
     if (this.isNative) this.applyNative(event, runningBefore);
     if (event.type === "declined") this.refreshMode();
     if (event.type === "directory" || event.type === "commandEnd") this.syncDirectory();
     if (this.selectedBlockId !== null && !this.blocks.block(this.selectedBlockId)) this.selectedBlockId = null;
+  }
+
+  /**
+   * cmd runs `hook C & command & hook D` as one line, and a command can swallow the tail (a trailing rem or ::, an
+   * if that is false). The prompt then comes back with the block still running. Instead of closing it as lost, the
+   * output is kept as it is and the hook is asked for the exit code at that prompt, where nothing reads the input.
+   * Returns true when the event was taken here.
+   */
+  private recoverExit(event: ShellEvent, runningBefore: number | null): boolean {
+    const waiting = this.awaitingExit;
+    if (event.type === "promptStart") {
+      if (waiting === null) {
+        if (runningBefore === null) return false;
+        this.awaitingExit = runningBefore;
+        this.exitAsked = false;
+        this.typedWhileAwaiting = false;
+        this.atPrompt = false;
+        this.sawPrompt = true;
+        this.finishOutput(runningBefore);
+        this.leaveGrid();
+        return true;
+      }
+      // A second prompt and still no D: the hook did not answer (it is gone or changed). Close as lost; never ask again.
+      this.giveUpExit();
+      this.blocks.apply(event, this.now());
+      this.atPrompt = false;
+      this.leaveGrid();
+      return true;
+    }
+    if (event.type === "promptEnd" && waiting !== null) {
+      // Typing at that prompt is the user's: the request would land in the middle of it.
+      if (this.typedWhileAwaiting) {
+        this.giveUpExit();
+        this.atPrompt = true;
+      } else if (!this.exitAsked) {
+        this.exitAsked = true;
+        this.send('call "%WISP_CMD_HOOK%" D\r');
+      }
+      return true;
+    }
+    if (event.type === "commandEnd" && waiting !== null) {
+      this.awaitingExit = null;
+      // The same close as a D mark that came in the line, without reading the screen again: it now holds the prompt.
+      this.blocks.apply(event, this.now());
+      const finished = this.blocks.block(waiting);
+      if (finished && clearsScreen(finished.command)) this.blocks.replace([]);
+      this.live = null;
+      this.leaveGrid();
+      this.syncDirectory();
+      return true;
+    }
+    return false;
+  }
+
+  private giveUpExit(): void {
+    this.awaitingExit = null;
+    this.blocks.apply({ type: "commandEnd", exitCode: null }, this.now());
+    this.live = null;
   }
 
   private applyNative(event: ShellEvent, runningBefore: number | null): void {
@@ -287,7 +413,7 @@ export class TerminalSession {
       case "promptStart":
         this.atPrompt = false;
         this.sawPrompt = true;
-        if (runningBefore !== null) this.blocks.setOutput(runningBefore, this.ranInGrid ? [] : this.captureOutput());
+        if (runningBefore !== null) this.finishOutput(runningBefore);
         this.leaveGrid();
         break;
       case "promptEnd":
@@ -305,7 +431,7 @@ export class TerminalSession {
       case "commandEnd": {
         const finished = runningBefore === null ? undefined : this.blocks.block(runningBefore);
         if (finished && finished.status.kind !== "running") {
-          this.blocks.setOutput(finished.id, this.ranInGrid ? [] : this.captureOutput());
+          this.finishOutput(finished.id);
           if (clearsScreen(finished.command)) this.blocks.replace([]);
         }
         this.live = null;
@@ -317,13 +443,40 @@ export class TerminalSession {
     }
   }
 
-  private captureOutput(): StyledLine[] {
+  /** The whole screen buffer as lines, from its first row. Beyond MAX_OUTPUT_LINES the oldest are dropped and counted. */
+  private captureOutput(): { lines: StyledLine[]; dropped: number } {
     const buffer = this.engine.term.buffer.normal;
     const end = buffer.baseY + buffer.cursorY + (buffer.cursorX > 0 ? 1 : 0);
     let lines = captureLines(buffer, 0, end);
     if (lines[0]?.text === "") lines = lines.slice(1);
     while (lines.length > 0 && lines[lines.length - 1]!.text === "") lines.pop();
-    return lines.length > MAX_OUTPUT_LINES ? lines.slice(lines.length - MAX_OUTPUT_LINES) : lines;
+    const dropped = Math.max(0, lines.length - MAX_OUTPUT_LINES);
+    return { lines: dropped > 0 ? lines.slice(dropped) : lines, dropped };
+  }
+
+  private finishOutput(id: number): void {
+    if (this.ranInGrid) {
+      this.blocks.setOutput(id, []);
+      return;
+    }
+    const { lines, dropped } = this.captureOutput();
+    this.blocks.setOutput(id, lines, dropped);
+  }
+
+  /**
+   * What a running command has printed, the last LIVE_ROWS rows of it (the Mac's maxLiveRows); the rows above are
+   * only counted. Reading a fixed window keeps each tick the same small cost however long the output grows, and
+   * the finished block reads the whole buffer once.
+   */
+  private liveOutput(): { lines: StyledLine[]; hidden: number } {
+    const buffer = this.engine.term.buffer.normal;
+    const end = buffer.baseY + buffer.cursorY + (buffer.cursorX > 0 ? 1 : 0);
+    let start = Math.max(0, end - LIVE_ROWS);
+    while (start > 0 && buffer.getLine(start)?.isWrapped) start -= 1;
+    const lines = captureLines(buffer, start, end);
+    // The first row of a command is the line its start mark sits on, which is empty.
+    if (start === 0 && lines[0]?.text === "") lines.shift();
+    return { lines, hidden: start };
   }
 
   private scheduleLive(): void {
@@ -332,12 +485,7 @@ export class TerminalSession {
       this.liveTimer = null;
       const running = this.blocks.running;
       if (!running || this.mode.kind !== "blocks") return;
-      const buffer = this.engine.term.buffer.normal;
-      const end = buffer.baseY + buffer.cursorY + (buffer.cursorX > 0 ? 1 : 0);
-      const from = Math.max(0, end - LIVE_ROWS);
-      const lines = captureLines(buffer, from, end);
-      const skipBreak = from === 0 && lines[0]?.text === "";
-      this.live = { id: running.id, lines: skipBreak ? lines.slice(1) : lines, hidden: from };
+      this.live = { id: running.id, ...this.liveOutput() };
       this.changed();
     }, LIVE_DELAY_MS);
   }
@@ -368,6 +516,8 @@ export class TerminalSession {
     if (this.isNative) {
       next = decidePaneMode({ altScreen: this.inAlternateScreen, mouse: this.mouseTracking, command: this.runningCommand, allowlist: this.allowlist });
       if (next.kind === "grid" && (next.reason === "allowlisted" || next.reason === "mouseTracking")) this.ranInGrid = true;
+      // A shell that asks something before its first prompt (a profile script's "update? [Y/n]") would leave a blank tab.
+      if (!this.sawPrompt && this.startupStalled) next = { kind: "grid", reason: "startup" };
       if (this.manualMode) next = this.manualMode;
     }
     const same = next.kind === this.mode.kind && (next.kind === "blocks" || (this.mode.kind === "grid" && this.mode.reason === next.reason));
@@ -383,8 +533,21 @@ export class TerminalSession {
 
   write(data: string): void {
     if (!this.isRunning) return;
+    if (this.awaitingExit !== null) this.typedWhileAwaiting = true;
     if (data.includes("\x03") && this.blocks.markInterrupted()) this.changed();
-    this.opts.backend.write(this.id, data);
+    this.send(data);
+  }
+
+  /** Bytes for the shell, in order. Until the shell exists they wait, so nothing typed while it starts is lost. */
+  private send(data: string): void {
+    if (this.spawned) this.opts.backend.write(this.id, data);
+    else this.queued.push(data);
+  }
+
+  /** The keystrokes that put one command on the shell's line and run it. */
+  private lineBytes(text: string): string {
+    if (this.shell === "cmd") return `${clearLineFor("cmd")}${cmdCommandLine(sanitize(text).replace(/\n+$/, ""))}\r`;
+    return inputBytes(text, this.engine.term.modes.bracketedPasteMode, clearLineFor(this.shell));
   }
 
   submit(text: string): boolean {
@@ -392,7 +555,7 @@ export class TerminalSession {
     if (text.trim() === "") return false;
     this.atPrompt = false;
     this.opts.history.append(text);
-    this.opts.backend.write(this.id, inputBytes(text, this.engine.term.modes.bracketedPasteMode));
+    this.send(this.lineBytes(text));
     return true;
   }
 
@@ -403,11 +566,12 @@ export class TerminalSession {
 
   rerun(id: number): RerunDecision {
     const block = this.blocks.block(id);
-    if (!block) return { ok: false, refusal: "Sem comando para colar de novo." };
+    if (!block) return { ok: false, refusal: REFUSAL_EMPTY };
     const decision = decideRerun(block.command, this.engine.term.modes.bracketedPasteMode, this.isRunning && !this.blocks.running);
     if (decision.ok) {
+      this.atPrompt = false;
       this.opts.history.append(block.command);
-      this.write(decision.action.text);
+      this.send(this.lineBytes(block.command));
     }
     return decision;
   }
@@ -423,10 +587,12 @@ export class TerminalSession {
   /** "replace" is a plain click, "toggle" is Ctrl+click, "range" is Shift+click from the last plain click. */
   selectBlock(id: number | null, how: "replace" | "toggle" | "range" = "replace"): void {
     if (id === null || how === "replace" || this.selectedBlockId === null) {
+      this.rangeEnd = null;
       if (this.selectedBlockId === id && this.picked.size === 0) return;
       this.selectedBlockId = id;
       this.picked.clear();
     } else if (how === "toggle") {
+      this.rangeEnd = null;
       const all = new Set(this.selectedIds);
       if (all.has(id)) all.delete(id);
       else all.add(id);
@@ -439,6 +605,7 @@ export class TerminalSession {
       const to = ids.indexOf(id);
       if (from < 0 || to < 0) return;
       this.picked = new Set(ids.slice(Math.min(from, to), Math.max(from, to) + 1));
+      this.rangeEnd = id;
     }
     this.changed();
   }

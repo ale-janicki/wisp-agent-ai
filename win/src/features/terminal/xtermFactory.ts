@@ -8,7 +8,17 @@ import type { Engine, TermLike } from "./session";
 import { shortcutFor } from "./shortcuts";
 
 const FONT = '"Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace';
-const SCROLLBACK = 50_000;
+// Until the session knows it runs blocks, a small history; it raises it then (see TerminalSession.launch).
+const SCROLLBACK = 500;
+
+const FIND_OPTIONS = {
+  decorations: {
+    matchBackground: "#5c5420",
+    matchOverviewRuler: "#f5d84a",
+    activeMatchBackground: "#c8680f",
+    activeMatchColorOverviewRuler: "#ff8c1a",
+  },
+};
 
 export function createXtermEngine(size: { cols: number; rows: number }): Engine {
   const term = new Terminal({
@@ -36,11 +46,26 @@ export function createXtermEngine(size: { cols: number; rows: number }): Engine 
   term.loadAddon(search);
   term.loadAddon(new WebLinksAddon((_event, uri) => window.open(uri, "_blank", "noopener")));
   let opened = false;
+  let onResults: ((index: number, count: number) => void) | null = null;
+  search.onDidChangeResults((e) => onResults?.(e.resultIndex, e.resultCount));
+  // Copy on select, as on the Mac: the selection is copied when the mouse press that made it ends. A selection made in code
+  // (select all) is not copied, and neither is one while a program has asked for the mouse (it owns the screen then).
+  let pressed = false;
+  const release = () => {
+    if (!pressed) return;
+    pressed = false;
+    if (term.hasSelection() && term.modes.mouseTrackingMode === "none") void navigator.clipboard.writeText(term.getSelection());
+  };
+  window.addEventListener("mouseup", release);
 
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
     if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "c" && term.hasSelection()) {
       void navigator.clipboard.writeText(term.getSelection());
+      return false;
+    }
+    if (event.ctrlKey && event.shiftKey && !event.altKey && event.key.toLowerCase() === "a") {
+      term.selectAll();
       return false;
     }
     // A key that reaches xterm was not taken by the tab shortcuts (see TerminalView), so the program owns it.
@@ -53,6 +78,9 @@ export function createXtermEngine(size: { cols: number; rows: number }): Engine 
       if (!opened) {
         term.open(host);
         opened = true;
+        term.element?.addEventListener("mousedown", () => {
+          pressed = true;
+        });
       } else if (term.element && term.element.parentElement !== host) {
         host.appendChild(term.element);
       }
@@ -61,13 +89,22 @@ export function createXtermEngine(size: { cols: number; rows: number }): Engine 
       const dims = fit.proposeDimensions();
       return dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows) ? { cols: dims.cols, rows: dims.rows } : null;
     },
+    setScrollback: (rows) => {
+      term.options.scrollback = rows;
+    },
     focus: () => term.focus(),
     selection: () => (term.hasSelection() ? term.getSelection() : ""),
     find: {
-      next: (query) => search.findNext(query),
-      previous: (query) => search.findPrevious(query),
+      next: (query) => search.findNext(query, FIND_OPTIONS),
+      previous: (query) => search.findPrevious(query, FIND_OPTIONS),
       clear: () => search.clearDecorations(),
+      onResults: (listener) => {
+        onResults = listener;
+      },
     },
-    dispose: () => term.dispose(),
+    dispose: () => {
+      window.removeEventListener("mouseup", release);
+      term.dispose();
+    },
   };
 }

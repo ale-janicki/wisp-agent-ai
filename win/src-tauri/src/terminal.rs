@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use portable_pty::{native_pty_system, Child, ChildKiller, CommandBuilder, MasterPty, PtySize, PtySystem, SlavePty};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::State;
@@ -138,15 +138,120 @@ fn take_serial(sessions: &Sessions, id: &str, serial: u64) -> Option<PtySession>
     }
 }
 
-const PROGRAMS: [(&str, &str, &str); 3] = [
+const PROGRAMS: [(&str, &str, &str); 4] = [
     ("pwsh", "pwsh.exe", "PowerShell 7"),
     ("powershell", "powershell.exe", "Windows PowerShell"),
+    ("bash", "bash.exe", "Git Bash"),
     ("cmd", "cmd.exe", "Prompt de Comando"),
 ];
 
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|dir| dir.join(name)).find(|candidate| candidate.is_file())
+}
+
+/// True when `root` is a Git for Windows install: `bin\bash.exe` beside `usr\bin`, and either `cmd\git.exe` or `mingw64`.
+/// A lone `bash.exe` (the WSL launcher, a shim, a planted file) does not pass.
+fn is_git_for_windows(root: &Path) -> bool {
+    root.join("bin").join("bash.exe").is_file()
+        && root.join("usr").join("bin").is_dir()
+        && (root.join("cmd").join("git.exe").is_file() || root.join("mingw64").is_dir())
+}
+
+/// The first candidate folder that is a Git for Windows install and is not a place anyone can drop files into by
+/// accident: never a drive root, never the user profile or one of its parents.
+fn pick_git_root(candidates: impl IntoIterator<Item = PathBuf>, profile: Option<&Path>) -> Option<PathBuf> {
+    candidates.into_iter().find(|root| {
+        root.parent().is_some() && !profile.is_some_and(|home| home.starts_with(root)) && is_git_for_windows(root)
+    })
+}
+
+/// `InstallPath` of the Git for Windows installer (machine-wide, then per-user).
+#[cfg(windows)]
+fn git_registry_install_path() -> Option<PathBuf> {
+    let system = std::env::var_os("SystemRoot")?;
+    let reg = PathBuf::from(system).join("System32").join("reg.exe");
+    for hive in ["HKLM", "HKCU"] {
+        let mut command = Command::new(&reg);
+        command.args(["query", &format!(r"{hive}\Software\GitForWindows"), "/v", "InstallPath"]).stdin(Stdio::null()).stderr(Stdio::null());
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+        let Ok(output) = command.output() else { continue };
+        if !output.status.success() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        if let Some(line) = text.lines().find(|line| line.trim_start().starts_with("InstallPath")) {
+            if let Some((_, value)) = line.split_once("REG_SZ") {
+                return Some(PathBuf::from(value.trim()));
+            }
+        }
+    }
+    None
+}
+#[cfg(not(windows))]
+fn git_registry_install_path() -> Option<PathBuf> {
+    None
+}
+
+/// Where the Git for Windows installer puts Git: Program Files (any bitness) and, for a per-user install, `LOCALAPPDATA\Programs\Git`.
+fn standard_git_roots(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    [("ProgramFiles", "Git"), ("ProgramW6432", "Git"), ("ProgramFiles(x86)", "Git"), ("LOCALAPPDATA", r"Programs\Git")]
+        .iter()
+        .filter_map(|(variable, rest)| var(variable).map(|base| PathBuf::from(base).join(rest)))
+        .collect()
+}
+
+/// Git for Windows' bash. `bash.exe` on the PATH is usually the WSL launcher in System32, so it is looked up
+/// only inside a verified Git for Windows install: the registry path, the usual install folders, then the install git.exe sits in.
+fn find_git_bash() -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    roots.extend(git_registry_install_path());
+    roots.extend(standard_git_roots(|variable| std::env::var_os(variable)));
+    if let Some(git) = find_in_path("git.exe") {
+        roots.extend(git.ancestors().skip(1).take(3).map(Path::to_path_buf));
+    }
+    let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    pick_git_root(roots, profile.as_deref()).map(|root| root.join("bin").join("bash.exe"))
+}
+
+fn find_program(shell: &str) -> Option<PathBuf> {
+    let (_, exe, _) = PROGRAMS.iter().find(|(name, _, _)| *name == shell)?;
+    if shell == "bash" {
+        find_git_bash()
+    } else {
+        find_in_path(exe)
+    }
+}
+
+/// The per-user folder for the scripts the shells source at start-up.
+fn integration_dir() -> Result<PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("TEMP")).ok_or_else(|| "sem pasta de dados".to_string())?;
+    let dir = PathBuf::from(base).join("Wisp").join("terminal");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Writes a script the shell reads, only when it differs from what is there (shells that run at the same time read the same file).
+fn write_script(name: &str, content: &str) -> Result<PathBuf, String> {
+    let path = integration_dir()?.join(name);
+    let same = |path: &Path| fs::read_to_string(path).map(|existing| existing == content).unwrap_or(false);
+    if same(&path) {
+        return Ok(path);
+    }
+    let staged = path.with_extension(format!("{}.tmp", SERIAL.fetch_add(1, Ordering::Relaxed)));
+    fs::write(&staged, content).map_err(|e| e.to_string())?;
+    if fs::rename(&staged, &path).is_err() {
+        let _ = fs::remove_file(&staged);
+        if !same(&path) {
+            return Err("não consegui gravar o script do shell".to_string());
+        }
+    }
+    Ok(path)
+}
+
+/// The prompt cmd shows, with the marks the blocks need (`cwd`, `A`, `B`); the hook script writes the rest.
+fn cmd_prompt(nonce: &str) -> String {
+    format!("$E]6973;{nonce};cwd=$P$E\\$E]6973;{nonce};A$E\\$P$G$E]6973;{nonce};B$E\\")
 }
 
 fn merge_path(machine: Option<String>, user: Option<String>, inherited: &str) -> String {
@@ -230,7 +335,7 @@ pub struct ShellInfo {
 pub fn terminal_shells() -> Vec<ShellInfo> {
     PROGRAMS
         .iter()
-        .filter(|(_, exe, _)| find_in_path(exe).is_some())
+        .filter(|(id, _, _)| find_program(id).is_some())
         .map(|(id, _, label)| ShellInfo { id: *id, label: *label })
         .collect()
 }
@@ -300,6 +405,71 @@ fn decode_chunk(pending: &mut Vec<u8>) -> String {
     out
 }
 
+/// The process to start for a shell: its program, arguments, environment and folder.
+fn build_command(shell: &str, cwd: Option<&str>, nonce: Option<&str>, integration: Option<&str>) -> Result<CommandBuilder, String> {
+    let (_, exe, _) = PROGRAMS.iter().find(|(name, _, _)| *name == shell).ok_or_else(|| format!("shell desconhecido: {shell}"))?;
+    let program = find_program(shell).ok_or_else(|| format!("{exe} não encontrado"))?;
+
+    let mut command = CommandBuilder::new(&program);
+    for (key, _) in std::env::vars() {
+        if is_withheld(&key) {
+            command.env_remove(&key);
+        }
+    }
+    #[cfg(windows)]
+    if let Some(path) = fresh_path() {
+        command.env("PATH", path);
+    }
+    command.env("TERM", "xterm-256color");
+    command.env("TERM_PROGRAM", "Wisp");
+    command.env("COLORTERM", "truecolor");
+    if let Some(nonce) = nonce {
+        command.env("WISP_MARK_NONCE", nonce);
+    }
+    match shell {
+        "pwsh" | "powershell" => {
+            command.arg("-NoLogo");
+            if let Some(script) = integration {
+                command.arg("-NoProfile");
+                command.arg("-NoExit");
+                command.arg("-EncodedCommand");
+                command.arg(encoded_command(script));
+            }
+        }
+        "bash" => {
+            // /etc/profile moves to $HOME unless told to stay, and the pane starts in the folder it was given.
+            command.env("CHERE_INVOKING", "1");
+            match integration {
+                Some(script) => {
+                    let rc = write_script("wisp.bashrc", script)?;
+                    command.arg("--init-file");
+                    command.arg(rc.to_string_lossy().replace('\\', "/"));
+                    command.arg("-i");
+                }
+                None => {
+                    command.arg("--login");
+                    command.arg("-i");
+                }
+            }
+        }
+        "cmd" => {
+            if let (Some(script), Some(nonce)) = (integration, nonce) {
+                if nonce.is_empty() || !nonce.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    return Err("marca inválida".to_string());
+                }
+                let hook = write_script("wisp-hook.cmd", script)?;
+                command.env("WISP_CMD_HOOK", hook.as_os_str());
+                command.env("PROMPT", cmd_prompt(nonce));
+            }
+        }
+        _ => {}
+    }
+    if let Some(dir) = cwd.filter(|dir| Path::new(dir).is_dir()) {
+        command.cwd(dir);
+    }
+    Ok(command)
+}
+
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub fn terminal_spawn(
@@ -313,36 +483,7 @@ pub fn terminal_spawn(
     integration: Option<String>,
     on_event: Channel<PtyEvent>,
 ) -> Result<(), String> {
-    let (_, exe, _) = PROGRAMS.iter().find(|(name, _, _)| *name == shell).ok_or_else(|| format!("shell desconhecido: {shell}"))?;
-    let program = find_in_path(exe).ok_or_else(|| format!("{exe} não encontrado"))?;
-
-    let mut command = CommandBuilder::new(&program);
-    for (key, _) in std::env::vars() {
-        if is_withheld(&key) {
-            command.env_remove(&key);
-        }
-    }
-    #[cfg(windows)]
-    if let Some(path) = fresh_path() {
-        command.env("PATH", path);
-    }
-    command.env("TERM_PROGRAM", "Wisp");
-    command.env("COLORTERM", "truecolor");
-    if let Some(nonce) = nonce.as_deref() {
-        command.env("WISP_MARK_NONCE", nonce);
-    }
-    if shell == "pwsh" || shell == "powershell" {
-        command.arg("-NoLogo");
-        if let Some(script) = integration.as_deref() {
-            command.arg("-NoProfile");
-            command.arg("-NoExit");
-            command.arg("-EncodedCommand");
-            command.arg(encoded_command(script));
-        }
-    }
-    if let Some(dir) = cwd.as_deref().filter(|dir| Path::new(dir).is_dir()) {
-        command.cwd(dir);
-    }
+    let command = build_command(&shell, cwd.as_deref(), nonce.as_deref(), integration.as_deref())?;
 
     let pair = native_pty_system()
         .openpty(PtySize { rows: rows.max(1), cols: cols.max(2), pixel_width: 0, pixel_height: 0 })
@@ -550,11 +691,19 @@ fn is_history_file(file: &Path, dir: &Path) -> bool {
     named && resolved.parent() == Some(dir)
 }
 
+/// Git Bash keeps its history in `.bash_history` straight under the user's profile folder.
+fn is_bash_history(file: &Path, homes: &[PathBuf]) -> bool {
+    let Ok(resolved) = fs::canonicalize(file) else { return false };
+    let named = resolved.file_name().and_then(|n| n.to_str()) == Some(".bash_history");
+    named && resolved.parent().map(|parent| homes.iter().any(|home| fs::canonicalize(home).map(|h| h == parent).unwrap_or(false))).unwrap_or(false)
+}
+
 #[tauri::command(async)]
 pub fn terminal_read_history(path: String) -> Option<String> {
-    let dir = psreadline_dir()?;
     let file = Path::new(&path);
-    if !is_history_file(file, &dir) {
+    let homes: Vec<PathBuf> = ["USERPROFILE", "HOME"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+    let in_psreadline = psreadline_dir().map(|dir| is_history_file(file, &dir)).unwrap_or(false);
+    if !in_psreadline && !is_bash_history(file, &homes) {
         return None;
     }
     let mut handle = fs::File::open(file).ok()?;
@@ -573,6 +722,44 @@ pub fn terminal_read_history(path: String) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    fn git_layout(base: &Path) {
+        fs::create_dir_all(base.join("bin")).unwrap();
+        fs::create_dir_all(base.join("usr").join("bin")).unwrap();
+        fs::create_dir_all(base.join("cmd")).unwrap();
+        fs::write(base.join("bin").join("bash.exe"), b"").unwrap();
+        fs::write(base.join("cmd").join("git.exe"), b"").unwrap();
+    }
+
+    #[test]
+    fn only_a_real_git_for_windows_layout_is_taken_as_the_git_bash() {
+        let base = std::env::temp_dir().join(format!("wisp-gitroot-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let real = base.join("Git");
+        git_layout(&real);
+        // A lone bash.exe (a shim, a planted file, the WSL launcher) has no usr\bin and no cmd\git.exe.
+        let planted = base.join("planted");
+        fs::create_dir_all(planted.join("bin")).unwrap();
+        fs::write(planted.join("bin").join("bash.exe"), b"").unwrap();
+        assert!(is_git_for_windows(&real));
+        assert!(!is_git_for_windows(&planted));
+        assert_eq!(pick_git_root(vec![planted.clone(), real.clone()], None), Some(real.clone()));
+        assert_eq!(pick_git_root(vec![planted], None), None);
+        // mingw64 stands in for cmd\git.exe.
+        let other = base.join("Other");
+        fs::create_dir_all(other.join("bin")).unwrap();
+        fs::create_dir_all(other.join("usr").join("bin")).unwrap();
+        fs::create_dir_all(other.join("mingw64")).unwrap();
+        fs::write(other.join("bin").join("bash.exe"), b"").unwrap();
+        assert!(is_git_for_windows(&other));
+        // The user profile and its parents are refused even when they look like Git; so is a drive root.
+        let profile = real.join("home").join("me");
+        assert_eq!(pick_git_root(vec![real.clone()], Some(&profile)), None);
+        assert_eq!(pick_git_root(vec![real.clone()], Some(&base.join("elsewhere"))), Some(real));
+        let root = base.ancestors().last().unwrap().to_path_buf();
+        assert_eq!(pick_git_root(vec![root], None), None);
+        let _ = fs::remove_dir_all(&base);
+    }
+
     use super::*;
 
     #[test]
@@ -642,6 +829,183 @@ mod tests {
         assert!(!is_history_file(&dir.join("..").join("x_history.txt"), &dir));
         assert!(!is_history_file(&dir.join("missing_history.txt"), &dir));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_dot_bash_history_straight_under_the_profile_is_read() {
+        let base = std::env::temp_dir().join(format!("wisp-bash-history-test-{}", std::process::id()));
+        let sub = base.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let good = base.join(".bash_history");
+        let nested = sub.join(".bash_history");
+        let other = base.join("secrets.txt");
+        for file in [&good, &nested, &other] {
+            fs::write(file, "ls\n").unwrap();
+        }
+        let homes = vec![base.clone()];
+        assert!(is_bash_history(&good, &homes));
+        assert!(!is_bash_history(&nested, &homes));
+        assert!(!is_bash_history(&other, &homes));
+        assert!(!is_bash_history(&base.join("missing"), &homes));
+        assert!(!is_bash_history(&good, &[]));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Runs a real shell on a ConPTY: types each line once the output has `until`, and returns everything it printed.
+    #[cfg(windows)]
+    fn drive(command: CommandBuilder, steps: &[(&str, &str)]) -> String {
+        let pair = native_pty_system().openpty(PtySize { rows: 30, cols: 200, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let mut child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let mut writer = pair.master.take_writer().unwrap();
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut buffer) {
+                if n == 0 || tx.send(buffer[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut seen = String::new();
+        for (typed, until) in steps {
+            if !typed.is_empty() {
+                writer.write_all(typed.as_bytes()).unwrap();
+                writer.flush().unwrap();
+            }
+            let from = seen.len();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !seen[from..].contains(until) && Instant::now() < deadline {
+                if let Ok(chunk) = rx.recv_timeout(Duration::from_millis(200)) {
+                    let text = String::from_utf8_lossy(&chunk).into_owned();
+                    // ConPTY asks where the cursor is and waits; a terminal answers.
+                    if text.contains("\x1b[6n") {
+                        writer.write_all(b"\x1b[1;1R").unwrap();
+                        writer.flush().unwrap();
+                    }
+                    seen.push_str(&text);
+                }
+            }
+            assert!(seen[from..].contains(until), "never saw {until:?} in {seen:?}");
+            // Let what is still in flight (a second prompt, a redraw) arrive, so the next step starts from a quiet screen.
+            while let Ok(chunk) = rx.recv_timeout(Duration::from_millis(400)) {
+                let text = String::from_utf8_lossy(&chunk).into_owned();
+                if text.contains("\x1b[6n") {
+                    writer.write_all(b"\x1b[1;1R").unwrap();
+                    writer.flush().unwrap();
+                }
+                seen.push_str(&text);
+            }
+        }
+        let _ = child.kill();
+        seen
+    }
+
+    #[test]
+    fn the_per_user_git_install_under_localappdata_is_a_candidate() {
+        let base = std::env::temp_dir().join(format!("wisp-gituser-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let local = base.join("Local");
+        git_layout(&local.join("Programs").join("Git"));
+        let roots = standard_git_roots(|name| match name {
+            "LOCALAPPDATA" => Some(local.clone().into_os_string()),
+            _ => None,
+        });
+        assert_eq!(roots, vec![local.join("Programs").join("Git")]);
+        assert_eq!(pick_git_root(roots, None), Some(local.join("Programs").join("Git")));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cmd_on_a_real_conpty_sends_the_prompt_marks_and_the_hook_marks_with_the_exit_code() {
+        let hook = include_str!("../../src/features/terminal/cmdHook.cmd").replace("\r\n", "\n").replace('\n', "\r\n").replace("@ESC@", "\x1b");
+        let command = build_command("cmd", Some(&std::env::temp_dir().to_string_lossy()), Some("abc123"), Some(&hook)).unwrap();
+        let seen = drive(
+            command,
+            &[
+                ("", "abc123;B"),
+                ("call \"%WISP_CMD_HOOK%\" C ZWNobyBoaQ & echo hi & call \"%WISP_CMD_HOOK%\" D\r", "abc123;D;0"),
+                ("call \"%WISP_CMD_HOOK%\" C eA & cmd /c exit 7 & call \"%WISP_CMD_HOOK%\" D\r", "abc123;D;7"),
+            ],
+        );
+        let at = |needle: &str| seen.find(needle).unwrap_or_else(|| panic!("missing {needle:?} in {seen:?}"));
+        assert!(at("abc123;cwd=") < at("abc123;A"));
+        assert!(at("abc123;A") < at("abc123;B"));
+        assert!(at("abc123;B") < at("abc123;cmd=ZWNobyBoaQ"));
+        assert!(at("abc123;cmd=ZWNobyBoaQ") < at("abc123;C"));
+        assert!(at("abc123;C") < at("abc123;D;0"));
+        assert!(at("abc123;D;0") < at("abc123;D;7"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn git_bash_on_a_real_conpty_sends_the_marks_and_the_typed_command() {
+        if find_git_bash().is_none() {
+            return;
+        }
+        let rc = include_str!("../../src/features/terminal/bashIntegration.sh").replace('\r', "");
+        let command = build_command("bash", Some(&std::env::temp_dir().to_string_lossy()), Some("abc123"), Some(&rc)).unwrap();
+        let seen = drive(command, &[("", "abc123;B"), ("echo hello\r", "abc123;D;0"), ("false\r", "abc123;D;1")]);
+        let at = |needle: &str| seen.find(needle).unwrap_or_else(|| panic!("missing {needle:?} in {seen:?}"));
+        assert!(at("abc123;cwd=") < at("abc123;A"));
+        assert!(at("abc123;A") < at("abc123;B"));
+        assert!(at("abc123;cmd=ZWNobyBoZWxsbw") < at("abc123;C"));
+        assert!(at("abc123;C") < at("abc123;D;0"));
+        assert!(at("abc123;D;0") < at("abc123;D;1"));
+    }
+
+    /// A command can swallow the `& call hook D` at the end of the line it runs on (a `rem`, a `::` after the `&`, an `if`
+    /// that is false). The prompt still comes back, and asking the hook for the exit code there (what the session does)
+    /// closes the block with the real code. A `::` that is only an argument swallows nothing.
+    #[cfg(windows)]
+    #[test]
+    fn cmd_on_a_real_conpty_a_swallowed_end_mark_is_recovered_at_the_next_prompt() {
+        let hook = include_str!("../../src/features/terminal/cmdHook.cmd").replace("\r\n", "\n").replace('\n', "\r\n").replace("@ESC@", "\x1b");
+        let command = build_command("cmd", Some(&std::env::temp_dir().to_string_lossy()), Some("abc123"), Some(&hook)).unwrap();
+        let ask = "call \"%WISP_CMD_HOOK%\" D\r";
+        let line = |body: &str| format!("call \"%WISP_CMD_HOOK%\" C eA & {body} & call \"%WISP_CMD_HOOK%\" D\r");
+        let seen = drive(
+            command,
+            &[
+                ("", "abc123;B"),
+                (&line("echo x & rem y"), "abc123;B"),
+                (ask, "abc123;D;0"),
+                (&line(":: y"), "abc123;B"),
+                (ask, "abc123;D;0"),
+                (&line("if 1==2 echo no"), "abc123;B"),
+                (ask, "abc123;D;0"),
+                (&line("echo x :: y"), "abc123;B"),
+            ],
+        );
+        let runs: Vec<&str> = seen.split("abc123;C").skip(1).collect();
+        assert_eq!(runs.len(), 4, "{seen:?}");
+        let order = |run: &str| (run.find("abc123;A"), run.find("abc123;D;0"));
+        for run in [runs[0], runs[1], runs[2]] {
+            let (a, d) = order(run);
+            assert!(a.is_some() && d.is_some() && a < d, "the end mark was not swallowed before the prompt: {run:?}");
+        }
+        let (a, d) = order(runs[3]);
+        assert!(d.is_some() && d < a, "a :: argument swallowed the end mark: {:?}", runs[3]);
+    }
+
+    #[test]
+    fn the_cmd_prompt_carries_the_directory_and_the_prompt_marks() {
+        assert_eq!(cmd_prompt("ab12"), "$E]6973;ab12;cwd=$P$E\\$E]6973;ab12;A$E\\$P$G$E]6973;ab12;B$E\\");
+    }
+
+    #[test]
+    fn a_script_is_written_once_and_left_alone_while_it_is_the_same() {
+        let name = format!("wisp-test-{}.cmd", std::process::id());
+        let first = write_script(&name, "echo a").unwrap();
+        assert_eq!(fs::read_to_string(&first).unwrap(), "echo a");
+        let stamp = fs::metadata(&first).unwrap().modified().unwrap();
+        assert_eq!(write_script(&name, "echo a").unwrap(), first);
+        assert_eq!(fs::metadata(&first).unwrap().modified().unwrap(), stamp);
+        write_script(&name, "echo b").unwrap();
+        assert_eq!(fs::read_to_string(&first).unwrap(), "echo b");
+        let _ = fs::remove_file(&first);
     }
 
     #[test]

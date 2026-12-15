@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesQuery, TerminalLayout, tabTitle } from "./layout";
+import { dropTarget, matchesQuery, TerminalLayout, tabTitle } from "./layout";
 
 const two = () => {
   const layout = new TerminalLayout();
@@ -156,6 +156,68 @@ describe("panes", () => {
     layout.closeTab(tab.id);
     layout.insertTab(copy, 0);
     expect(layout.selectedTabId).toBe(tab.id);
+  });
+});
+
+describe("moving a pane onto another", () => {
+  const leafOf = (s: string) => ({ kind: "leaf", session: s });
+  const pair = (axis: string, a: string, b: string) => ({ kind: "split", axis, ratio: 0.5, first: leafOf(a), second: leafOf(b) });
+
+  it.each([
+    ["left", pair("horizontal", "b", "a")],
+    ["right", pair("horizontal", "a", "b")],
+    ["top", pair("vertical", "b", "a")],
+    ["bottom", pair("vertical", "a", "b")],
+  ] as const)("drops on the %s edge", (edge, expected) => {
+    const layout = two();
+    expect(layout.move("b", "a", edge)).toBe(true);
+    expect(layout.selectedTab!.root).toEqual(expected);
+    expect(layout.focusedSession).toBe("b");
+  });
+
+  it("takes the pane out of its old spot when the layout has three", () => {
+    const layout = two();
+    layout.split("vertical", "c");
+    expect(layout.move("c", "a", "top")).toBe(true);
+    expect(layout.selectedTab!.root).toEqual({ kind: "split", axis: "horizontal", ratio: 0.5, first: pair("vertical", "c", "a"), second: leafOf("b") });
+    expect(layout.selectedTab!.sessions.sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("swaps two panes on the centre", () => {
+    const layout = two();
+    layout.split("vertical", "c");
+    expect(layout.move("a", "c", "center")).toBe(true);
+    expect(layout.selectedTab!.frames.c).toEqual({ x: 0, y: 0, w: 0.5, h: 1 });
+    expect(layout.selectedTab!.frames.a).toEqual({ x: 0.5, y: 0.5, w: 0.5, h: 0.5 });
+  });
+
+  it("refuses itself and sessions that are not in the tab", () => {
+    const layout = two();
+    expect(layout.move("a", "a", "left")).toBe(false);
+    expect(layout.move("z", "a", "left")).toBe(false);
+    expect(layout.move("a", "z", "center")).toBe(false);
+  });
+
+  it("finds the pane and the zone under a point", () => {
+    const frames = { a: { x: 0, y: 0, w: 0.5, h: 1 }, b: { x: 0.5, y: 0, w: 0.5, h: 1 } };
+    expect(dropTarget({ x: 0.25, y: 0.5 }, frames, "a")).toBeNull();
+    expect(dropTarget({ x: 0.75, y: 0.5 }, frames, "a")).toEqual({ session: "b", edge: "center" });
+    expect(dropTarget({ x: 0.55, y: 0.5 }, frames, "a")?.edge).toBe("left");
+    expect(dropTarget({ x: 0.95, y: 0.5 }, frames, "a")?.edge).toBe("right");
+    expect(dropTarget({ x: 0.75, y: 0.05 }, frames, "a")?.edge).toBe("top");
+    expect(dropTarget({ x: 0.75, y: 0.95 }, frames, "a")?.edge).toBe("bottom");
+    expect(dropTarget({ x: 2, y: 2 }, frames, "a")).toBeNull();
+  });
+
+  it("moves a tab by id and clamps the slot", () => {
+    const layout = new TerminalLayout();
+    ["a", "b", "c"].forEach((s, i) => layout.addTab(s, `t${i}`));
+    layout.moveTabTo("t0", 3);
+    expect(layout.tabs.map((t) => t.id)).toEqual(["t1", "t2", "t0"]);
+    layout.moveTabTo("t2", 0);
+    expect(layout.tabs.map((t) => t.id)).toEqual(["t2", "t1", "t0"]);
+    layout.moveTabTo("zz", 0);
+    expect(layout.tabs.map((t) => t.id)).toEqual(["t2", "t1", "t0"]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BlockTracker, blockDuration, clearsScreen, decideRerun } from "./blocks";
+import { BlockTracker, OUTPUT_BUDGET_LINES, blockDuration, clearsScreen, decideRerun } from "./blocks";
 import type { ShellEvent } from "./marks";
 
 const run = (tracker: BlockTracker, command: string, code: number | null, at = 0) => {
@@ -114,7 +114,7 @@ describe("decideRerun", () => {
   });
   it("refuses a busy shell and an empty command", () => {
     expect(decideRerun("dir", true, false)).toEqual({ ok: false, refusal: "O shell está ocupado: espere o comando atual terminar." });
-    expect(decideRerun("  \n", true, true)).toEqual({ ok: false, refusal: "Sem comando para colar de novo." });
+    expect(decideRerun("  \n", true, true)).toEqual({ ok: false, refusal: "Sem comando para executar de novo." });
   });
   it("strips control characters", () => {
     expect(decideRerun("a\x07b", false, true)).toEqual({ ok: true, action: { kind: "type", text: "\x1bab\r" } });
@@ -137,5 +137,33 @@ describe("clearsScreen", () => {
     expect(clearsScreen("Clear-Host")).toBe(true);
     expect(clearsScreen("clear; dir")).toBe(false);
     expect(clearsScreen("echo clear")).toBe(false);
+  });
+});
+
+describe("the output budget of a tab", () => {
+  const lines = (count: number) => Array.from({ length: count }, (_, i) => ({ text: `l${i}`, runs: [] }));
+
+  it("drops the oldest output first, from its top, and counts it as omitted", () => {
+    const tracker = new BlockTracker();
+    for (const name of ["a", "b", "c", "d"]) run(tracker, name, 0);
+    expect(OUTPUT_BUDGET_LINES).toBe(150_000);
+    for (const block of tracker.blocks.slice(0, 3)) tracker.setOutput(block.id, lines(50_000));
+    expect(tracker.blocks.map((b) => b.dropped)).toEqual([0, 0, 0, 0]);
+    tracker.setOutput(tracker.blocks[3]!.id, lines(20_000));
+    const [a, b, c, d] = tracker.blocks;
+    expect(a!.output).toHaveLength(30_000);
+    expect(a!.output![0]!.text).toBe("l20000");
+    expect(a!.dropped).toBe(20_000);
+    expect([b!.output!.length, c!.output!.length, d!.output!.length]).toEqual([50_000, 50_000, 20_000]);
+  });
+
+  it("the block that was just set is the last to lose lines", () => {
+    const tracker = new BlockTracker();
+    run(tracker, "a", 0);
+    run(tracker, "b", 0);
+    tracker.setOutput(tracker.blocks[0]!.id, lines(100_000));
+    tracker.setOutput(tracker.blocks[1]!.id, lines(100_000));
+    expect(tracker.blocks.map((b) => b.dropped)).toEqual([50_000, 0]);
+    expect(tracker.blocks[1]!.output).toHaveLength(100_000);
   });
 });

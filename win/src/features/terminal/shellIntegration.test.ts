@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { integrationScript, makeNonce, planLaunch, powershellScript } from "./shellIntegration";
+import { bashScript, clearLineFor, cmdCommandLine, cmdHookScript, integrationScript, makeNonce, planLaunch, powershellScript } from "./shellIntegration";
 
 describe("makeNonce", () => {
   it("is 128 random bits as hex, new each time", () => {
@@ -51,8 +51,51 @@ describe("planLaunch", () => {
     const plan = planLaunch("pwsh", true, "n0nce");
     expect(plan).toEqual({ shell: "pwsh", integration: integrationScript("pwsh"), nonce: "n0nce", integrated: true });
   });
-  it("leaves cmd and a disabled integration plain", () => {
-    expect(planLaunch("cmd", true, "n")).toEqual({ shell: "cmd", integration: null, nonce: null, integrated: false });
-    expect(planLaunch("powershell", false, "n")).toEqual({ shell: "powershell", integration: null, nonce: null, integrated: false });
+  it("integrates Git Bash and cmd too, with the nonce", () => {
+    expect(planLaunch("bash", true, "n")).toEqual({ shell: "bash", integration: bashScript(), nonce: "n", integrated: true });
+    expect(planLaunch("cmd", true, "n")).toEqual({ shell: "cmd", integration: cmdHookScript(), nonce: "n", integrated: true });
+  });
+  it("leaves a disabled integration plain", () => {
+    for (const shell of ["pwsh", "powershell", "bash", "cmd"] as const) {
+      expect(planLaunch(shell, false, "n")).toEqual({ shell, integration: null, nonce: null, integrated: false });
+    }
+  });
+});
+
+describe("the Git Bash script", () => {
+  const script = bashScript();
+
+  it("is a script bash can read: no carriage returns, the nonce out of the environment first", () => {
+    expect(script).not.toContain("\r");
+    expect(script.split("\n")[0]).toBe("__wisp_nonce=$WISP_MARK_NONCE; unset WISP_MARK_NONCE");
+  });
+
+  it("emits Wisp's own OSC 6973 marks and the Windows folder as the plain $PWD", () => {
+    for (const mark of [";A", ";B", ";C", ";D;", "cwd=", "hist=", "cmd=", "declined"]) expect(script).toContain(mark);
+    expect(script).toContain('"$__wisp_nonce" "$PWD"');
+    expect(script).not.toContain("]133;");
+  });
+});
+
+describe("the cmd hook", () => {
+  const script = cmdHookScript();
+  const esc = String.fromCharCode(27);
+
+  it("writes the exit code on D, and the command and the start on C, with marks closed by ESC \\", () => {
+    expect(script).toContain(`${esc}]6973;%WISP_MARK_NONCE%;D;%ERRORLEVEL%${esc}\\`);
+    expect(script).toContain(`${esc}]6973;%WISP_MARK_NONCE%;cmd=%~2${esc}\\${esc}]6973;%WISP_MARK_NONCE%;C${esc}\\`);
+    expect(script.split("\r\n").every((line) => !line.includes("\n"))).toBe(true);
+  });
+
+  it("wraps a command line in the hook, joins lines with & and drops the padding of the base64", () => {
+    expect(cmdCommandLine("echo hi")).toBe('call "%WISP_CMD_HOOK%" C ZWNobyBoaQ & echo hi & call "%WISP_CMD_HOOK%" D');
+    expect(cmdCommandLine("a\n\n  b  ")).toContain(" & a & b & ");
+    expect(cmdCommandLine("é")).not.toContain("=");
+  });
+
+  it("clears the line the way each shell does", () => {
+    expect(clearLineFor("bash")).toBe("\x05\x15");
+    expect(clearLineFor("pwsh")).toBe("\x1b");
+    expect(clearLineFor("cmd")).toBe("\x1b");
   });
 });

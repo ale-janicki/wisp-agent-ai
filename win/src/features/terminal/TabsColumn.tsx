@@ -27,6 +27,9 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; title: string } | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  // The slot a dragged tab would land in: 0 is before the first tab, tabs.length after the last.
+  const [slot, setSlot] = useState<number | null>(null);
   const renaming = workspace.renamingTabId;
   const tabs = workspace.layout.tabs;
 
@@ -59,7 +62,7 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
         <button type="button" className={styles.iconButton} onClick={onToggle} title="Mostrar abas (Ctrl+Shift+B)" aria-label="Mostrar abas">
           <MenuIcon size={14} />
         </button>
-        <button type="button" className={styles.iconButton} onClick={() => workspace.openSession()} title="Nova aba (Ctrl+Shift+T)" aria-label="Nova aba">
+        <button type="button" className={styles.iconButton} onClick={() => workspace.openSession()} title="Nova aba (Ctrl+T)" aria-label="Nova aba">
           <PlusIcon size={14} />
         </button>
       </nav>
@@ -67,6 +70,17 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
   }
 
   const rows = tabs.map((tab, index) => ({ tab, index, ...info(tab) })).filter((r) => matchesQuery(query, [r.title, r.folder]));
+  // Dragging reorders the whole list, so it only makes sense while no search is hiding tabs.
+  const reorderable = query.trim() === "" && renaming === null;
+  const endDrag = () => {
+    setDragging(null);
+    setSlot(null);
+  };
+  const drop = () => {
+    const source = tabs.findIndex((t) => t.id === dragging);
+    if (dragging !== null && slot !== null && source >= 0) workspace.moveTab(dragging, slot > source ? slot - 1 : slot);
+    endDrag();
+  };
 
   return (
     <nav className={styles.column} aria-label="Abas do terminal">
@@ -82,7 +96,7 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
           <MenuIcon size={14} />
         </button>
       </div>
-      <button type="button" className={styles.newRow} onClick={() => workspace.openSession()} title="Nova aba (Ctrl+Shift+T)">
+      <button type="button" className={styles.newRow} onClick={() => workspace.openSession()} title="Nova aba (Ctrl+T)">
         <span className={styles.plus}>
           <PlusIcon size={13} />
         </span>
@@ -97,6 +111,25 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
             <div
               key={tab.id}
               className={`${styles.row} ${selected ? styles.selected : ""}`}
+              draggable={reorderable}
+              data-dragging={dragging === tab.id}
+              data-drop={dragging !== null && slot === index ? "before" : dragging !== null && slot === index + 1 && index === tabs.length - 1 ? "after" : undefined}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", tab.id);
+                setDragging(tab.id);
+              }}
+              onDragOver={(event) => {
+                if (dragging === null) return;
+                event.preventDefault();
+                const box = event.currentTarget.getBoundingClientRect();
+                setSlot(event.clientY < box.top + box.height / 2 ? index : index + 1);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                drop();
+              }}
+              onDragEnd={endDrag}
               onContextMenu={(event) => {
                 event.preventDefault();
                 setMenu({ id: tab.id, x: event.clientX, y: event.clientY, title });

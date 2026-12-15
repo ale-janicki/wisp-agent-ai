@@ -1,7 +1,15 @@
+/** A Git Bash path (`/c/Users/me`) as a Windows path, or null for the MSYS-only roots (`/usr`, `/tmp`) that have no drive. */
+export function windowsPathFromMsys(path: string): string | null {
+  const drive = /^\/([A-Za-z])(?:\/(.*))?$/.exec(path);
+  if (!drive) return null;
+  return `${drive[1]!.toUpperCase()}:\\${(drive[2] ?? "").replace(/\//g, "\\")}`;
+}
+
 export function directoryFromReport(report: string | null | undefined): string | null {
   const text = report?.trim();
   if (!text) return null;
   if (/^[A-Za-z]:[\\/]/.test(text) || text.startsWith("\\\\")) return text.replace(/\//g, "\\");
+  if (text.startsWith("/") && !text.startsWith("//")) return windowsPathFromMsys(text);
   if (!text.startsWith("file://")) return null;
   let url: URL;
   try {

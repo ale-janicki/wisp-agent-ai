@@ -1,4 +1,7 @@
-export type ShellId = "pwsh" | "powershell" | "cmd";
+import bashIntegration from "./bashIntegration.sh?raw";
+import cmdHook from "./cmdHook.cmd?raw";
+
+export type ShellId = "pwsh" | "powershell" | "bash" | "cmd";
 
 export type LaunchPlan = {
   shell: ShellId;
@@ -100,8 +103,49 @@ if ($global:__wispNonce -and -not $global:__wispHooked) {
 `;
 }
 
+/** Git Bash: the Mac script with the Windows differences, kept as a real file so bash can run it. */
+export function bashScript(): string {
+  return bashIntegration.replace(/\r/g, "");
+}
+
+const ESC = String.fromCharCode(27);
+
+/**
+ * cmd has no prompt hook or pre-exec, so the marks come from two places: the PROMPT variable (set by the app, see
+ * terminal.rs) writes cwd, A and B, and this batch file, run around each command line, writes cmd=, C and D.
+ * D reads %ERRORLEVEL% on the line that runs it; C first resets it to 0, since a builtin that succeeds leaves the old value.
+ */
+export function cmdHookScript(): string {
+  return cmdHook.replace(/\r?\n/g, "\r\n").replaceAll("@ESC@", ESC);
+}
+
+/** The line cmd runs for one submitted command: the hook announces it, runs it, and reports how it ended. */
+export function cmdCommandLine(text: string): string {
+  const joined = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join(" & ");
+  const bytes = new TextEncoder().encode(text.slice(0, 1024));
+  const encoded = btoa(String.fromCharCode(...bytes)).replace(/=+$/, "");
+  return `call "%WISP_CMD_HOOK%" C ${encoded} & ${joined} & call "%WISP_CMD_HOOK%" D`;
+}
+
+/** What clears the editor line of each shell before a command is typed in (Mac: Ctrl+E Ctrl+U). */
+export function clearLineFor(shell: ShellId): string {
+  return shell === "bash" ? "\x05\x15" : "\x1b";
+}
+
 export function integrationScript(shell: ShellId): string | null {
-  return shell === "pwsh" || shell === "powershell" ? powershellScript() : null;
+  switch (shell) {
+    case "pwsh":
+    case "powershell":
+      return powershellScript();
+    case "bash":
+      return bashScript();
+    case "cmd":
+      return cmdHookScript();
+  }
 }
 
 export function planLaunch(shell: ShellId, enabled: boolean, nonce: string): LaunchPlan {

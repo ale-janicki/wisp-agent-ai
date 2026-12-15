@@ -19,12 +19,20 @@ export type Shortcut =
   | { type: "toggleTabs" }
   | { type: "find" }
   | { type: "toggleGrid" }
-  | { type: "jumpBlock"; offset: 1 | -1 }
+  | { type: "jumpBlock"; offset: 1 | -1; extend: boolean }
   | { type: "copy"; what: "command" | "output" };
 
 const ARROWS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
 
-/** fullScreen: a program owns the keys (vim, htop, less, or any running command), so plain Ctrl+letter and Ctrl+arrow belong to it. */
+/**
+ * fullScreen: a program owns the keys (vim, htop, less, or any running command), so plain Ctrl+letter and Ctrl+arrow belong to it.
+ *
+ * The Mac app takes Command for the app and leaves Control to the line editor. Windows has only Ctrl, so:
+ *  - a Command shortcut whose letter is not a line-editing key keeps the plain Ctrl (Ctrl+T, Ctrl+F, Ctrl+1..9, Ctrl+Tab);
+ *  - one whose letter is an editing key (W, D, A, E, U, K, R, L, C) becomes Ctrl+Shift (Ctrl+Shift+W, Ctrl+Shift+D);
+ *  - one that already uses Shift on the Mac becomes Ctrl+Shift too (Ctrl+Shift+T reopens, Ctrl+Shift+R renames);
+ *  - a Mac Command+Shift+Control chord becomes Ctrl+Alt+Shift.
+ */
 export type ShortcutContext = { fullScreen?: boolean };
 
 export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut | null {
@@ -41,10 +49,10 @@ export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut
     if (e.key === "Tab") return { type: "adjacentTab", offset: 1 };
     if (/^[1-9]$/.test(e.key)) return e.key === "9" ? { type: "lastTab" } : { type: "selectTab", index: Number(e.key) - 1 };
     if (context.fullScreen) return null;
-    if (e.key === "ArrowUp") return { type: "jumpBlock", offset: -1 };
-    if (e.key === "ArrowDown") return { type: "jumpBlock", offset: 1 };
+    if (e.key === "ArrowUp") return { type: "jumpBlock", offset: -1, extend: false };
+    if (e.key === "ArrowDown") return { type: "jumpBlock", offset: 1, extend: false };
     if (letter === "t") return { type: "newTab" };
-    if (letter === "w") return { type: "closePane" };
+    if (letter === "f") return { type: "find" };
     return null;
   }
   if (shift && !alt) {
@@ -52,8 +60,10 @@ export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut
     if (e.key === "Enter") return { type: "maximize" };
     if (e.code === "BracketLeft" || e.key === "{" || e.key === "[") return { type: "adjacentPane", offset: -1 };
     if (e.code === "BracketRight" || e.key === "}" || e.key === "]") return { type: "adjacentPane", offset: 1 };
+    if (!context.fullScreen && e.key === "ArrowUp") return { type: "jumpBlock", offset: -1, extend: true };
+    if (!context.fullScreen && e.key === "ArrowDown") return { type: "jumpBlock", offset: 1, extend: true };
     switch (letter) {
-      case "t": return { type: "newTab" };
+      case "t": return { type: "reopenTab" };
       case "w": return { type: "closePane" };
       case "r": return { type: "rename" };
       case "d": return { type: "split", axis: "horizontal" };
@@ -67,14 +77,24 @@ export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut
   if (alt && !shift) {
     if (e.code === "BracketLeft" || e.key === "[") return { type: "adjacentTab", offset: -1 };
     if (e.code === "BracketRight" || e.key === "]") return { type: "adjacentTab", offset: 1 };
+    // A new tab from a full-screen program, which keeps plain Ctrl+T.
+    if (letter === "t") return { type: "newTab" };
     return null;
   }
   if (e.key === "ArrowLeft") return { type: "moveTab", offset: -1 };
   if (e.key === "ArrowRight") return { type: "moveTab", offset: 1 };
   switch (letter) {
-    case "t": return { type: "reopenTab" };
     case "d": return { type: "split", axis: "vertical" };
     case "c": return { type: "copy", what: "output" };
     default: return null;
   }
 }
+
+/** The shortcuts that act on the tabs, which work whenever the Terminal screen is in front, even with no pane focused. */
+export const isTabShortcut = (shortcut: Shortcut): boolean =>
+  shortcut.type === "newTab" ||
+  shortcut.type === "reopenTab" ||
+  shortcut.type === "rename" ||
+  shortcut.type === "selectTab" ||
+  shortcut.type === "lastTab" ||
+  shortcut.type === "adjacentTab";

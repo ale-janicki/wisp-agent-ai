@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { BlockList, countMatches } from "./BlockList";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BlockList } from "./BlockList";
+import { findMatches, marksByBlock } from "./blockSearch";
 import { ContextChips } from "./ContextChips";
 import { FindBar } from "./FindBar";
 import { InputEditor } from "./InputEditor";
@@ -33,6 +34,7 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [focusKey, setFocusKey] = useState(0);
+  const [gridResult, setGridResult] = useState({ index: -1, count: 0 });
   const engine = session.engine;
   const grid = session.mode.kind === "grid";
   const note = endedNote(session);
@@ -76,17 +78,56 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const total = countMatches(session, query);
+  const { live } = session;
+  const matches = useMemo(
+    () =>
+      grid || !query
+        ? []
+        : findMatches(
+            query,
+            session.blocks.blocks.map((b) => ({ id: b.id, command: b.command, output: b.status.kind === "running" ? (live && live.id === b.id ? live.lines : null) : b.output })),
+          ),
+    // The blocks change in place; the session version says when they did.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [grid, query, version, session],
+  );
+  const total = grid ? gridResult.count : matches.length;
+  const current = total === 0 ? 0 : grid ? Math.max(0, gridResult.index) + 1 : Math.min(index, total - 1) + 1;
+  const marks = useMemo(() => marksByBlock(matches, matches.length > 0 ? Math.min(index, matches.length - 1) : null), [matches, index]);
+  const [revealKey, setRevealKey] = useState(0);
+  const reveal = useMemo(() => {
+    const match = matches[Math.min(index, matches.length - 1)];
+    return match ? { blockId: match.blockId, field: match.field, line: match.line, key: revealKey } : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, revealKey, matches.length === 0, query]);
+
+  useEffect(() => {
+    engine.find?.onResults((resultIndex, count) => setGridResult({ index: resultIndex, count }));
+  }, [engine]);
+
   const step = useCallback(
     (by: number) => {
       if (grid) {
         if (query) (by > 0 ? engine.find?.next(query) : engine.find?.previous(query));
         return;
       }
-      if (total > 0) setIndex((i) => (i + by + total) % total);
+      if (matches.length > 0) {
+        setIndex((i) => (Math.min(i, matches.length - 1) + by + matches.length) % matches.length);
+        setRevealKey((k) => k + 1);
+      }
     },
-    [grid, engine, query, total],
+    [grid, engine, query, matches.length],
   );
+
+  const closeFind = useCallback(() => {
+    engine.find?.clear();
+    setQuery("");
+    setGridResult({ index: -1, count: 0 });
+    onCloseFind();
+    // Focus goes back to where the typing is.
+    if (grid) engine.focus?.();
+    else setFocusKey((k) => k + 1);
+  }, [engine, grid, onCloseFind]);
 
   return (
     <div
@@ -102,7 +143,10 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
         else engine.focus?.();
       }}
       onKeyDownCapture={(event) => {
-        if (event.key !== "F3" || !findOpen || event.ctrlKey || event.altKey || event.metaKey) return;
+        if (!findOpen || event.altKey || event.metaKey) return;
+        // F3 and Shift+F3, or exactly Ctrl+G (Ctrl+Shift+G is not ours). Keys typed into a program that owns the screen stay its own.
+        const next = event.key === "F3" ? !event.ctrlKey : event.key.toLowerCase() === "g" && event.ctrlKey && !event.shiftKey;
+        if (!next || (grid && host.current?.contains(event.target as Node))) return;
         event.preventDefault();
         event.stopPropagation();
         step(event.shiftKey ? -1 : 1);
@@ -114,22 +158,26 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
           onQuery={(q) => {
             setQuery(q);
             setIndex(0);
+            setRevealKey((k) => k + 1);
+            if (grid) {
+              if (q) engine.find?.next(q);
+              else {
+                engine.find?.clear();
+                setGridResult({ index: -1, count: 0 });
+              }
+            }
           }}
-          current={total > 0 ? index + 1 : 0}
+          current={current}
           total={total}
           onPrevious={() => step(-1)}
           onNext={() => step(1)}
-          onClose={() => {
-            engine.find?.clear();
-            setQuery("");
-            onCloseFind();
-          }}
+          onClose={closeFind}
         />
       )}
       <div className={styles.grid} ref={host} data-visible={grid} aria-hidden={!grid} />
       {!grid && (
         <div className={styles.layer}>
-          <BlockList session={session} onNotice={setNotice} findQuery={query} findIndex={index} />
+          <BlockList session={session} onNotice={setNotice} marks={marks} reveal={reveal} />
           {notice && (
             <div className={styles.notice} role="status">
               {notice}

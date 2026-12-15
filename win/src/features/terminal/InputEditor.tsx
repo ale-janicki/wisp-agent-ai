@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CompletionMenu } from "./CompletionMenu";
-import { commonPrefix, complete, type Completion } from "./completion";
+import { commandSpans, programLookup } from "./commandSyntax";
+import { BUILTINS, commonPrefix, complete, type Completion } from "./completion";
 import type { CompletionSource } from "./completionSource";
 import { HistoryNavigator, type CommandHistory } from "./history";
+import { blockText } from "./BlockRow";
+import { sanitize } from "./blocks";
+import { controlEdit } from "./lineEdit";
 import type { TerminalSession } from "./session";
 import styles from "./Pane.module.css";
 
@@ -36,6 +40,27 @@ function keyBytes(event: KeyboardEvent<HTMLTextAreaElement>, applicationCursor: 
   }
   if (altKey) return `\x1b${key}`;
   return key;
+}
+
+const SPAN_CLASS = { string: styles.synString, flag: styles.synFlag, path: styles.synPath } as const;
+
+/** The text of the line with its words coloured; it sits under the transparent textarea and must take exactly the same room. */
+function Highlighted({ text, lookup }: { text: string; lookup: ReturnType<typeof programLookup> }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const span of commandSpans(text, lookup.isProgram, lookup.isPrefixOfProgram)) {
+    if (span.start > at) parts.push(text.slice(at, span.start));
+    const className = span.kind === "command" ? (span.resolved ? styles.synOk : styles.synError) : SPAN_CLASS[span.kind];
+    parts.push(
+      <span key={span.start} className={className} data-syntax={span.kind === "command" ? (span.resolved ? "command" : "unknown") : span.kind}>
+        {text.slice(span.start, span.end)}
+      </span>,
+    );
+    at = span.end;
+  }
+  parts.push(text.slice(at));
+  // A trailing line break needs something after it, or the last (empty) line has no height.
+  return <>{parts}{text.endsWith("\n") ? "​" : null}</>;
 }
 
 type Search = { query: string; results: string[]; selection: number };
@@ -89,6 +114,8 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
   });
 
   const context = useCallback(() => completion.context(session.directory, session.home), [completion, session]);
+  const lookup = useMemo(() => programLookup(BUILTINS, () => context().executables()), [context]);
+  const mirror = useRef<HTMLDivElement>(null);
   const candidates = useCallback(
     (value: string, position: number): Completion[] => (area.current && area.current.selectionStart !== area.current.selectionEnd ? [] : complete(value, position, context())),
     [context],
@@ -207,6 +234,12 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
     if (plainCtrl && key.toLowerCase() === "c") {
       if (el.selectionStart !== el.selectionEnd) return;
       event.preventDefault();
+      // With the line empty and blocks picked, Ctrl+C copies them (Command+C on the Mac); otherwise it is the interrupt.
+      const picked = session.blocks.blocks.filter((b) => session.selectedIds.has(b.id));
+      if (text === "" && picked.length > 0) {
+        void window.navigator.clipboard.writeText(picked.map((b) => blockText(b, "commandAndOutput")).join("\n\n"));
+        return;
+      }
       session.write("\x03");
       setText("");
       close();
@@ -215,17 +248,18 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
     }
     if (plainCtrl) {
       const lower = key.toLowerCase();
-      const at = el.selectionStart;
       const handled = (): void => event.preventDefault();
       if (lower === "r") { handled(); return openSearch(); }
       if (lower === "l") { handled(); return session.clearBlocks(); }
-      if (lower === "d") {
-        if (text === "") { handled(); session.write("\x04"); }
-        return;
+      // Ctrl+D ends the shell on an empty line and deletes the character ahead otherwise; A E U K W edit the current line, as in the Mac's input.
+      if (lower === "d" && text === "") { handled(); session.write("\x04"); return; }
+      const edit = controlEdit(lower, text, el.selectionStart, el.selectionEnd);
+      if (edit) {
+        handled();
+        close();
+        if ("range" in edit) return replaceText(edit.range, edit.insert);
+        return el.setSelectionRange(edit.cursor, edit.cursor);
       }
-      if (lower === "u") { handled(); close(); return replaceText([0, at], ""); }
-      if (lower === "k") { handled(); close(); return replaceText([at, text.length], ""); }
-      if (lower === "a") { handled(); close(); return el.select(); }
     }
     if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && key === "Backspace") {
       event.preventDefault();
@@ -243,6 +277,10 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
       else if (items.length > 0) accept(selection);
       else complete1();
       return;
+    }
+    if (key === "Escape" && items.length === 0 && session.selectedIds.size > 0) {
+      event.preventDefault();
+      return session.selectBlock(null);
     }
     if (items.length > 0) {
       if (key === "Escape") { event.preventDefault(); return close(); }
@@ -288,7 +326,7 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
     setMoved(false);
   };
 
-  const rows = Math.min(8, Math.max(1, text.split("\n").length));
+  const rows = Math.min(10, Math.max(1, text.split("\n").length));
   const menu = useMemo(() => {
     if (search) {
       const rowsOf: Completion[] =
@@ -304,6 +342,10 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
   return (
     <div className={styles.editor}>
       {menu && <CompletionMenu items={menu.items} selected={menu.selected} header={menu.header} onPick={menu.pick} />}
+      <div className={styles.inputBox}>
+        <div className={styles.highlight} ref={mirror} aria-hidden data-testid="syntax">
+          {!running && <Highlighted text={text} lookup={lookup} />}
+        </div>
       <textarea
         ref={area}
         className={styles.input}
@@ -315,6 +357,9 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
+        onScroll={(event) => {
+          if (mirror.current) mirror.current.scrollTop = event.currentTarget.scrollTop;
+        }}
         onKeyDown={onKeyDown}
         onChange={(event) => {
           if (!running) return onChange(event.target.value, event.target.selectionStart);
@@ -334,15 +379,26 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
           setText("");
         }}
         onPaste={(event) => {
-          if (!running) return;
+          if (search) {
+            // A paste while searching the history goes into the query, one line of it.
+            event.preventDefault();
+            const clip = event.clipboardData.getData("text").replace(/\r?\n[\s\S]*$/, "");
+            return setQuery(search.query + sanitize(clip));
+          }
           event.preventDefault();
-          session.paste(event.clipboardData.getData("text"));
+          const clip = event.clipboardData.getData("text");
+          if (running) return session.paste(clip);
+          // Control characters out and line ends as \n, so what lands in the line is what will be sent.
+          const target = event.currentTarget;
+          close();
+          replaceText([target.selectionStart, target.selectionEnd], sanitize(clip.replace(/\r\n?/g, "\n")));
         }}
         onMouseDown={() => {
           close();
           setSearch(null);
         }}
       />
+      </div>
     </div>
   );
 }

@@ -9,6 +9,45 @@
   min-width: 0;
   min-height: 0;
 }
+.grip {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  z-index: 6;
+  transform: translateX(-50%);
+  padding: 0 var(--space-s);
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 14px;
+  cursor: grab;
+  opacity: 0;
+  touch-action: none;
+}
+.frame:hover .grip,
+.frame[data-moving="true"] .grip {
+  opacity: 1;
+}
+.grip:hover {
+  background: var(--highlight);
+}
+.frame[data-moving="true"] {
+  opacity: 0.6;
+}
+.dropZone {
+  position: absolute;
+  z-index: 7;
+  background: var(--accent-fill);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-nav);
+  pointer-events: none;
+  inset: 0;
+}
+.dropZone[data-edge="left"] { right: 50%; }
+.dropZone[data-edge="right"] { left: 50%; }
+.dropZone[data-edge="top"] { bottom: 50%; }
+.dropZone[data-edge="bottom"] { top: 50%; }
+.dropZone[data-edge="center"] { inset: 20%; }
 .divider {
   position: absolute;
   z-index: 5;
@@ -98,6 +137,24 @@
 .block[data-selected="true"] {
   background: var(--accent-fill);
   border-color: var(--accent-fill);
+}
+/* A command that failed: a red wash and a bar on the left. */
+.block[data-failed="true"] {
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--error);
+}
+.block[data-failed="true"][data-selected="true"] {
+  background: color-mix(in srgb, var(--error) 22%, var(--accent-fill));
+}
+.mark {
+  background: rgba(245, 216, 74, 0.45);
+  color: inherit;
+  border-radius: 2px;
+}
+.markCurrent {
+  background: rgba(255, 140, 26, 0.75);
+  color: inherit;
+  border-radius: 2px;
 }
 .blockHead {
   position: relative;
@@ -260,22 +317,65 @@
 .editor {
   position: relative;
 }
-.input {
-  display: block;
-  width: 100%;
-  resize: none;
-  padding: var(--space-s) var(--space-m);
+.inputBox {
+  position: relative;
   border: 1px solid var(--stroke);
   border-radius: var(--radius-nav);
   background: var(--surface-hi);
+}
+.inputBox:focus-within {
+  border-color: var(--accent-fill);
+}
+.input,
+.highlight {
+  box-sizing: border-box;
+  padding: var(--space-s) var(--space-m);
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  tab-size: 8;
+}
+.input {
+  position: relative;
+  display: block;
+  width: 100%;
+  resize: none;
+  border: 0;
+  background: transparent;
+  /* the coloured copy underneath shows the text; the caret stays visible */
+  color: transparent;
+  caret-color: var(--text-primary);
   outline: 0;
   user-select: text;
 }
-.input:focus {
-  border-color: var(--accent-fill);
+.input::selection {
+  background: var(--accent-fill);
+  color: transparent;
+}
+.highlight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  pointer-events: none;
+}
+.synOk {
+  color: var(--ok);
+}
+.synError {
+  color: var(--error);
+}
+.synString {
+  color: var(--busy);
+}
+.synFlag {
+  color: var(--accent-teal);
+}
+.synPath {
+  color: var(--text-secondary);
 }
 .input::placeholder {
   color: var(--text-tertiary);

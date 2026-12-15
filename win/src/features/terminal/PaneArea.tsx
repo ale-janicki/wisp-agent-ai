@@ -1,5 +1,5 @@
-import { useRef } from "react";
-import type { Divider, Tab } from "./layout";
+import { useRef, useState } from "react";
+import { dropTarget, type Divider, type DropEdge, type Tab } from "./layout";
 import { Pane } from "./Pane";
 import { useWorkspace } from "./hooks";
 import type { TerminalStore } from "./store";
@@ -14,6 +14,7 @@ export function PaneArea({ store, tab, findFor, onCloseFind }: Props) {
   useWorkspace(workspace);
   const area = useRef<HTMLDivElement>(null);
   const frames = tab.frames;
+  const [moving, setMoving] = useState<{ session: string; over: { session: string; edge: DropEdge } | null } | null>(null);
   const split = Object.keys(frames).length > 1;
 
   const drag = (divider: Divider, event: React.PointerEvent<HTMLDivElement>) => {
@@ -33,6 +34,34 @@ export function PaneArea({ store, tab, findFor, onCloseFind }: Props) {
     target.addEventListener("pointercancel", stop);
   };
 
+  // Dragging a pane by its grip: the pane under the pointer shows the edge it would take, and releasing moves it there.
+  const grab = (session: string, event: React.PointerEvent<HTMLElement>) => {
+    const box = area.current?.getBoundingClientRect();
+    if (!box || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const where = (e: PointerEvent) => dropTarget({ x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height }, frames, session);
+    let over = null as ReturnType<typeof where>;
+    setMoving({ session, over });
+    const move = (e: PointerEvent) => {
+      over = where(e);
+      setMoving({ session, over });
+    };
+    const stop = (e: PointerEvent) => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", stop);
+      target.removeEventListener("pointercancel", stop);
+      const final = e.type === "pointerup" ? where(e) : null;
+      setMoving(null);
+      if (final) workspace.movePane(session, final.session, final.edge);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", stop);
+    target.addEventListener("pointercancel", stop);
+  };
+
   return (
     <div className={styles.area} ref={area}>
       {tab.sessions
@@ -42,7 +71,13 @@ export function PaneArea({ store, tab, findFor, onCloseFind }: Props) {
           const rect = frames[id]!;
           if (!session) return null;
           return (
-            <div key={id} className={styles.frame} style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.w), height: pct(rect.h) }}>
+            <div key={id} className={styles.frame} data-moving={moving?.session === id} style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.w), height: pct(rect.h) }}>
+              {split && (
+                <span className={styles.grip} role="button" aria-label="Arrastar painel" title="Arrastar painel" onPointerDown={(event) => grab(id, event)}>
+                  ⋮⋮
+                </span>
+              )}
+              {moving?.over?.session === id && <span className={styles.dropZone} data-edge={moving.over.edge} aria-hidden />}
               <Pane
                 store={store}
                 session={session}

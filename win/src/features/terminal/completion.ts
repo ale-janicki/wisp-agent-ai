@@ -26,6 +26,10 @@ export const BUILTINS: readonly string[] = [
   "Start-Process", "Out-File", "Format-Table", "ForEach-Object", "Where-Object", "Select-Object", "Sort-Object", "Measure-Object",
   "Import-Module", "Get-Module", "Set-ExecutionPolicy", "Clear-Host", "Push-Location", "Pop-Location", "Resolve-Path",
   "if", "else", "elseif", "foreach", "for", "while", "do", "switch", "function", "return", "try", "catch", "finally",
+  // bash (Git Bash) and cmd
+  "alias", "unalias", "export", "unset", "source", "read", "test", "printf", "let", "local", "declare", "eval", "exec", "trap", "wait", "jobs", "fg", "bg",
+  "break", "continue", "then", "fi", "done", "case", "esac", "in", "until",
+  "assoc", "call", "chdir", "color", "date", "doskey", "endlocal", "ftype", "goto", "mklink", "path", "pause", "prompt", "rem", "setlocal", "shift", "time", "title", "ver", "vol",
 ];
 
 const DIRECTORY_ONLY = new Set(["cd", "pushd", "rmdir", "rd", "sl", "set-location", "push-location"]);
