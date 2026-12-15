@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-import os
 import json
+import os
+import time
 import webbrowser
+from collections import OrderedDict
 from pathlib import Path
 from typing import Callable
 
@@ -18,7 +20,9 @@ from ..agenda.dpapi import SecretFile, default_protector
 from . import media, spotify
 
 FEATURE = "music"
-EMPTY_SENTENCE = "Abra o Spotify ou o Music para ver o que está tocando"
+EMPTY_SENTENCE = "Abra o Spotify ou outro player de mídia para ver o que está tocando"
+ARTWORK_RETRY_SECONDS = 30.0
+ARTWORK_CACHE = 32
 CONNECT_SENTENCE = "Cole o Client ID do seu app do Spotify antes de conectar."
 
 
@@ -49,8 +53,7 @@ class MusicService:
         self.api, self.backend, self.opener = api, backend, opener
         self.runner = oauth.LoginRunner()
         self.error: str | None = None
-        self._artwork_key: str | None = None
-        self._artwork: str | None = None
+        self._artwork: OrderedDict[str, tuple[str | None, float]] = OrderedDict()
 
     def status(self) -> dict:
         return {"storage": self.api.storage_available, "has_client_id": bool(load_client_id()),
@@ -161,7 +164,15 @@ async def get_now(request: Request) -> Response:
         track = await backend.now()
     except Exception:  # noqa: BLE001
         track = None
-    return JSONResponse({"track": track.as_json() if track else None, "empty": EMPTY_SENTENCE})
+    empty = EMPTY_SENTENCE
+    if track is None:
+        try:
+            idle = await backend.idle_player()
+        except Exception:  # noqa: BLE001
+            idle = None
+        if idle:
+            empty = f"Nada tocando no {idle}"
+    return JSONResponse({"track": track.as_json() if track else None, "empty": empty})
 
 
 async def get_artwork(request: Request) -> Response:
@@ -169,13 +180,20 @@ async def get_artwork(request: Request) -> Response:
     key = request.query_params.get("key", "")
     if svc.backend is None:
         return JSONResponse({"data_url": None})
-    if key and key == svc._artwork_key:
-        return JSONResponse({"data_url": svc._artwork})
+    now = time.monotonic()
+    cached = svc._artwork.get(key) if key else None
+    # A cover that was not ready is asked for again after a while (the Mac retries after 30 s).
+    if cached is not None and (cached[0] is not None or now - cached[1] < ARTWORK_RETRY_SECONDS):
+        svc._artwork.move_to_end(key)
+        return JSONResponse({"data_url": cached[0]})
     try:
         url = media.artwork_data_url(await svc.backend.artwork())
     except Exception:  # noqa: BLE001
         url = None
-    svc._artwork_key, svc._artwork = key, url
+    if key:
+        svc._artwork[key] = (url, now)
+        while len(svc._artwork) > ARTWORK_CACHE:
+            svc._artwork.popitem(last=False)
     return JSONResponse({"data_url": url})
 
 

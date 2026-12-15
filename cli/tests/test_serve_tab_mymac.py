@@ -10,6 +10,7 @@ class FakeProbe:
         self.procs = [{"pid": 4, "name": "a.exe", "cpu": 3.0, "rss": 900}, {"pid": 5, "name": "b.exe", "cpu": 80.0, "rss": 10},
                       {"pid": 6, "name": "c.exe", "cpu": 80.0, "rss": 500}]
         self.used = 6
+        self.calls = {"processes": 0, "volumes": 0, "battery": 0}
 
     def machine(self):
         return {"name": "PC-DA-MARIA", "cpu": "CPU X", "os": "Windows 11", "build": "10.0.22631", "cores": 4,
@@ -24,16 +25,22 @@ class FakeProbe:
     def network(self):
         return self.net
 
+    def load_average(self):
+        return [0.5, 0.25, 0.125]
+
     def volumes(self):
+        self.calls["volumes"] += 1
         return [{"id": "C:\\", "name": "C:\\", "total": 100, "available": 40, "is_boot": True}]
 
     def battery(self):
+        self.calls["battery"] += 1
         return None
 
     def temperatures(self):
         return None
 
     def processes(self):
+        self.calls["processes"] += 1
         return self.procs
 
 
@@ -82,7 +89,24 @@ def test_routes_serve_machine_and_sample(monkeypatch):
     monkeypatch.setattr(mymac, "_sampler", mymac.Sampler(FakeProbe()))
     c = client()
     assert c.get("/api/mymac/machine").json()["name"] == "PC-DA-MARIA"
-    assert c.get("/api/mymac/sample").json()["cpu"] == {"total": 0.25}
+    assert c.get("/api/mymac/sample").json()["cpu"] == {"total": 0.25, "load": [0.5, 0.25, 0.125]}
+
+
+def test_processes_are_listed_every_fifth_sample_and_volumes_and_battery_every_fifteenth():
+    probe = FakeProbe()
+    sampler = mymac.Sampler(probe)
+    for _ in range(16):
+        sample = sampler.sample()
+    assert probe.calls == {"processes": 4, "volumes": 2, "battery": 2}
+    assert [p["pid"] for p in sample["top_cpu"]] == [6, 5, 4] and sample["volumes"][0]["total"] == 100
+
+
+def test_a_probe_without_a_load_average_reports_none_for_it():
+    class NoLoad(FakeProbe):
+        def load_average(self):
+            return None
+
+    assert mymac.Sampler(NoLoad()).sample()["cpu"]["load"] is None
 
 
 def test_psutil_probe_reads_this_machine():

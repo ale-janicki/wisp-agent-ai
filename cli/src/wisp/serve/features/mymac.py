@@ -13,7 +13,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import winsensors
+
 PROCESS_ROWS = 5
+PROCESS_EVERY = 5  # samples between process listings (the Mac: every 5th, volumes and battery every 15th)
+SLOW_EVERY = 15
+GENERIC_NAMES = {"", "system product name", "to be filled by o.e.m.", "default string", "system version", "none", "n/a",
+                 "not applicable", "o.e.m.", "oem"}
 UNAVAILABLE_PROCESSES = "Não consegui listar os processos"
 ELEVATED = {"System Idle Process", "Idle"}
 
@@ -26,6 +32,7 @@ class Probe(Protocol):
     def volumes(self) -> list[dict]: ...
     def battery(self) -> dict | None: ...
     def temperatures(self) -> dict | None: ...
+    def load_average(self) -> list[float] | None: ...
     def processes(self) -> list[dict] | None: ...
 
 
@@ -38,6 +45,8 @@ class Sampler:
         self.probe, self.clock = probe, clock
         self._net: tuple[str, int, int, float] | None = None
         self._machine: dict | None = None
+        self._count = 0
+        self._slow: dict = {}
         self._lock = threading.Lock()
 
     def machine(self) -> dict:
@@ -52,10 +61,15 @@ class Sampler:
                 total = memory["total"]
                 memory = {**memory, "used_fraction": min(1.0, memory["used"] / total) if total else 0.0}
                 memory["pressure"] = pressure(memory["used_fraction"])
-            processes = self.probe.processes()
+            turn, self._count = self._count, self._count + 1
+            if turn % PROCESS_EVERY == 0 or "processes" not in self._slow:
+                self._slow["processes"] = self.probe.processes()
+            if turn % SLOW_EVERY == 0 or "volumes" not in self._slow:
+                self._slow["volumes"], self._slow["battery"] = self.probe.volumes(), self.probe.battery()
+            processes = self._slow["processes"]
             return {"cpu": self._cpu(), "memory": memory, "network": self._network(),
-                    "volumes": self.probe.volumes(), "temperature": self.probe.temperatures(),
-                    "battery": self.probe.battery(),
+                    "volumes": self._slow["volumes"], "temperature": self.probe.temperatures(),
+                    "battery": self._slow["battery"],
                     "top_cpu": None if processes is None else sorted(
                         processes, key=lambda p: (p["cpu"], p["pid"]), reverse=True)[:PROCESS_ROWS],
                     "top_memory": None if processes is None else sorted(
@@ -63,7 +77,10 @@ class Sampler:
 
     def _cpu(self) -> dict | None:
         total = self.probe.cpu_fraction()
-        return None if total is None else {"total": min(1.0, max(0.0, total))}
+        if total is None:
+            return None
+        load = getattr(self.probe, "load_average", lambda: None)()
+        return {"total": min(1.0, max(0.0, total)), "load": load}
 
     def _network(self) -> dict | None:
         info = self.probe.network()
@@ -85,7 +102,10 @@ class PsutilProbe:
         import psutil
         self.ps = psutil
         self._procs: dict[int, "psutil.Process"] = {}
+        self._zones = winsensors.ThermalZones() if sys.platform == "win32" else None
+        self._health = winsensors.BatteryHealth() if sys.platform == "win32" else None
         psutil.cpu_percent(None)
+        self.load_average()  # psutil starts its load sampler on the first call; the next ones have a history
 
     def machine(self) -> dict:
         ps = self.ps
@@ -100,12 +120,21 @@ class PsutilProbe:
             os_label = f"Windows {release}"
         else:
             os_label, build = f"{major} {platform.release()}", ""
-        return {"name": socket.gethostname(), "cpu": _cpu_name(), "os": os_label, "build": build,
+        host = socket.gethostname()
+        model = _model_name()
+        return {"name": model or host, "model": model or "", "host": host, "cpu": _cpu_name(), "os": os_label, "build": build,
                 "cores": ps.cpu_count(logical=False) or ps.cpu_count(logical=True) or 0,
                 "threads": ps.cpu_count(logical=True) or 0, "boot_time": ps.boot_time()}
 
     def cpu_fraction(self) -> float | None:
         return self.ps.cpu_percent(None) / 100.0
+
+    def load_average(self) -> list[float] | None:
+        """The 1, 5 and 15 minute load psutil keeps on Windows (from the processor queue length); None where it has none."""
+        try:
+            return [float(v) for v in self.ps.getloadavg()]
+        except (AttributeError, OSError):
+            return None
 
     def memory(self) -> dict | None:
         mem, swap = self.ps.virtual_memory(), self.ps.swap_memory()
@@ -139,14 +168,15 @@ class PsutilProbe:
                 usage = self.ps.disk_usage(part.mountpoint)
             except OSError:
                 continue
-            found.append({"id": part.mountpoint, "name": part.mountpoint, "total": usage.total,
+            found.append({"id": part.mountpoint, "name": _volume_name(part.mountpoint), "total": usage.total,
                           "available": usage.free, "is_boot": part.mountpoint.upper() == boot.upper()})
         return found
 
     def battery(self) -> dict | None:
         status = _power_status()
         if status is not None:
-            return status
+            health = self._health.read() if self._health else None
+            return {**status, "cycles": health["cycles"] if health else None, "health": health["health"] if health else None}
         battery = self.ps.sensors_battery()
         if battery is None:
             return None
@@ -154,9 +184,11 @@ class PsutilProbe:
         state = "charged" if plugged and battery.percent >= 100 else "charging" if plugged else "discharging"
         left = battery.secsleft if isinstance(battery.secsleft, int) and battery.secsleft > 0 else None
         return {"percent": int(round(battery.percent)), "state": state,
-                "minutes_to_empty": left // 60 if left and state == "discharging" else None}
+                "minutes_to_empty": left // 60 if left and state == "discharging" else None, "cycles": None, "health": None}
 
     def temperatures(self) -> dict | None:
+        if self._zones is not None:
+            return self._zones.read()
         reader = getattr(self.ps, "sensors_temperatures", None)
         try:
             groups = reader() if reader else {}
@@ -196,6 +228,38 @@ def _cpu_name() -> str:
         except OSError:
             pass
     return platform.processor() or ""
+
+
+def _model_name() -> str:
+    """The product the BIOS reports ("ThinkPad X1", or the board on a desktop that left it blank); "" when it says nothing."""
+    if sys.platform != "win32":
+        return ""
+    import winreg
+
+    def value(name: str) -> str:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS") as key:
+                text = " ".join(str(winreg.QueryValueEx(key, name)[0]).split())
+        except OSError:
+            return ""
+        return "" if text.lower() in GENERIC_NAMES else text
+
+    maker = value("SystemManufacturer")
+    product = value("SystemFamily") or value("SystemProductName") or value("BaseBoardProduct")
+    if not product:
+        return ""
+    return product if not maker or maker.lower() in product.lower() else f"{maker} {product}"
+
+
+def _volume_name(mount: str) -> str:
+    """"Windows (C:)" the way Explorer names a drive; the bare drive when it has no label."""
+    drive = mount.rstrip("\\")
+    if sys.platform != "win32":
+        return mount
+    label = ctypes.create_unicode_buffer(261)
+    if not ctypes.WinDLL("kernel32").GetVolumeInformationW(mount, label, 261, None, None, None, None, 0) or not label.value:
+        return drive or mount
+    return f"{label.value} ({drive})"
 
 
 def _power_status() -> dict | None:

@@ -56,6 +56,18 @@ export function ClipboardTab() {
       <div className={styles.head}>
         <h2 className={styles.title}>Copiados</h2>
         <span className={styles.spacer} />
+        {data?.available && data.capture && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked
+            className={`${styles.pill} ${styles.switch}`}
+            title="Para de guardar o que você copia. O que já está na lista fica."
+            onClick={() => act(() => api.put("/capture", { enabled: false }))}
+          >
+            Guardar copiados
+          </button>
+        )}
         {confirming ? (
           <>
             <span className={styles.ask}>{hasPinned ? "Limpar o histórico? Os fixados ficam." : "Limpar todo o histórico?"}</span>
@@ -182,7 +194,7 @@ function Row({ item, copied, onCopy, onPin, onRemove, thumbnail }: RowProps) {
         <button type="button" className={`${styles.icon} ${item.pinned ? styles.on : ""}`} onClick={onPin} title={item.pinned ? "Desafixar" : "Fixar"} aria-label={item.pinned ? "Desafixar" : "Fixar"}>
           {item.pinned ? <PinFilledIcon size={14} /> : <PinIcon size={14} />}
         </button>
-        <button type="button" className={styles.icon} onClick={onRemove} title="Remover" aria-label="Remover">
+        <button type="button" className={`${styles.icon} ${styles.remove}`} onClick={onRemove} title="Remover" aria-label="Remover">
           <TrashIcon size={14} />
         </button>
       </span>

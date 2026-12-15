@@ -161,6 +161,23 @@
 .pinned .actions {
   opacity: 1;
 }
+/* A pinned row shows only its pin until the pointer or the keyboard reaches it (the Mac's hover rule). */
+.pinned .remove {
+  opacity: 0;
+}
+.pinned:hover .remove,
+.pinned:focus-within .remove {
+  opacity: 1;
+}
+.switch::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 .icon {
   display: flex;
   align-items: center;

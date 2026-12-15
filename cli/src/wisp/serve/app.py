@@ -63,6 +63,7 @@ class Host:
         self.workspace = wisp_root()
         self.sessions: dict[str, ConversationSession] = {}
         self.rate_limit: dict[str, Any] | None = None
+        self.rate_limit_at = 0.0
         self._permissions: dict[str, ConversationSession] = {}
         self._prefix: tuple[float, str | None] = (0.0, None)
         self.telegram = telegram.Telegram()

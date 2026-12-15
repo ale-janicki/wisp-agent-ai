@@ -1,3 +1,5 @@
+import type { TaskItem } from "../tasks/filter";
+
 export type Profile = { user: string | null; first_name: string | null; persona: string; language: string };
 
 export type LimitRow =
@@ -9,4 +11,5 @@ export type Usage = {
   tokens: { today: number; week: number } | null;
 };
 
-export type ConversationItem = { id: string; title: string; updated_at: string; preview: string | null; telegram: boolean; engine: string };
+/** The Notificações tile's source: `configured` is whether the profile has a tasks file; `urgent` is null while loading. */
+export type AlertsState = { configured: boolean; urgent: TaskItem[] | null; failed: string | null };

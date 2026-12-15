@@ -51,7 +51,7 @@ export function recordingFetch(handler: (call: Seen) => unknown) {
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     };
     seen.push(call);
-    const out = handler(call);
+    const out = await handler(call);
     if (out instanceof Response) return out;
     if (out === undefined) return new Response("not found", { status: 404 });
     return new Response(JSON.stringify(out), { status: 200 });

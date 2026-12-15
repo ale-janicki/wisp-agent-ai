@@ -231,8 +231,11 @@ def test_artwork_becomes_a_data_url_only_for_images():
 
 
 class FakeMedia:
-    def __init__(self, track=None):
-        self.track, self.pressed, self.art, self.reads = track, [], b"\x89PNG-art", 0
+    def __init__(self, track=None, idle=None):
+        self.track, self.pressed, self.art, self.reads, self.idle = track, [], b"\x89PNG-art", 0, idle
+
+    async def idle_player(self):
+        return self.idle
 
     async def now(self):
         return self.track
@@ -266,9 +269,14 @@ def test_now_route_reports_the_track_or_the_macs_empty_sentence(served):
     got = c.get("/api/music/now").json()
     assert got["track"]["title"] == "Garota" and got["track"]["player"] == "Spotify" and got["track"]["position"] == 12.0
     backend.track = None
-    assert c.get("/api/music/now").json() == {"track": None, "empty": "Abra o Spotify ou o Music para ver o que está tocando"}
+    assert c.get("/api/music/now").json() == {"track": None, "empty": "Abra o Spotify ou outro player de mídia para ver o que está tocando"}
     served(None)
     assert client().get("/api/music/now").json()["track"] is None
+
+
+def test_an_open_player_with_nothing_to_show_is_named_in_the_empty_sentence(served):
+    served(FakeMedia(None, idle="Spotify"))
+    assert client().get("/api/music/now").json() == {"track": None, "empty": "Nada tocando no Spotify"}
 
 
 def test_a_failing_media_session_reads_as_nothing_playing(served):
@@ -298,6 +306,32 @@ def test_artwork_is_read_once_per_track(served):
     again = c.get("/api/music/artwork", params={"key": "k1"}).json()["data_url"]
     assert first.startswith("data:image/png") and again == first and backend.reads == 1
     c.get("/api/music/artwork", params={"key": "k2"})
+    assert backend.reads == 2
+
+
+def test_a_cover_that_was_not_ready_is_asked_for_again_after_a_while(served, monkeypatch):
+    backend = FakeMedia(TRACK)
+    backend.art = None
+    served(backend)
+    clock = [100.0]
+    monkeypatch.setattr(music.time, "monotonic", lambda: clock[0])
+    c = client()
+    assert c.get("/api/music/artwork", params={"key": "k1"}).json()["data_url"] is None
+    clock[0] += 10
+    c.get("/api/music/artwork", params={"key": "k1"})
+    assert backend.reads == 1
+    backend.art = b"\x89PNG-art"
+    clock[0] += 25
+    assert c.get("/api/music/artwork", params={"key": "k1"}).json()["data_url"].startswith("data:image/png")
+    assert backend.reads == 2
+
+
+def test_covers_of_several_tracks_stay_cached(served):
+    backend = FakeMedia(TRACK)
+    served(backend)
+    c = client()
+    for key in ("k1", "k2", "k1", "k2"):
+        c.get("/api/music/artwork", params={"key": key})
     assert backend.reads == 2
 
 

@@ -31,6 +31,7 @@ class NowPlaying:
 
 class MediaBackend(Protocol):
     async def now(self) -> NowPlaying | None: ...
+    async def idle_player(self) -> str | None: ...
     async def control(self, action: str) -> bool: ...
     async def artwork(self) -> bytes | None: ...
 
@@ -87,6 +88,11 @@ class WindowsMedia:
         return NowPlaying(player_name(session.source_app_user_model_id), title, props.artist or "",
                           props.album_title or "", playing, position, duration,
                           f"{session.source_app_user_model_id}|{title}|{props.artist}")
+
+    async def idle_player(self) -> str | None:
+        """The player that holds a media session with nothing to show (the phrase "Nada tocando no X")."""
+        session = await self._session()
+        return None if session is None else player_name(session.source_app_user_model_id)
 
     async def control(self, action: str) -> bool:
         session = await self._session()

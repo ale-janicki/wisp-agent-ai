@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { HomeTab } from "./HomeTab";
@@ -8,7 +8,19 @@ const EMPTY = "Abra o Spotify ou o Music para ver o que está tocando";
 const TRACK = { player: "Spotify", title: "Garota de Ipanema", artist: "Tom Jobim", album: "", is_playing: true, position: 12, duration: 200, key: "k1" };
 const at = (h: number, m: number) => new Date(2026, 11, 3, h, m).getTime() / 1000;
 
-type Setup = { closed?: boolean; persona?: { name: string; avatar: string | null }; profile?: unknown; now?: unknown; usage?: unknown; conversations?: unknown; extra?: (c: Seen) => unknown };
+type Setup = {
+  closed?: boolean;
+  persona?: { name: string; avatar: string | null };
+  profile?: unknown;
+  now?: unknown;
+  usage?: unknown;
+  conversations?: unknown[];
+  telegram?: unknown;
+  readiness?: unknown;
+  tasks?: unknown;
+  order?: unknown;
+  extra?: (c: Seen) => unknown;
+};
 
 function mount(setup: Setup = {}) {
   const send = vi.fn();
@@ -23,8 +35,12 @@ function mount(setup: Setup = {}) {
         return setup.profile ?? { user: "Maria da Silva", first_name: "Maria", persona: "Pip", language: "pt-BR" };
       case "GET /api/home/usage":
         return setup.usage ?? { limits: null, tokens: { today: 0, week: 0 } };
-      case "GET /api/home/conversations":
-        return setup.conversations ?? { items: [], total: 0 };
+      case "GET /api/home/order":
+        return { order: setup.order ?? ["music", "usage", "alerts", "conversation"] };
+      case "PUT /api/home/order":
+        return { order: (c.body as { order: string[] }).order };
+      case "GET /api/tasks/list":
+        return setup.tasks ?? { configured: false, groups: [], open_count: 0 };
       case "GET /api/music/now":
         return setup.now ?? { track: null, empty: EMPTY };
       case "GET /api/music/artwork":
@@ -34,9 +50,24 @@ function mount(setup: Setup = {}) {
     }
   });
   const newConversation = vi.fn();
-  const session = { state: { currentId: null, closed: setup.closed ?? false, status: {}, conversations: [] }, send, open, stop: vi.fn(), newConversation, answer: vi.fn() } as never;
+  const openTopic = vi.fn();
+  const recheck = vi.fn();
+  const attachFiles = vi.fn();
+  const session = {
+    state: { currentId: null, closed: setup.closed ?? false, status: {}, conversations: setup.conversations ?? [], telegram: setup.telegram ?? null, readiness: setup.readiness ?? null, pending: [], attachNotice: null },
+    send,
+    open,
+    openTopic,
+    recheck,
+    attachFiles,
+    detach: vi.fn(),
+    imageUrl: vi.fn(),
+    stop: vi.fn(),
+    newConversation,
+    answer: vi.fn(),
+  } as never;
   const view = mountInShell(<HomeTab />, { fetchImpl: impl, session, navigate, setDraft, draft: "", persona: setup.persona });
-  return { ...view, seen, send, open, navigate, setDraft, newConversation };
+  return { ...view, seen, send, open, openTopic, recheck, attachFiles, navigate, setDraft, newConversation };
 }
 
 describe("Início", () => {
@@ -138,33 +169,46 @@ describe("Início: Conversas tile", () => {
   const now = new Date();
   const iso = (d: Date) => d.toISOString();
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 18, 5);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 30);
+  const summary = (id: string, title: string, updated: Date, preview: string | null = null) => ({ id, title, updated_at: iso(updated), engine: "claude", preview });
 
   it("lists the newest conversations with date and preview and opens one", async () => {
-    const { open, navigate } = mount({
-      conversations: {
-        total: 7,
-        items: [
-          { id: "c1", title: "Plano da semana", updated_at: iso(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 30)), preview: "Segunda: revisar", telegram: false, engine: "claude" },
-          { id: "c2", title: "Ideias", updated_at: iso(yesterday), preview: null, telegram: true, engine: "claude" },
-        ],
-      },
-    });
+    const { open, navigate } = mount({ conversations: [summary("c2", "Ideias", yesterday), summary("c1", "Plano da semana", today, "Segunda: revisar")] });
     const tile = await screen.findByRole("region", { name: "Conversas" });
     expect(await within(tile).findByText("Plano da semana")).toBeInTheDocument();
-    expect(within(tile).getByText("7")).toBeInTheDocument();
+    expect(within(tile).getByText("2")).toBeInTheDocument();
     expect(within(tile).getByText("hoje, 09:30")).toBeInTheDocument();
     expect(within(tile).getByText("ontem, 18:05")).toBeInTheDocument();
     expect(within(tile).getByText("Segunda: revisar")).toBeInTheDocument();
-    const normal = within(tile).getByRole("button", { name: /Plano da semana/ });
-    const telegram = within(tile).getByRole("button", { name: /Ideias/ });
-    expect(normal.querySelector("svg")).not.toBeNull();
-    expect(within(normal).queryByTestId("telegram-marker")).toBeNull();
-    expect(within(telegram).getByTestId("telegram-marker")).toBeInTheDocument();
-    expect(within(telegram).getByTestId("telegram-marker").querySelector("svg")).not.toBeNull();
-    expect(telegram.querySelectorAll("svg")).toHaveLength(1);
-    await userEvent.click(normal);
+    const rows = within(tile).getAllByRole("button");
+    expect(rows[0]).toHaveTextContent("Plano da semana");
+    await userEvent.click(rows[0]!);
     expect(open).toHaveBeenCalledWith("c1");
     expect(navigate).toHaveBeenCalledWith("conversa");
+  });
+
+  it("shows at most five rows but counts them all", async () => {
+    mount({ conversations: Array.from({ length: 7 }, (_, n) => summary(`c${n}`, `Conversa ${n}`, new Date(now.getTime() - n * 60_000))) });
+    const tile = await screen.findByRole("region", { name: "Conversas" });
+    expect(within(tile).getAllByRole("button")).toHaveLength(5);
+    expect(within(tile).getByText("7")).toBeInTheDocument();
+  });
+
+  it("joins Telegram topics that have no conversation here, marked and sorted by date, and opens them as topics", async () => {
+    const topic = { thread: 7, name: "Casa", session_id: "s", cwd: "", turns: 3, last_used: today.getTime() / 1000 + 60, host: null, fixed: false, conversation: null, conversation_id: null };
+    const { openTopic, open } = mount({
+      conversations: [summary("c1", "Plano", today)],
+      telegram: { enabled: true, status: { state: "up", detail: null }, topics: [topic], error: null },
+    });
+    const tile = await screen.findByRole("region", { name: "Conversas" });
+    const rows = within(tile).getAllByRole("button");
+    expect(rows[0]).toHaveTextContent("Casa");
+    expect(within(rows[0]!).getByTestId("telegram-marker").querySelector("svg")).not.toBeNull();
+    expect(within(rows[1]!).queryByTestId("telegram-marker")).toBeNull();
+    expect(within(tile).getByText("2")).toBeInTheDocument();
+    await userEvent.click(rows[0]!);
+    expect(openTopic).toHaveBeenCalledWith(topic);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("says there are none yet", async () => {
@@ -172,11 +216,92 @@ describe("Início: Conversas tile", () => {
     const tile = await screen.findByRole("region", { name: "Conversas" });
     expect(await within(tile).findByText("Nenhuma conversa ainda")).toBeInTheDocument();
   });
+});
 
-  it("does not show the Notificações tile, which needs the Tasks tab", async () => {
+describe("Início: Notificações tile", () => {
+  const item = (title: string, urgent: boolean, occurrence = 1) => ({ line: `- [ ] ${title}`, occurrence, index: 0, owner: null, front: null, title, detail: "", urgent, alert_id: null });
+
+  it("is absent without a tasks file", async () => {
     mount();
     await screen.findByRole("region", { name: "Conversas" });
-    expect(screen.queryByRole("region", { name: "Notificações" })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(3));
+    expect(screen.queryByRole("region", { name: "Notificações" })).not.toBeInTheDocument();
+  });
+
+  it("lists only the urgent lines with a count", async () => {
+    mount({ tasks: { configured: true, open_count: 3, groups: [{ title: null, items: [item("Subir o backup", true), item("Ler o livro", false), item("Pagar a luz", true, 2)] }] } });
+    const tile = await screen.findByRole("region", { name: "Notificações" });
+    expect(await within(tile).findByText("Subir o backup")).toBeInTheDocument();
+    expect(within(tile).getByText("Pagar a luz")).toBeInTheDocument();
+    expect(within(tile).queryByText("Ler o livro")).toBeNull();
+    expect(within(tile).getByText("2")).toBeInTheDocument();
+  });
+
+  it("says there is no alert when nothing is urgent", async () => {
+    mount({ tasks: { configured: true, open_count: 1, groups: [{ title: null, items: [item("Ler o livro", false)] }] } });
+    const tile = await screen.findByRole("region", { name: "Notificações" });
+    expect(await within(tile).findByText("Nenhum alerta")).toBeInTheDocument();
+  });
+
+  it("says so when the tasks file cannot be read", async () => {
+    mount({ extra: (c) => (c.path === "/api/tasks/list" ? new Response(JSON.stringify({ error: "x" }), { status: 500 }) : undefined) });
+    const tile = await screen.findByRole("region", { name: "Notificações" });
+    expect(await within(tile).findByText("Não consegui ler o arquivo de tarefas")).toBeInTheDocument();
+  });
+});
+
+describe("Início: composer", () => {
+  it("takes the persona name and attaches files like Conversa", async () => {
+    const { attachFiles } = mount({ persona: { name: "Pip", avatar: null } });
+    expect(await screen.findByPlaceholderText("Pergunte ao Pip…")).toBeInTheDocument();
+    const file = new File(["x"], "nota.txt", { type: "text/plain" });
+    await userEvent.upload(screen.getByTestId("file-picker"), file);
+    expect(attachFiles).toHaveBeenCalledWith([file]);
+  });
+
+  it("blocks the input and offers the way out when the engine cannot run", async () => {
+    const { navigate, recheck } = mount({ readiness: { state: "claudeMissing", title: "Falta o Claude", detail: "Instale o Claude Code.", action: "settings", blocks: true } });
+    expect(await screen.findByText("Instale o Claude Code.")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Pergunte ao/)).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Abrir Ajustes > Modelo" }));
+    expect(navigate).toHaveBeenCalledWith("settings");
+    expect(recheck).not.toHaveBeenCalled();
+  });
+
+  it("offers Tentar de novo when the block has no settings action", async () => {
+    const { recheck } = mount({ readiness: { state: "localChecking", title: "Verificando", detail: "Aguarde o modelo local.", action: null, blocks: true } });
+    await userEvent.click(await screen.findByRole("button", { name: "Tentar de novo" }));
+    expect(recheck).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Início: ordem dos cartões", () => {
+  it("draws the tiles in the saved order", async () => {
+    mount({ order: ["conversation", "usage", "music"] });
+    await waitFor(() => expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Conversas", "Uso do Claude", "Música"]));
+  });
+
+  it("saves the new order when a tile is dragged onto another slot", async () => {
+    const { seen } = mount();
+    await screen.findByRole("region", { name: "Conversas" });
+    const slots = Array.from(document.querySelectorAll<HTMLElement>("[data-tile]"));
+    expect(slots.map((el) => el.dataset.tile)).toEqual(["music", "usage", "conversation"]);
+    const boxes = [
+      { left: 0, top: 0, width: 100, height: 100 },
+      { left: 110, top: 0, width: 100, height: 100 },
+      { left: 0, top: 110, width: 210, height: 100 },
+    ];
+    slots.forEach((el, i) => {
+      const b = boxes[i]!;
+      el.getBoundingClientRect = () => ({ ...b, x: b.left, y: b.top, right: b.left + b.width, bottom: b.top + b.height, toJSON: () => b });
+    });
+    const first = slots[0]!;
+    fireEvent.pointerDown(first, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent(window, new MouseEvent("pointermove", { clientX: 12, clientY: 12 }));
+    expect(document.querySelector("[data-lifted]")).toBeNull();
+    fireEvent(window, new MouseEvent("pointermove", { clientX: 50, clientY: 150 }));
+    expect(document.querySelector("[data-lifted]")).not.toBeNull();
+    fireEvent(window, new MouseEvent("pointerup", { clientX: 50, clientY: 150 }));
+    await waitFor(() => expect(seen.find((c) => c.method === "PUT" && c.path === "/api/home/order")?.body).toEqual({ order: ["usage", "conversation", "alerts", "music"] }));
   });
 });

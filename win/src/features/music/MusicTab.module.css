@@ -393,3 +393,32 @@
   outline: none;
   user-select: text;
 }
+.spin {
+  display: inline-flex;
+  color: var(--text-tertiary);
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+.clientRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-s);
+}
+.tilePlay:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.clientRow .linkButton {
+  font: var(--type-caption);
+  color: var(--text-tertiary);
+}

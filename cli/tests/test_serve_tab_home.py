@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from serve_tab_helpers import client
+from serve_tab_helpers import client, host_of
 from wisp.paths import WispPaths
 from wisp.serve.features import home
 
@@ -108,3 +108,50 @@ def test_links_the_parser_rejects_are_refused_not_a_crash():
     from wisp.serve.features.home import safe_link
     for bad in ("http://[::1", "http://＃h/", "http://a℀b/"):
         assert safe_link(bad) is None
+
+
+def own(utilization, resets=None):
+    return {"utilization": utilization, "resets_at": resets}
+
+
+def test_usage_uses_the_limits_the_apps_own_sessions_reported_when_there_is_no_file():
+    c = client()
+    host = host_of(c)
+    host.rate_limit = {"five_hour": own(0.42, time.time() + 600), "seven_day": None}
+    host.rate_limit_at = time.time() - 120
+    got = c.get("/api/home/usage").json()["limits"]
+    assert got["rows"][0] == {"kind": "session", "state": "used", "percent": 42, "resets_at": host.rate_limit["five_hour"]["resets_at"], "severity": "normal"}
+    assert got["rows"][1]["percent"] == 0
+    assert abs(got["captured_at"] - host.rate_limit_at) < 1e-6
+
+
+def test_usage_keeps_the_newest_reading_and_fills_its_missing_window_from_the_older(fake_home, tmp_path):
+    c = client()
+    host = host_of(c)
+    limits = tmp_path / "limits.json"
+    limits.write_text(json.dumps({"captured_at": 1000, "five_hour": {"used_percentage": 10, "resets_at": time.time() + 99},
+                                  "seven_day": {"used_percentage": 60, "resets_at": time.time() + 999}}))
+    write_profile(fake_home, {"blocks": {"usage": {"limits": str(limits)}}})
+    host.rate_limit, host.rate_limit_at = {"five_hour": own(0.9, time.time() + 50), "seven_day": None}, 2000.0
+    rows = c.get("/api/home/usage").json()["limits"]["rows"]
+    assert (rows[0]["percent"], rows[0]["severity"]) == (90, "critical")
+    assert rows[1]["percent"] == 60
+    host.rate_limit_at = 500.0
+    assert c.get("/api/home/usage").json()["limits"]["rows"][0]["percent"] == 10
+
+
+def test_usage_ignores_an_own_reading_with_no_window():
+    c = client()
+    host_of(c).rate_limit = {"five_hour": None, "seven_day": None}
+    assert c.get("/api/home/usage").json()["limits"] is None
+
+
+def test_card_order_is_the_macs_default_until_saved_and_never_loses_a_card(fake_home, monkeypatch):
+    monkeypatch.setenv("WISP_DATA_DIR", str(fake_home / "data"))
+    c = client()
+    assert c.get("/api/home/order").json()["order"] == ["music", "usage", "alerts", "conversation"]
+    saved = c.put("/api/home/order", json={"order": ["conversation", "bogus", "music", "conversation"]}).json()["order"]
+    assert saved == ["conversation", "music", "usage", "alerts"]
+    assert c.get("/api/home/order").json()["order"] == saved
+    assert c.put("/api/home/order", json={"order": None}).json()["order"] == ["music", "usage", "alerts", "conversation"]
+    assert c.put("/api/home/order", json={"order": "x"}).status_code == 400

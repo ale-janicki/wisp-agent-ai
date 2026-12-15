@@ -1051,6 +1051,7 @@ class ConversationSession:
                 windows = usage_windows(data["info"])
                 if windows["five_hour"] or windows["seven_day"]:
                     self.host.rate_limit = windows
+                    self.host.rate_limit_at = time.time()
                     self._publish("usage", **windows)
             elif event.kind == "user_replayed":
                 self.ledger.consumed()
