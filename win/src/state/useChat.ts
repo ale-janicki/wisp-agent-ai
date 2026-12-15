@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
-import { createClient } from "../api/client";
+import { ApiError, createClient } from "../api/client";
 import { connectEvents } from "../api/events";
-import type { EngineId, FeatureEvent, ServerEvent, SidecarInfo } from "../api/types";
+import type { EngineId, FeatureEvent, ServerEvent, SidecarInfo, TelegramTopic } from "../api/types";
 import { composeAttachments } from "./attachments";
-import { ATTACHMENT_LIMIT, chatReducer, initialChat, movePinned, togglePinned } from "./chat";
+import { ATTACHMENT_LIMIT, chatReducer, initialChat, movePinned, togglePinned, topicId, topicOf } from "./chat";
+import { applyDrag } from "./topics";
 
 export type ChatDeps = {
   fetchImpl?: typeof fetch;
@@ -15,10 +16,14 @@ export type ChatDeps = {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const refusedAll = "Não consegui preparar o anexo";
+export const TELEGRAM_REFRESH_MS = 30_000;
+export const FOLLOW_MS = 3_000;
 
 export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
   const [state, dispatch] = useReducer(chatReducer, initialChat);
   const client = useMemo(() => createClient(info, deps.fetchImpl), [info, deps.fetchImpl]);
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const currentRef = useRef<string | null>(null);
   currentRef.current = state.currentId;
   const pendingRef = useRef(state.pending);
@@ -26,6 +31,9 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
   const pinsRef = useRef(state.pins);
   pinsRef.current = state.pins;
   const images = useRef(new Map<string, Promise<string>>());
+
+  const readinessBlocks = useRef(false);
+  readinessBlocks.current = state.readiness?.blocks === true;
 
   const guard = useCallback(async (work: () => Promise<void>) => {
     try {
@@ -100,8 +108,37 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
   );
 
   const open = useCallback(
-    (id: string) => guard(async () => dispatch({ type: "opened", conversation: await client.getConversation(id) })),
+    (id: string, following: number | null = null) =>
+      guard(async () => {
+        dispatch({ type: "opening" });
+        const conversation = await client.getConversation(id);
+        dispatch({ type: "opened", conversation, following });
+      }),
     [client, guard],
+  );
+
+  const followingRef = useRef<number | null>(null);
+  followingRef.current = state.following;
+  const stampRef = useRef<number | null>(null);
+  stampRef.current = state.stamp;
+  const telegramRef = useRef(state.telegram);
+  telegramRef.current = state.telegram;
+  const personaUser = useRef("");
+  personaUser.current = state.persona?.user ?? "";
+
+  const refreshPersona = useCallback(
+    () => client.persona().then((persona) => dispatch({ type: "persona", persona }), () => undefined),
+    [client],
+  );
+
+  const refreshReadiness = useCallback(
+    (recheck = false) => client.readiness(recheck).then((readiness) => dispatch({ type: "readiness", readiness }), () => undefined),
+    [client],
+  );
+
+  const refreshTelegram = useCallback(
+    (fresh = false) => client.telegram(fresh).then((view) => dispatch({ type: "telegram", view }), () => undefined),
+    [client],
   );
 
   const refreshPins = useCallback(
@@ -134,32 +171,66 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
         onEvent: (event) => {
           dispatch({ type: "event", event });
           deps.onServerEvent?.(event);
+          if (event.type === "auth_required") void refreshReadiness();
           if (event.type === "status" && event.state === "idle") {
             void refreshList();
-            if (event.conversation_id === currentRef.current) void open(event.conversation_id);
+            if (event.conversation_id === currentRef.current) void open(event.conversation_id, followingRef.current);
           }
         },
         onOpen: () => {
           void refreshList();
           void refreshUsage();
           void refreshPins();
-          if (currentRef.current) void open(currentRef.current);
+          void refreshPersona();
+          void refreshReadiness();
+          void refreshTelegram();
+          if (currentRef.current && topicOf(currentRef.current) === null) void open(currentRef.current, followingRef.current);
         },
       }),
-    [info, deps.createSource, deps.onFeatureEvent, deps.onServerEvent, refreshList, refreshUsage, refreshPins, open],
+    [info, deps.createSource, deps.onFeatureEvent, deps.onServerEvent, refreshList, refreshUsage, refreshPins, refreshPersona, refreshReadiness, refreshTelegram, open],
   );
+
+  // The Telegram list is read again every 30 s, as the Mac does.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (telegramRef.current?.enabled) void refreshTelegram();
+    }, TELEGRAM_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [refreshTelegram]);
+
+  // A followed topic is re-read while nothing is running here: what the phone says shows up on its own.
+  const idle = state.currentId === null || state.status[state.currentId] !== "thinking";
+  useEffect(() => {
+    const thread = state.following;
+    if (thread === null || !idle) return;
+    const timer = setInterval(() => {
+      void client.topicTranscript(thread, stampRef.current ?? undefined).then((read) => {
+        if (!read.unchanged && read.messages) dispatch({ type: "topic-read", thread, messages: read.messages, stamp: read.stamp });
+      }, () => undefined);
+    }, FOLLOW_MS);
+    return () => clearInterval(timer);
+  }, [client, state.following, idle]);
 
   const send = useCallback(
     (text: string) =>
       guard(async () => {
         const files = pendingRef.current;
         if (!text.trim() && files.length === 0) return;
+        if (readinessBlocks.current) return;
         let id = currentRef.current;
-        if (!id) {
+        const thread = topicOf(id);
+        if (thread !== null) {
+          // A topic with no conversation here gets one that resumes its session, on the first message.
+          id = await client.adoptTopic(thread);
+          dispatch({ type: "opened", conversation: await client.getConversation(id), following: thread });
+        } else if (!id) {
           id = await client.createConversation();
           dispatch({ type: "opened", conversation: { id, title: "", messages: [] } });
         }
-        dispatch({ type: "sent", text: files.length > 0 ? composeAttachments(files, text) : text });
+        dispatch({
+          type: "sent",
+          text: files.length > 0 ? composeAttachments(files, text, undefined, personaUser.current || undefined) : text,
+        });
         try {
           await client.sendMessage(id, text, files.map((f) => f.path));
         } catch (e) {
@@ -178,11 +249,25 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
 
   const answer = useCallback(
     (requestId: string, allow: boolean, note?: string, always?: boolean) =>
-      guard(async () => {
-        await client.answerPermission(requestId, allow, note, always);
-        dispatch({ type: "permission-answered", requestId });
-      }),
-    [client, guard],
+      (async () => {
+        try {
+          await client.answerPermission(requestId, allow, note, always);
+          dispatch({ type: "permission-answered", requestId });
+        } catch (e) {
+          // Only a request that died with its session (404/409) loses its card; any other error keeps it to retry.
+          if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 409)) {
+            dispatch({ type: "failed", message: message(e) });
+            return;
+          }
+          const conversationId = stateRef.current.permissions.find((p) => p.requestId === requestId)?.conversationId;
+          const asker = stateRef.current.permissions.find((p) => p.requestId === requestId)?.asker ?? "Claude";
+          dispatch({ type: "permission-gone", requestId });
+          if (conversationId) {
+            dispatch({ type: "note", id: conversationId, text: `não consegui responder ao ${asker.toLowerCase()}: a sessão acabou` });
+          } else dispatch({ type: "failed", message: message(e) });
+        }
+      })(),
+    [client],
   );
 
   const rename = useCallback(
@@ -276,6 +361,8 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
     [client],
   );
 
+  const fileInfo = useCallback((path: string, reply: boolean) => client.fileInfo(path, reply), [client]);
+
   const refreshEngines = useCallback(
     () => client.engines().then((engines) => dispatch({ type: "engines", engines }), () => undefined),
     [client],
@@ -286,8 +373,126 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
       guard(async () => {
         await client.setEngine(engine);
         dispatch({ type: "engines", engines: await client.engines() });
+        void refreshReadiness();
       }),
-    [client, guard],
+    [client, guard, refreshReadiness],
+  );
+
+  /** "Verificar de novo": asks the sidecar again (login included) and retries a failed turn once it is fine. */
+  const recheck = useCallback(async () => {
+    const readiness = await client.readiness(true).catch(() => null);
+    if (!readiness) return;
+    dispatch({ type: "readiness", readiness });
+    if (!readiness.blocks && stateRef.current.error) dispatch({ type: "retried" });
+  }, [client]);
+
+  const openTopic = useCallback(
+    (topic: TelegramTopic) =>
+      guard(async () => {
+        if (topic.conversation_id) {
+          await open(topic.conversation_id, topic.thread);
+          return;
+        }
+        dispatch({ type: "opening" });
+        const read = await client.topicTranscript(topic.thread);
+        dispatch({ type: "topic-opened", thread: topic.thread, title: read.title ?? topic.name, messages: read.messages ?? [], stamp: read.stamp });
+      }),
+    [client, guard, open],
+  );
+
+  const telegramFailure = useCallback(
+    (id: string, e: unknown) =>
+      dispatch({ type: "telegram-notice", id, text: e instanceof ApiError && e.detail ? e.detail : message(e) }),
+    [],
+  );
+
+  const sharing = useRef<string | null>(null);
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+
+  const withSharing = useCallback(
+    async (id: string, job: () => Promise<void>) => {
+      if (sharing.current) return;
+      sharing.current = id;
+      bump();
+      dispatch({ type: "telegram-notice", id, text: null });
+      try {
+        await job();
+      } catch (e) {
+        telegramFailure(id, e);
+      } finally {
+        sharing.current = null;
+        bump();
+      }
+    },
+    [telegramFailure],
+  );
+
+  const shareToTelegram = useCallback(
+    (id: string) =>
+      withSharing(id, async () => {
+        await client.shareToTelegram(id);
+        await refreshTelegram(true);
+      }),
+    [client, withSharing, refreshTelegram],
+  );
+
+  const continueOnPhone = useCallback(
+    (id: string) =>
+      withSharing(id, async () => {
+        await client.setPhone(id, true);
+        dispatch({ type: "away", id, away: true });
+        await refreshTelegram(true);
+      }),
+    [client, withSharing, refreshTelegram],
+  );
+
+  const returnToDesktop = useCallback(
+    (id: string) =>
+      withSharing(id, async () => {
+        await client.setPhone(id, false);
+        dispatch({ type: "away", id, away: false });
+      }),
+    [client, withSharing],
+  );
+
+  const closingTopics = useRef(new Set<number>());
+  const closeTopic = useCallback(
+    async (thread: number) => {
+      if (closingTopics.current.has(thread)) return;
+      closingTopics.current.add(thread);
+      bump();
+      try {
+        await client.closeTopic(thread);
+        if (stateRef.current.currentId === topicId(thread)) dispatch({ type: "reset-current" });
+      } catch (e) {
+        dispatch({ type: "failed", message: e instanceof ApiError && e.detail ? e.detail : message(e) });
+      } finally {
+        closingTopics.current.delete(thread);
+        bump();
+      }
+      await refreshTelegram(true);
+      void refreshList();
+    },
+    [client, refreshTelegram, refreshList],
+  );
+
+  /** A drag over the shown Telegram rows: a new saved order or a new pin order, never both. */
+  const dragTopics = useCallback(
+    (shown: number[], final: number[], pinnedCount: number) => {
+      const saved = telegramRef.current?.topics?.map((t) => t.thread) ?? [];
+      const result = applyDrag(shown, final, pinnedCount, saved, pinsRef.current);
+      if (!result) return;
+      if (result.pins.join("\n") !== pinsRef.current.join("\n")) savePins(result.pins);
+      else {
+        const next = telegramRef.current;
+        if (next?.topics) {
+          const byThread = new Map(next.topics.map((t) => [t.thread, t]));
+          dispatch({ type: "telegram", view: { ...next, topics: result.order.map((n) => byThread.get(n)).filter((t): t is TelegramTopic => !!t) } });
+        }
+        void client.setTopicOrder(result.order).catch(() => undefined);
+      }
+    },
+    [client, savePins],
   );
 
   const newConversation = useCallback(() => dispatch({ type: "reset-current" }), []);
@@ -311,5 +516,18 @@ export function useChat(info: SidecarInfo, deps: ChatDeps = {}) {
     imageUrl,
     refreshEngines,
     chooseEngine,
+    recheck,
+    refreshPersona,
+    refreshReadiness,
+    fileInfo,
+    openTopic,
+    shareToTelegram,
+    continueOnPhone,
+    returnToDesktop,
+    closeTopic,
+    dragTopics,
+    refreshTelegram,
+    sharingId: sharing.current,
+    closingTopics: closingTopics.current,
   };
 }

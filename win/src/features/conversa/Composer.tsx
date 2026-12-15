@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
 import type { StagedFile } from "../../api/types";
 import { ArrowUpIcon, PaperclipIcon } from "../../shell/icons";
-import { PendingAttachments } from "./AttachmentViews";
+import { PendingAttachments, type LoadImage } from "./AttachmentViews";
 import styles from "./Composer.module.css";
 
 type Props = {
@@ -14,6 +14,8 @@ type Props = {
   pending?: StagedFile[];
   notice?: string | null;
   disabled?: boolean;
+  placeholder?: string;
+  loadImage?: LoadImage;
   onAttachFiles?: (files: File[]) => void;
   onRemove?: (path: string) => void;
 };
@@ -28,6 +30,8 @@ export function Composer({
   pending = [],
   notice = null,
   disabled = false,
+  placeholder = "Pergunte ao Wisp…",
+  loadImage,
   onAttachFiles,
   onRemove,
 }: Props) {
@@ -68,7 +72,7 @@ export function Composer({
 
   return (
     <div className={`${styles.composer} ${disabled ? styles.disabled : ""}`}>
-      {pending.length > 0 && onRemove && <PendingAttachments files={pending} onRemove={onRemove} />}
+      {pending.length > 0 && onRemove && <PendingAttachments files={pending} onRemove={onRemove} loadImage={loadImage} />}
       {notice && <div className={styles.notice}>{notice}</div>}
       <div className={styles.row}>
         <button
@@ -99,7 +103,7 @@ export function Composer({
           rows={1}
           value={value}
           disabled={disabled}
-          placeholder="Pergunte ao Wisp…"
+          placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
           onPaste={onPaste}

@@ -75,7 +75,7 @@ describe("client: chat parity routes", () => {
     const seen: { url: string; method?: string; auth: string | null; body: unknown }[] = [];
     const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       seen.push({ url: String(input), method: init?.method, auth: new Headers(init?.headers).get("Authorization"), body: init?.body });
-      return String(input).includes("/attachments/file")
+      return String(input).includes("/files/image")
         ? new Response("PNG", { status: 200 })
         : new Response(JSON.stringify({ files: [{ path: "p", name: "n", bytes: 1, image: true }], refused: [], notice: null }), { status: 200 });
     }) as typeof fetch;
@@ -86,7 +86,7 @@ describe("client: chat parity routes", () => {
     expect(seen[0]).toMatchObject({ url: "http://127.0.0.1:4242/attachments?name=a%20b.png", method: "PUT", auth: "Bearer tok" });
     expect(seen[0]?.body).toBe(blob);
     expect(await (await client.attachmentImage("C:\\a\\b.png")).text()).toBe("PNG");
-    expect(seen[1]?.url).toBe("http://127.0.0.1:4242/attachments/file?path=C%3A%5Ca%5Cb.png");
+    expect(seen[1]?.url).toBe("http://127.0.0.1:4242/files/image?path=C%3A%5Ca%5Cb.png");
     const failing = createClient(info, (async () => new Response("no", { status: 404 })) as typeof fetch);
     await expect(failing.attachmentImage("x")).rejects.toBeInstanceOf(ApiError);
     await expect(failing.uploadAttachment(blob, "a")).rejects.toBeInstanceOf(ApiError);

@@ -38,7 +38,7 @@ describe("chat reducer: Mac parity", () => {
   it("keeps system notes per conversation, apart from the messages a refetch replaces", () => {
     const noted = apply(open("c1"), { conversation_id: "c1", type: "system", text: "nota" });
     const refetched = chatReducer(noted, { type: "opened", conversation: { id: "c1", title: "c1", messages: [] } });
-    expect(refetched.notes).toEqual({ c1: ["nota"] });
+    expect(refetched.notes).toEqual({ c1: [{ text: "nota", at: 0 }] });
   });
 
   it("marks an unseen reply only for another conversation and an error never counts", () => {

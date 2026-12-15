@@ -240,6 +240,39 @@ describe("Conversa chat column", () => {
     await waitFor(() => expect(calls.find((c) => c.path === "/permissions/r9")?.body).toEqual({ allow: true, always: true }));
   });
 
+  it.each([
+    [409, false],
+    [500, true],
+  ])("a permission answer that fails with %i %s the card", async (status, kept) => {
+    const { impl } = fakeFetch({
+      ...listed(),
+      "GET /conversations/c1": () => ({ id: "c1", title: "Primeira", messages: [] }),
+      "POST /permissions/r7": () => undefined,
+    });
+    const failing = ((input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input)).pathname === "/permissions/r7"
+        ? Promise.resolve(new Response(JSON.stringify({ error: "x" }), { status }))
+        : impl(input, init)) as typeof fetch;
+    render(<Harness deps={{ fetchImpl: failing, ...sources }} />);
+    const es = FakeEventSource.last();
+    act(() => es.open());
+    await userEvent.click(await screen.findByRole("button", { name: /^Primeira/ }));
+    act(() =>
+      es.emit({
+        conversation_id: "c1", type: "permission_request", request_id: "r7", tool_name: "Bash", input: { command: "ls" },
+        summary: "rodar ls", detail: "ls", requires_expansion: false, can_persist: false, persist_rules: [], asker: "Claude",
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Permitir" }));
+    if (kept) {
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Permitir" })).toBeInTheDocument();
+    } else {
+      expect(await screen.findByText(/a sessão acabou/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Permitir" })).not.toBeInTheDocument();
+    }
+  });
+
   it("queues a second message while the first one runs", async () => {
     const { impl, calls } = fakeFetch({
       ...listed(),
