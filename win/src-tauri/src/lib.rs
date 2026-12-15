@@ -27,6 +27,12 @@ fn sidecar_info(host: State<'_, SidecarHost>) -> SidecarState {
     host.state()
 }
 
+/// The failed pill's "Tentar de novo": prepares and starts the sidecar again; false when it was not in a failed state.
+#[tauri::command]
+fn retry_sidecar(app: AppHandle, log: State<'_, Arc<Logger>>) -> bool {
+    sidecar::retry(&app, log.inner().clone())
+}
+
 #[tauri::command]
 fn set_mode(app: AppHandle, mode: String, focus: bool) -> Result<(), String> {
     shell::apply(&app, &mode, focus)
@@ -170,6 +176,7 @@ pub fn run() {
         .manage(NextMeeting::default())
         .invoke_handler(tauri::generate_handler![
             sidecar_info,
+            retry_sidecar,
             set_mode,
             shell_move_pill,
             shell_drop_pill,

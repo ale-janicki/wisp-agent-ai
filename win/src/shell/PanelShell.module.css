@@ -6,7 +6,7 @@
   padding: var(--space-l);
   overflow: hidden;
   border-radius: var(--radius-panel);
-  background: rgba(17, 18, 20, 0.94);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
   -webkit-backdrop-filter: blur(24px) saturate(1.2);
   backdrop-filter: blur(24px) saturate(1.2);
 }

@@ -30,3 +30,17 @@ export function loginSentence(status: LoginStatus | null, error: string | null):
       return "O Wisp não abre sozinho ao ligar o Windows.";
   }
 }
+
+export const LOGIN_DEFAULTED_KEY = "wisp.openAtLogin.defaulted";
+
+/** Setup finished: open at login becomes on by default, once (the Mac's `openAtLogin = true`). A later "off" by the user is never undone. */
+export async function enableOpenAtLoginOnce(api: LoginItemApi): Promise<void> {
+  if (!api.available || localStorage.getItem(LOGIN_DEFAULTED_KEY) === "yes") return;
+  try {
+    const status = await api.status();
+    localStorage.setItem(LOGIN_DEFAULTED_KEY, "yes");
+    if (status.state === "disabled") await api.set(true);
+  } catch {
+    // the switch in Geral still shows the real state and lets the user turn it on
+  }
+}

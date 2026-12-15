@@ -1,5 +1,6 @@
 import { Divider, Group, ToggleRow } from "./ui";
 import { useSettingsApi } from "./hooks";
+import { saveFailed, useSettingsNotice } from "./noticeContext";
 import type { NoticeKey, SettingsState } from "./types";
 
 const KINDS: [NoticeKey, string][] = [
@@ -9,8 +10,14 @@ const KINDS: [NoticeKey, string][] = [
 
 export function NoticesPane({ state, reload }: { state: SettingsState; reload: () => Promise<void> }) {
   const api = useSettingsApi();
+  const notify = useSettingsNotice();
   const set = async (key: NoticeKey, on: boolean) => {
-    await api.post("/notices", { [key]: on });
+    try {
+      await api.post("/notices", { [key]: on });
+      notify(null);
+    } catch (error) {
+      notify(saveFailed(error));
+    }
     await reload();
   };
   const dnd = state.notices.doNotDisturb;

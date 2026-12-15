@@ -1,5 +1,8 @@
 import asyncio
+import base64
 import json
+import platform
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -93,11 +96,115 @@ def state_payload() -> dict:
         "notices": store.notices(),
         "blocks": {name: bool(store.blocks().get(name)) for name in ("routines", "hooks", "commands")},
         "setup_finished": store.setup_finished(),
+        "theme": store.theme(), "notice": store.settings_notice(),
     }
 
 
 async def get_state(request: Request) -> Response:
-    return JSONResponse(await off_loop(state_payload))
+    payload = await off_loop(state_payload)
+    # What the live sessions learned: a conversation that asked for "auto" and got another mode means this account has no Automático.
+    payload["auto_unavailable"] = bool(getattr(request.app.state.host, "auto_unavailable", False))
+    return JSONResponse(payload)
+
+
+async def get_topic_order(request: Request) -> Response:
+    saved = (await off_loop(store.read_settings)).get("telegramOrder")
+    return JSONResponse({"order": [t for t in saved if isinstance(t, int) and not isinstance(t, bool)] if isinstance(saved, list) else []})
+
+
+async def get_theme(request: Request) -> Response:
+    return JSONResponse(await off_loop(store.theme))
+
+
+async def post_theme(request: Request) -> Response:
+    data = await body(request)
+    if data.get("reset") is True:
+        await off_loop(store.restore_theme)
+        return JSONResponse({"ok": True, **store.theme()})
+    problem = await off_loop(store.set_theme, data.get("theme"), data.get("custom"))
+    return JSONResponse({"ok": problem is None, "error": problem, **store.theme()})
+
+
+AVATAR_KINDS = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+AVATAR_MAX_BYTES = 5 * 1024 * 1024
+
+
+def avatar_preview(path: str) -> dict:
+    """The picture the Perfil would use, as a data URL, with the Mac's rules (png, jpeg, gif or webp up to 5 MB)."""
+    if not is_full_path(path):
+        return {"ok": False, "error": full_path_hint()}
+    file = Path(path.strip()).expanduser()
+    kind = AVATAR_KINDS.get(file.suffix.lower())
+    if kind is None:
+        return {"ok": False, "error": "Use uma imagem PNG, JPEG, GIF ou WebP."}
+    try:
+        if not file.is_file():
+            return {"ok": False, "error": "Não achei esse arquivo."}
+        if file.stat().st_size > AVATAR_MAX_BYTES:
+            return {"ok": False, "error": "A imagem passa de 5 MB."}
+        return {"ok": True, "data_url": f"data:{kind};base64,{base64.b64encode(file.read_bytes()).decode('ascii')}"}
+    except OSError:
+        return {"ok": False, "error": "Não consegui ler a imagem."}
+
+
+async def get_avatar_preview(request: Request) -> Response:
+    return JSONResponse(await off_loop(avatar_preview, request.query_params.get("path", "")))
+
+
+def codex_gate() -> dict:
+    """Whether the Codex has the approval gate on e-mail sending (`wisp codex check`); ready=None when it could not be read."""
+    result = run_wisp(["codex", "check"], timeout=20)
+    parsed = wisp_cli.last_json(result.stdout) if not result.timed_out else None
+    if parsed is None or not isinstance(parsed.get("ready"), bool):
+        return {"ready": None, "problem": None}
+    return {"ready": parsed["ready"], "problem": parsed.get("problem") if isinstance(parsed.get("problem"), str) else None}
+
+
+def _cpu_name() -> str:
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                name = winreg.QueryValueEx(key, "ProcessorNameString")[0]
+            if isinstance(name, str) and name.strip():
+                return " ".join(name.split())
+        except OSError:
+            pass
+    return platform.processor() or platform.machine() or "Processador desconhecido"
+
+
+def _total_memory() -> int | None:
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong), ("avail", ctypes.c_ulonglong),
+                    ("page_total", ctypes.c_ulonglong), ("page_avail", ctypes.c_ulonglong), ("virt_total", ctypes.c_ulonglong),
+                    ("virt_avail", ctypes.c_ulonglong), ("ext", ctypes.c_ulonglong)]
+
+    status = Status()
+    status.length = ctypes.sizeof(Status)
+    return int(status.total) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+
+
+def hardware() -> dict:
+    """What "Este PC" shows in the setup: the processor, the memory and the free space on the disk the Wisp folder is on."""
+    folder = Path(store.config().wisp_dir).expanduser()
+    probe = next((p for p in (folder, *folder.parents) if p.exists()), Path.home())
+    try:
+        free = shutil.disk_usage(probe).free
+    except OSError:
+        free = None
+    return {"chip": _cpu_name(), "memory": _total_memory(), "free_disk": free}
+
+
+async def get_hardware(request: Request) -> Response:
+    return JSONResponse(await off_loop(hardware))
+
+
+async def get_codex_gate(request: Request) -> Response:
+    return JSONResponse(await off_loop(codex_gate))
 
 
 async def get_doctor(request: Request) -> Response:
@@ -120,7 +227,28 @@ async def post_path(request: Request) -> Response:
     key, value = data.get("key"), data.get("value")
     if key not in PATH_KEYS or not isinstance(value, str) or not value.strip():
         return bad("caminho inválido")
-    return JSONResponse(await off_loop(lambda: run_report(["config", "set", key, value, "--json"], step="config", timeout=120)))
+    report = await off_loop(lambda: run_report(["config", "set", key, value, "--json"], step="config", timeout=120))
+    if key == "brain" and report["status"] != "failed":
+        report = await off_loop(follow_brain_in_profile, report)
+    return JSONResponse(report)
+
+
+def follow_brain_in_profile(report: dict) -> dict:
+    """The new brain also goes into `blocks.memory.root`; a profile managed elsewhere is only warned about."""
+    root = (report.get("data") or {}).get("path")
+    if not isinstance(root, str) or not root:
+        return report
+    try:
+        done = store.set_memory_root(root)
+    except OSError as error:
+        return {**report, "summary": f"{report['summary']}; não consegui atualizar o perfil: {error.strerror or type(error).__name__}"}
+    if done is None:
+        return {**report, "summary": f"{report['summary']}; o perfil é gerenciado fora do Wisp: ajuste blocks.memory.root nele"}
+    return report
+
+
+async def get_folder(request: Request) -> Response:
+    return JSONResponse({"path": str(Path(store.config().wisp_dir).expanduser())})
 
 
 async def post_permission(request: Request) -> Response:
@@ -138,7 +266,12 @@ async def post_learn(request: Request) -> Response:
         await off_loop(store.set_brain_learn, on)
     except (OSError, ValueError) as error:
         return JSONResponse({"ok": False, "error": f"Não consegui salvar no wisp.json: {error}"})
-    return JSONResponse({"ok": True})
+    warning = await off_loop(automations.sync_colher, on)
+    return JSONResponse({"ok": True, **({"warning": warning} if warning else {})})
+
+
+async def get_learn(request: Request) -> Response:
+    return JSONResponse({"on": store.config().brain_learn, "scheduled": await off_loop(automations.colher_scheduled)})
 
 
 def create_brain() -> dict:
@@ -365,7 +498,15 @@ routes = [
     Route("/doctor", get_doctor, methods=["GET"]),
     Route("/engine", post_engine, methods=["POST"]),
     Route("/path", post_path, methods=["POST"]),
+    Route("/folder", get_folder, methods=["GET"]),
+    Route("/topic-order", get_topic_order, methods=["GET"]),
+    Route("/theme", get_theme, methods=["GET"]),
+    Route("/theme", post_theme, methods=["POST"]),
+    Route("/avatar-preview", get_avatar_preview, methods=["GET"]),
+    Route("/codex/gate", get_codex_gate, methods=["GET"]),
+    Route("/hardware", get_hardware, methods=["GET"]),
     Route("/permission", post_permission, methods=["POST"]),
+    Route("/learn", get_learn, methods=["GET"]),
     Route("/learn", post_learn, methods=["POST"]),
     Route("/brain/create", post_brain_create, methods=["POST"]),
     Route("/lessons", get_lessons, methods=["GET"]),

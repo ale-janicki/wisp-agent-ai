@@ -2,14 +2,15 @@ import { useCallback, useEffect, useState, type ComponentType } from "react";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { BellIcon, BoltIcon, GearIcon, InfoIcon, PaletteIcon, SparkleIcon, type IconProps } from "../../shell/icons";
 import { AboutPane } from "./AboutPane";
-import { ProfileGroup } from "./AppearancePane";
+import { OrderGroup, ProfileGroup, ThemeGroup } from "./AppearancePane";
+import { SettingsNoticeContext } from "./noticeContext";
 import { AutomationsPane } from "./AutomationsPane";
 import { GeneralPane, TelegramGroup } from "./GeneralPane";
 import { ModelPane } from "./ModelPane";
 import { NoticesPane } from "./NoticesPane";
 import { SetupWizard } from "./SetupWizard";
 import { useSettingsApi } from "./hooks";
-import type { LoginItemApi } from "./loginItem";
+import { enableOpenAtLoginOnce, tauriLoginItem, type LoginItemApi } from "./loginItem";
 import type { DoctorReport, SettingsState } from "./types";
 import styles from "./Settings.module.css";
 
@@ -38,12 +39,13 @@ const savedSection = (): Section => {
   return SECTIONS.find(([id]) => id === saved)?.[0] ?? "appearance";
 };
 
-export function SettingsTab({ loginItem }: { loginItem?: LoginItemApi }) {
+export function SettingsTab({ loginItem = tauriLoginItem }: { loginItem?: LoginItemApi }) {
   const api = useSettingsApi();
   const [state, setState] = useState<SettingsState | null>(null);
   const [failed, setFailed] = useState(false);
   const [section, setSection] = useState<Section>(savedSection);
   const [wizard, setWizard] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -68,6 +70,7 @@ export function SettingsTab({ loginItem }: { loginItem?: LoginItemApi }) {
         if (!live) return;
         if (report.checks.length > 0 && report.checks.every((c) => c.ok)) {
           await api.post("/setup/finish");
+          void enableOpenAtLoginOnce(loginItem);
           await reload();
         } else setWizard(true);
       })
@@ -75,7 +78,7 @@ export function SettingsTab({ loginItem }: { loginItem?: LoginItemApi }) {
     return () => {
       live = false;
     };
-  }, [finished, api, reload]);
+  }, [finished, api, reload, loginItem]);
 
   const choose = (next: Section) => {
     localStorage.setItem(SECTION_KEY, next);
@@ -95,6 +98,7 @@ export function SettingsTab({ loginItem }: { loginItem?: LoginItemApi }) {
         state={state}
         onClose={state.setup_finished ? () => setWizard(false) : undefined}
         onFinish={() => {
+          void enableOpenAtLoginOnce(loginItem);
           setWizard(false);
           void reload();
         }}
@@ -116,8 +120,15 @@ export function SettingsTab({ loginItem }: { loginItem?: LoginItemApi }) {
             );
           })}
         </div>
+        <SettingsNoticeContext.Provider value={setNotice}>
         <div className={styles.scroll}>
-          {section === "appearance" && <ProfileGroup key={`${state.profile.name}|${state.profile.user}|${state.profile.avatar}`} state={state} reload={reload} />}
+          {section === "appearance" && (
+            <>
+              <ProfileGroup key={`${state.profile.name}|${state.profile.user}|${state.profile.avatar}`} state={state} reload={reload} />
+              <ThemeGroup initial={state.theme} />
+              <OrderGroup />
+            </>
+          )}
           {section === "model" && <ModelPane state={state} reload={reload} />}
           {section === "notices" && <NoticesPane state={state} reload={reload} />}
           {section === "integrations" && (
@@ -128,7 +139,9 @@ export function SettingsTab({ loginItem }: { loginItem?: LoginItemApi }) {
           )}
           {section === "general" && <GeneralPane state={state} reload={reload} openSetup={() => setWizard(true)} loginItem={loginItem} />}
           {section === "about" && <AboutPane state={state} />}
+          {(notice ?? state.notice) && <p className={`${styles.detail} ${styles.busy}`} role="status">{notice ?? state.notice}</p>}
         </div>
+        </SettingsNoticeContext.Provider>
       </div>
     </TabCard>
   );

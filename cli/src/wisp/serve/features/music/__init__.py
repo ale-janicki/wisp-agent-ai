@@ -15,6 +15,7 @@ from starlette.routing import Route
 
 from wisp.paths import WispPaths
 
+from ..settings import store as settings_store
 from ..agenda import oauth
 from ..agenda.dpapi import SecretFile, default_protector
 from . import media, spotify
@@ -34,6 +35,9 @@ def load_client_id() -> str:
     env = os.environ.get("WISP_SPOTIFY_CLIENT_ID", "").strip()
     if env:
         return env
+    shared = settings_store.read_settings().get("spotifyClientID")  # the key the Mac app keeps in settings.json
+    if isinstance(shared, str) and shared.strip():
+        return shared.strip()
     try:
         value = json.loads(client_id_path().read_text("utf-8")).get("client_id", "")
     except (OSError, ValueError, AttributeError):
@@ -42,6 +46,8 @@ def load_client_id() -> str:
 
 
 def save_client_id(value: str) -> None:
+    """settings.json (`spotifyClientID`) is the source; spotify.json is mirrored so builds that only read it keep working."""
+    settings_store.write_settings({"spotifyClientID": value.strip()})
     path = client_id_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"client_id": value.strip()}), "utf-8")

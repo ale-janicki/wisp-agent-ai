@@ -283,3 +283,61 @@
 .wait {
   color: var(--busy);
 }
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+  padding: var(--space-xs) 0;
+}
+.swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 64px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font: var(--type-caption);
+  cursor: pointer;
+}
+.swatchOn {
+  color: var(--text-primary);
+}
+.swatchDot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px transparent;
+}
+.swatchOn .swatchDot {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text-primary);
+}
+.swatchName {
+  white-space: nowrap;
+}
+.customColors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding: var(--space-s) 0;
+}
+.colorRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-m);
+}
+.colorLabel {
+  width: 80px;
+  color: var(--text-secondary);
+}
+.colorPicker {
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-nav);
+  background: none;
+  cursor: pointer;
+}

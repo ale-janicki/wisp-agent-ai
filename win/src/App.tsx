@@ -12,7 +12,7 @@ import { PillSurface } from "./PillSurface";
 import { PanelShell } from "./shell/PanelShell";
 import { SELECTED_KEY } from "./shell/useSelectedFeature";
 import { flushForQuit } from "./shell/quitFlush";
-import { initialMode, listenShell, openTarget, quit, readSidecar, setMode, toggleFullscreen, type ShellMode, type SidecarState } from "./shell/bridge";
+import { initialMode, listenShell, openTarget, quit, readSidecar, retrySidecar, setMode, toggleFullscreen, type ShellMode, type SidecarState } from "./shell/bridge";
 import { useNoticeCenter } from "./shell/useNoticeCenter";
 import { useShellSettings } from "./shell/useShellSettings";
 import type { ChatDeps } from "./state/useChat";
@@ -306,13 +306,13 @@ export function App({ deps }: { deps?: ChatDeps }) {
     const failed = sidecar.status === "failed";
     return (
       <Pill
-        label={failed ? sidecar.message : "Preparando o Wisp…"}
+        label={failed ? `${sidecar.message} · Tentar de novo` : "Preparando o Wisp…"}
         tone={failed ? "error" : "busy"}
         onMouseEnter={() => {}}
         onMouseLeave={() => {}}
         onDragStart={clearTimers}
         onClick={() => {
-          if (failed) void quit();
+          if (failed) void retrySidecar();
         }}
       />
     );

@@ -49,6 +49,17 @@ impl SidecarHost {
         }
     }
 
+    /// Failed -> Preparing under one lock; true for exactly the caller that made the change.
+    fn claim_retry(&self) -> bool {
+        let Ok(mut state) = self.state.lock() else { return false };
+        if matches!(*state, SidecarState::Failed { .. }) {
+            *state = SidecarState::Preparing;
+            true
+        } else {
+            false
+        }
+    }
+
     fn publish(&self, app: &AppHandle, next: SidecarState) {
         if let Ok(mut state) = self.state.lock() {
             *state = next.clone();
@@ -134,7 +145,95 @@ fn sync(resources: &Path, venv: &Path, python: &Path, log: &Logger) -> Result<()
     if out.status.success() {
         Ok(())
     } else {
-        Err("Não consegui preparar o Wisp (detalhes em app.log)".into())
+        Err(failure_sentence(&String::from_utf8_lossy(&out.stderr)))
+    }
+}
+
+/// What the pill says when `uv sync` fails: a missing connection gets the Mac's "Sem internet" sentence, anything else the generic one.
+fn failure_sentence(stderr: &str) -> String {
+    // Only real connection errors: a generic "failed to fetch" (404, bad certificate, a broken index) is not a missing internet.
+    const OFFLINE: [&str; 9] = [
+        "dns error", "could not resolve", "no such host", "name or service not known", "tcp connect error", "connection refused", "connection reset",
+        "network is unreachable", "timed out",
+    ];
+    let text = stderr.to_lowercase();
+    if OFFLINE.iter().any(|needle| text.contains(needle)) {
+        "Sem internet — conecte e tente de novo".into()
+    } else {
+        "Não consegui preparar o Wisp (detalhes em app.log)".into()
+    }
+}
+
+/// "Tentar de novo" on the failed pill: only a failed sidecar is restarted, and it goes through the same bootstrap as the first start.
+pub fn retry(app: &AppHandle, log: Arc<Logger>) -> bool {
+    let host = app.state::<SidecarHost>();
+    // The check and the change to Preparing are one step under the state lock: a second invoke sees Preparing and does nothing.
+    if !host.claim_retry() {
+        return false;
+    }
+    host.kill();
+    let _ = app.emit("sidecar://state", SidecarState::Preparing);
+    start(app.clone(), log);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_connection_says_sem_internet() {
+        let uv = "error: Failed to fetch: `https://pypi.org/simple/httpx/`\n  Caused by: tcp connect error: connection refused";
+        assert_eq!(failure_sentence(uv), "Sem internet — conecte e tente de novo");
+        assert_eq!(failure_sentence("error: request timed out"), "Sem internet — conecte e tente de novo");
+        assert_eq!(failure_sentence("dns error: no such host is known"), "Sem internet — conecte e tente de novo");
+    }
+
+    #[test]
+    fn any_other_failure_keeps_the_generic_sentence() {
+        assert_eq!(failure_sentence("error: lockfile out of date"), "Não consegui preparar o Wisp (detalhes em app.log)");
+        assert_eq!(failure_sentence(""), "Não consegui preparar o Wisp (detalhes em app.log)");
+    }
+
+    #[test]
+    fn a_plain_failed_to_fetch_is_not_blamed_on_the_internet() {
+        let uv = "error: Failed to fetch: `https://pypi.org/simple/httpx/`\n  Caused by: HTTP status client error (404 Not Found)";
+        assert_eq!(failure_sentence(uv), "Não consegui preparar o Wisp (detalhes em app.log)");
+        assert_eq!(failure_sentence("error sending request for url (certificate verify failed)"), "Não consegui preparar o Wisp (detalhes em app.log)");
+    }
+
+    #[test]
+    fn only_a_failed_sidecar_can_be_claimed_for_a_retry_and_only_once() {
+        let host = SidecarHost::default();
+        assert!(!host.claim_retry(), "Preparing is not retried");
+        *host.state.lock().unwrap() = SidecarState::Ready { port: 1, token: "t".into() };
+        assert!(!host.claim_retry(), "Ready is not retried");
+        *host.state.lock().unwrap() = SidecarState::Failed { message: "x".into() };
+        assert!(host.claim_retry());
+        assert!(matches!(host.state(), SidecarState::Preparing));
+        assert!(!host.claim_retry(), "the second invoke finds Preparing");
+    }
+
+    #[test]
+    fn many_simultaneous_retries_start_exactly_one_bootstrap() {
+        let host = Arc::new(SidecarHost::default());
+        *host.state.lock().unwrap() = SidecarState::Failed { message: "x".into() };
+        let winners: usize = (0..16)
+            .map(|_| {
+                let host = Arc::clone(&host);
+                thread::spawn(move || host.claim_retry())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| usize::from(t.join().unwrap()))
+            .sum();
+        assert_eq!(winners, 1);
+    }
+
+    #[test]
+    fn the_ready_line_is_the_only_thing_parse_ready_accepts() {
+        assert_eq!(parse_ready(r#"{"ready": true, "port": 4242}"#), Some(4242));
+        assert_eq!(parse_ready("serve: hello"), None);
     }
 }
 

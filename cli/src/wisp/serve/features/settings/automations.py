@@ -462,3 +462,43 @@ def clis(force: bool = False) -> dict:
         probes = list(pool.map(lambda item: _probe(item[0], item[1], home, run) if item[1] else None, located))
     installed = [p for p in probes if p]
     return {"installed": installed, "missing": [spec[0] for (spec, path) in located if path is None]}
+
+
+COLHER_LABEL = "ai.wisp.colher"
+COLHER_EVERY_SECONDS = 600
+
+
+def colher_spec() -> JobSpec:
+    """`wisp brain colher --if-due` every 10 minutes: the Windows stand-in for the Mac's periodic harvest (BrainColherService)."""
+    from wisp.layout import layout_of
+
+    paths = WispPaths.current()
+    return JobSpec(
+        label=COLHER_LABEL,
+        program=[sys.executable, "-m", "wisp", "brain", "colher", "--if-due"],
+        env={"WISP_CONFIG": str(Path(paths.config) / "wisp.json")},
+        log_path=layout_of(store.config(), paths.home).logs / "colher.log",
+        keep_alive=False, run_at_load=True, interval_s=COLHER_EVERY_SECONDS,
+    )
+
+
+def sync_colher(on: bool) -> str | None:
+    """Install or remove the harvest task so it follows "Aprender com as conversas"; the sentence of what went wrong, or None."""
+    if not WINDOWS:
+        return None
+    try:
+        manager = task_manager()
+        if not on:
+            manager.remove(COLHER_LABEL)  # a task that was never installed makes /Delete fail, and that is fine
+            return None
+        bad = next((d for d in manager.install(colher_spec(), load=False) if " /Create " in f" {d.command} " and d.exit != 0), None)
+    except (ValueError, OSError) as error:  # a path the scheduler cannot take (a "%"), or a file it could not write
+        return f"Guardei a preferência, mas não consegui agendar a colheita: {error}"
+    if bad is None:
+        return None
+    return f"Guardei a preferência, mas o Agendador de Tarefas recusou: {bad.output.strip() or 'sem detalhe'}"
+
+
+def colher_scheduled() -> bool | None:
+    """Whether the harvest task is installed; None where there is no Task Scheduler."""
+    return task_manager().state(COLHER_LABEL) != JobState.NOT_INSTALLED if WINDOWS else None
