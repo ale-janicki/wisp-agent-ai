@@ -78,9 +78,14 @@ def update(path: Path, changes: dict) -> dict:
             raise ValueError("dias inválidos")
         if key in ("webhookEnabled", "webhookSigns", "autoSummary") and not isinstance(value, bool):
             raise ValueError(f"{key} precisa ser verdadeiro ou falso")
-    whole = _load(path)
+    # Same guard as every other settings.json writer: never merge over a file that is busy or corrupt.
+    from wisp.serve.features.settings.store import DEFAULT_THEME, existing_settings
+
+    whole = existing_settings(Path(path))
     block = whole.get("meetings") if isinstance(whole.get("meetings"), dict) else {}
     whole["meetings"] = {**block, **changes}
+    if not isinstance(whole.get("theme"), str):
+        whole["theme"] = DEFAULT_THEME
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     write_private(Path(path), json.dumps(whole, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     return read(path)

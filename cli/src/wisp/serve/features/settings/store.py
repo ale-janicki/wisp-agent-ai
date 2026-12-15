@@ -98,10 +98,10 @@ UNREADABLE = "Não consegui ler o arquivo de ajustes (está em uso ou sem permis
 CORRUPT = "O arquivo de ajustes está corrompido. Não salvei nada; abra os Ajustes para o Wisp guardar uma cópia e recomeçar."
 
 
-def _existing_settings() -> dict:
+def existing_settings(path: Path | None = None) -> dict:
     """What is in settings.json for a merge: {} for an absent or empty file; an error for one that cannot be read or is not a JSON object."""
     try:
-        raw = settings_path().read_bytes()
+        raw = (path or settings_path()).read_bytes()
     except FileNotFoundError:
         return {}
     except OSError as error:
@@ -118,7 +118,7 @@ def _existing_settings() -> dict:
 
 
 def write_settings(patch: dict) -> None:
-    merged = {**_existing_settings(), **patch}
+    merged = {**existing_settings(), **patch}
     for key in [k for k, v in merged.items() if v is None]:
         del merged[key]
     # The Mac decodes `theme` as a required key: a file this app creates must never fail that decode.

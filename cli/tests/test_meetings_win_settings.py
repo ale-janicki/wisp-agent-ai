@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +47,36 @@ def test_echo_cancel_falls_back_to_the_macs_older_cancel_echo_boolean(tmp_path):
     ):
         path.write_text(json.dumps({"meetings": block}), encoding="utf-8")
         assert settings.read(path)["echoCancel"] == expected
+
+
+def test_an_update_never_merges_over_a_corrupt_or_unreadable_file(tmp_path, monkeypatch):
+    from wisp.serve.features.settings.store import SettingsUnavailable
+
+    path = tmp_path / "settings.json"
+    path.write_text("{oops", encoding="utf-8")
+    with pytest.raises(SettingsUnavailable):
+        settings.update(path, {"echoCancel": "never"})
+    assert path.read_text("utf-8") == "{oops"
+
+    path.write_text(json.dumps({"theme": "teal", "meetings": {"language": "en"}}), encoding="utf-8")
+    real = Path.read_bytes
+
+    def busy(self):
+        if self == path:
+            raise PermissionError("in use")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", busy)
+    with pytest.raises(SettingsUnavailable):
+        settings.update(path, {"echoCancel": "never"})
+    monkeypatch.setattr(Path, "read_bytes", real)
+    assert json.loads(path.read_text("utf-8")) == {"theme": "teal", "meetings": {"language": "en"}}
+
+
+def test_an_update_on_a_new_file_carries_the_theme_the_mac_requires(tmp_path):
+    path = tmp_path / "settings.json"
+    settings.update(path, {"echoCancel": "never"})
+    assert json.loads(path.read_text("utf-8"))["theme"] == "lime"
 
 
 def test_a_broken_file_reads_as_defaults(tmp_path):
