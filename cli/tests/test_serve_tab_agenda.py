@@ -9,6 +9,9 @@ import pytest
 from serve_tab_helpers import XorProtector, client, host_of, json_response, mock_http
 from wisp.serve.features import agenda
 from wisp.serve.features.agenda import google, oauth
+from wisp.serve.features.agenda.google_source import GoogleSource
+from wisp.serve.features.agenda.prefs import Prefs
+from wisp.serve.features.agenda.providers import Hub
 from wisp.serve.features.agenda.dpapi import SecretFile
 
 CREDENTIALS = json.dumps({"installed": {"client_id": "id-123.apps", "client_secret": "sek"}})
@@ -270,86 +273,181 @@ def test_sign_out_removes_the_local_token_first_even_when_revoke_fails(tmp_path)
     assert made.token() is None
 
 
+def sign_in(source, email="eu@exemplo.com", name=None):
+    """Writes a token for `email` the way a login would: the first account in google-token.bin."""
+    source._store(google.GoogleToken("acc", "ref", 9e9, email))
+
+
 @pytest.fixture
 def served(tmp_path, monkeypatch):
-    def build(handler=lambda r: json_response({})):
-        made = account(handler, tmp_path)
+    def build(handler=lambda r: json_response({}), client_saved=True):
+        protector = XorProtector()
         opened = []
-        service = agenda.AgendaService(made, opener=opened.append, port=lambda: 0)
-        monkeypatch.setattr(agenda, "_service", service)
-        return service, opened
+        source = GoogleSource(mock_http(handler), SecretFile("c.bin", protector, tmp_path), protector, tmp_path,
+                              clock=lambda: 1000.0, opener=opened.append, port=lambda: 0)
+        if client_saved:
+            source.save_client(google.GoogleClient.parse(CREDENTIALS))
+        monkeypatch.setattr(agenda, "_service", agenda.Services(Hub([source]), source, Prefs(tmp_path)))
+        return source, opened
 
     return build
 
 
-def test_status_walks_from_no_client_to_connected(tmp_path, monkeypatch):
-    protector = XorProtector()
-    made = google.GoogleAccount(mock_http(lambda r: json_response({})), SecretFile("c.bin", protector, tmp_path),
-                                SecretFile("t.bin", protector, tmp_path))
-    monkeypatch.setattr(agenda, "_service", agenda.AgendaService(made, opener=lambda u: None))
+def test_status_walks_from_no_client_to_connected(served, tmp_path):
+    source, _ = served(client_saved=False)
     c = client()
-    assert c.get("/api/agenda/status").json() == {"storage": True, "has_client": False, "connected": False, "email": None,
-                                                  "connecting": False, "error": None}
+    got = c.get("/api/agenda/status").json()
+    assert (got["storage"], got["has_client"], got["connected"], got["email"], got["accounts"]) == (True, False, False, None, [])
     assert c.post("/api/agenda/connect").status_code == 409
     assert c.put("/api/agenda/client", json={"credentials": "{}"}).json()["error"] == google.CLIENT_MESSAGES["missingFields"]
     assert c.put("/api/agenda/client", json={"credentials": json.dumps({"web": {}})}).status_code == 400
     assert c.put("/api/agenda/client", json={"credentials": CREDENTIALS}).json()["has_client"] is True
     assert b"sek" not in (tmp_path / "c.bin").read_bytes()
-    made.save_token(google.GoogleToken("a", "r", 9e9, "eu@exemplo.com"))
-    assert c.get("/api/agenda/status").json()["email"] == "eu@exemplo.com"
+    sign_in(source)
+    status = c.get("/api/agenda/status").json()
+    assert status["email"] == "eu@exemplo.com" and status["accounts"][0]["state"] == "ok"
     assert c.post("/api/agenda/signout").json()["connected"] is False
     assert c.delete("/api/agenda/client").json()["has_client"] is False
 
 
-def test_without_dpapi_the_client_cannot_be_saved(monkeypatch):
-    made = google.GoogleAccount(mock_http(lambda r: json_response({})), SecretFile("c", None), SecretFile("t", None))
-    monkeypatch.setattr(agenda, "_service", agenda.AgendaService(made))
+def test_a_second_account_gets_its_own_token_and_signing_out_removes_only_one(served, tmp_path):
+    source, _ = served()
+    sign_in(source, "um@exemplo.com")
+    sign_in(source, "dois@exemplo.com")
+    assert sorted((tmp_path).glob("google-token*.bin")) and (tmp_path / "google-token.bin").exists()
+    assert list(source.accounts_by_email()) == ["um@exemplo.com", "dois@exemplo.com"]
+    sign_in(source, "dois@exemplo.com")
+    assert len(list(tmp_path.glob("google-token*.bin"))) == 2
+    c = client()
+    assert [a["email"] for a in c.post("/api/agenda/signout", json={"account": "um@exemplo.com"}).json()["accounts"]] == ["dois@exemplo.com"]
+
+
+def test_without_dpapi_the_client_cannot_be_saved(monkeypatch, tmp_path):
+    source = GoogleSource(mock_http(lambda r: json_response({})), SecretFile("c", None), None, tmp_path)
+    monkeypatch.setattr(agenda, "_service", agenda.Services(Hub([source]), source, Prefs(tmp_path)))
     assert client().put("/api/agenda/client", json={"credentials": CREDENTIALS}).status_code == 501
 
 
-def test_event_routes_talk_to_google_and_report_errors_in_portuguese(served):
-    seen = []
+CALENDAR_LIST = {"items": [
+    {"id": "eu@exemplo.com", "summary": "Eu", "primary": True, "accessRole": "owner", "backgroundColor": "#112233"},
+    {"id": "time@group.calendar.google.com", "summary": "Time", "accessRole": "writer", "backgroundColor": "#445566"},
+    {"id": "feriados#holiday@group.v.calendar.google.com", "summary": "Feriados", "accessRole": "reader"}]}
 
+
+def calendar_handler(seen, per_calendar):
     def handler(request):
-        seen.append((request.method, request.url.path, request.content))
+        seen.append((request.method, request.url.path, request.content, dict(request.url.params)))
+        if request.url.path.endswith("/calendarList"):
+            return json_response(CALENDAR_LIST)
         if request.method == "GET" and request.url.path.endswith("/events"):
-            return json_response({"items": [{"id": "z", "summary": "Z", "start": {"date": "2026-12-01"}, "end": {"date": "2026-12-02"}}]})
+            return json_response({"items": per_calendar.get(request.url.path.split("/calendars/")[1].split("/")[0], [])})
         if request.method == "POST":
             return json_response({"id": "new", **json.loads(request.content)})
         return json_response({}, 404 if request.method == "GET" else 200)
 
-    service, _ = served(handler)
-    sign_in_token(service.account)
+    return handler
+
+
+def day_event(identifier, title):
+    return {"id": identifier, "summary": title, "start": {"date": "2026-12-01"}, "end": {"date": "2026-12-02"}}
+
+
+def test_calendars_come_with_colour_and_write_access_and_events_carry_their_calendar(served):
+    seen = []
+    source, _ = served(calendar_handler(seen, {"eu@exemplo.com": [day_event("a", "A")],
+                                               "time@group.calendar.google.com": [day_event("b", "B")]}))
+    sign_in(source)
     c = client()
-    got = c.get("/api/agenda/events", params={"start": "2026-12-01T00:00:00Z", "end": "2026-12-08T00:00:00Z"}).json()
-    assert [e["id"] for e in got["items"]] == ["z"]
-    assert c.get("/api/agenda/events", params={"start": "x"}).status_code == 400
-    created = c.post("/api/agenda/events", json={"title": "Festa", "start": "2026-12-05", "end": "2026-12-06", "all_day": True})
-    assert created.status_code == 201
-    posted = json.loads(seen[-1][2])
-    assert posted["start"] == {"date": "2026-12-05"} and posted["end"] == {"date": "2026-12-07"}
-    timed = c.post("/api/agenda/events", json={"title": "", "start": "2026-12-05T10:00:00-03:00", "end": "2026-12-05T11:00:00-03:00"})
-    assert json.loads(seen[-1][2])["summary"] == "Sem título" and timed.status_code == 201
+    calendars = c.get("/api/agenda/calendars").json()["items"]
+    assert [(x["title"], x["color"], x["writable"], x["visible"]) for x in calendars] == [
+        ("Eu", "#112233", True, True), ("Time", "#445566", True, True), ("Feriados", "#60A5FA", False, True)]
+    assert calendars[0]["id"] == "google|eu@exemplo.com|eu@exemplo.com"
+    got = c.get("/api/agenda/events", params={"start": "2026-12-01T00:00:00Z", "end": "2026-12-08T00:00:00Z"}).json()["items"]
+    assert sorted((e["title"], e["calendar_id"].split("|")[2], e["writable"]) for e in got) == [
+        ("A", "eu@exemplo.com", True), ("B", "time@group.calendar.google.com", True)]
+    assert got[0]["id"].startswith("google|eu@exemplo.com|") and got[0]["account"] == "eu@exemplo.com"
+
+
+def test_hidden_calendars_are_not_read_and_preferences_are_clamped(served):
+    seen = []
+    source, _ = served(calendar_handler(seen, {}))
+    sign_in(source)
+    c = client()
+    hidden = "google|eu@exemplo.com|feriados#holiday@group.v.calendar.google.com"
+    saved = c.put("/api/agenda/prefs", json={"hidden_calendars": [hidden], "alert_lead_minutes": 999, "work_start": 600,
+                                             "work_end": 100, "mode": "nope", "show_sidebar": True}).json()
+    assert saved["alert_lead_minutes"] == 120 and saved["work_end"] == 615 and saved["mode"] == "week" and saved["show_sidebar"] is True
+    seen.clear()
+    c.get("/api/agenda/events", params={"start": "2026-12-01T00:00:00Z", "end": "2026-12-08T00:00:00Z"})
+    asked = [p for _, p, _, _ in seen if p.endswith("/events")]
+    assert len(asked) == 2 and not any("feriados" in p for p in asked)
+    assert c.get("/api/agenda/prefs").json()["hidden_calendars"] == [hidden]
+
+
+def test_an_old_sign_in_without_the_calendar_list_scope_falls_back_to_primary_and_asks_to_reconnect(served):
+    def handler(request):
+        if request.url.path.endswith("/calendarList"):
+            return json_response({"error": {}}, 403)
+        return json_response({"items": []})
+
+    source, _ = served(handler)
+    sign_in(source)
+    c = client()
+    items = c.get("/api/agenda/calendars").json()
+    assert [x["id"] for x in items["items"]] == ["google|eu@exemplo.com|primary"] and items["accounts"][0]["state"] == "reconnect"
+
+
+def test_create_goes_to_the_chosen_calendar_and_a_read_only_one_is_refused(served):
+    seen = []
+    source, _ = served(calendar_handler(seen, {}))
+    sign_in(source)
+    c = client()
+    team = "google|eu@exemplo.com|time@group.calendar.google.com"
+    made = c.post("/api/agenda/events", json={"title": "Festa", "start": "2026-12-05", "end": "2026-12-05", "all_day": True, "calendar_id": team})
+    assert made.status_code == 201
+    method, path, content, params = seen[-1]
+    assert path.endswith("/calendars/time@group.calendar.google.com/events") and params == {"sendUpdates": "none"}
+    posted = json.loads(content)
+    assert posted["start"] == {"date": "2026-12-05"} and posted["end"] == {"date": "2026-12-06"}
+    assert made.json()["calendar_id"] == team
+    holiday = "google|eu@exemplo.com|feriados#holiday@group.v.calendar.google.com"
+    assert c.post("/api/agenda/events", json={"title": "x", "start": "2026-12-05", "end": "2026-12-05", "all_day": True,
+                                              "calendar_id": holiday}).status_code == 403
+    c.post("/api/agenda/events", json={"title": "", "start": "2026-12-05T10:00:00-03:00", "end": "2026-12-05T11:00:00-03:00"})
+    assert json.loads(seen[-1][2])["summary"] == "Sem título" and "eu@exemplo.com" in seen[-1][1]
     assert c.post("/api/agenda/events", json={"title": "x"}).status_code == 400
-    missing = c.get("/api/agenda/events/nope")
+    assert c.post("/api/agenda/events", json={"title": "x", "start": "2026-12-05T11:00:00Z", "end": "2026-12-05T10:00:00Z"}).status_code == 400
+
+
+def test_event_routes_report_errors_in_portuguese(served):
+    source, _ = served(lambda r: json_response({}, 404))
+    sign_in(source)
+    c = client()
+    ref = "google|eu@exemplo.com|primary|nope"
+    missing = c.get(f"/api/agenda/events/{ref}")
     assert missing.status_code == 404 and missing.json()["error"] == "Não achei este evento na agenda do Google desta conta."
-    assert c.delete("/api/agenda/events/z").json() == {"ok": True}
-    assert c.post("/api/agenda/events/z/rsvp", json={"choice": "maybe"}).status_code == 400
+    assert c.get("/api/agenda/events/not-a-ref").status_code == 400
+    assert c.post(f"/api/agenda/events/{ref}/rsvp", json={"choice": "maybe"}).status_code == 400
 
 
 def test_events_without_a_connection_ask_to_connect(served):
     served()
     got = client().get("/api/agenda/events", params={"start": "2026-12-01T00:00:00Z", "end": "2026-12-08T00:00:00Z"})
-    assert got.status_code == 409 and got.json()["error"].startswith("Conecte o Google")
+    assert got.status_code == 200 and got.json() == {"items": []}
+    created = client().post("/api/agenda/events", json={"title": "x", "start": "2026-12-05", "end": "2026-12-05", "all_day": True})
+    assert created.status_code == 404
 
 
-def test_parse_route_returns_the_quick_event():
+def test_parse_route_returns_the_quick_event_and_knows_the_calendar_names():
     c = client()
     got = c.post("/api/agenda/parse", json={"text": "dentista amanhã 14h", "now": "2026-11-28T10:00:00-03:00"}).json()["event"]
     assert got["title"] == "dentista" and got["start"].startswith("2026-11-29T14:00:00") and got["all_day"] is False
     day = c.post("/api/agenda/parse", json={"text": "festa 20/12", "now": "2026-11-28T10:00:00-03:00"}).json()["event"]
     assert (day["all_day"], day["start"], day["end"]) == (True, "2026-12-20", "2026-12-20")
     assert c.post("/api/agenda/parse", json={"text": "  "}).json() == {"event": None}
+    named = c.post("/api/agenda/parse", json={"text": "reunião sexta 10-11 no calendário Trabalho", "now": "2026-11-28T10:00:00-03:00",
+                                              "calendar_names": ["Trabalho", "Casa"]}).json()["event"]
+    assert named["calendar_name"] == "Trabalho"
 
 
 def test_connect_runs_the_whole_pkce_login_and_announces_the_result(served):
@@ -362,7 +460,7 @@ def test_connect_runs_the_whole_pkce_login_and_announces_the_result(served):
         return json_response({})
 
     handler.exchanged = None
-    service, opened = served(handler)
+    source, opened = served(handler)
     import threading
     import time
     import urllib.request
@@ -385,9 +483,10 @@ def test_connect_runs_the_whole_pkce_login_and_announces_the_result(served):
         assert c.post("/api/agenda/connect").status_code == 202
         thread.join(10)
         deadline = time.time() + 10
-        while service.runner.running and time.time() < deadline:
+        while source.runner.running and time.time() < deadline:
             time.sleep(0.02)
-    assert result["status"] == 200 and service.account.token().email == "eu@exemplo.com"
+    assert result["status"] == 200 and list(source.accounts_by_email()) == ["eu@exemplo.com"]
+    assert not (source.directory / "google-token-new.bin").exists()
     assert handler.exchanged["code"] == ["THE-CODE"] and handler.exchanged["client_secret"] == ["sek"]
     assert oauth.challenge(handler.exchanged["code_verifier"][0]) == result["query"]["code_challenge"][0]
     assert queue.get_nowait() == {"feature": "agenda", "type": "auth", "state": "connected", "message": None}

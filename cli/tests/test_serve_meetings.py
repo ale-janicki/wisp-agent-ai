@@ -550,3 +550,21 @@ def test_a_new_offer_voids_a_confirmation_issued_for_the_old_one(world):
     svc._offer_changed(meeting)
     assert world.client.post(f"{url}/allow", json={"confirm": old}).status_code == 403
     assert world.sent == []
+
+
+def test_a_recording_started_from_an_agenda_event_keeps_its_title_and_participants(world):
+    event = {"title": "Alinhamento do time", "calendar": "Trabalho", "start": "2026-12-15T10:00:00-03:00", "notes": "pauta",
+             "url": "https://meet.google.com/abc-defg-hij", "organizer": {"name": "Chefe", "email": "chefe@x.com"},
+             "attendees": [{"name": "Ana", "email": "ana@x.com"}, {"name": "", "email": "bia@x.com"}, "lixo"]}
+    started = world.client.post("/api/meetings/record/start", json={"event": event})
+    assert started.status_code == 200, started.text
+    meeting_id = started.json()["meeting"]
+    meta = world.client.get(f"/api/meetings/meetings/{meeting_id}").json()["meta"]
+    assert meta["title"] == "Alinhamento do time"
+    folder = next((world.env.wisp_dir / "reunioes").rglob("meta.json"))
+    saved = json.loads(folder.read_text("utf-8"))["event"]
+    assert saved["title"] == "Alinhamento do time" and saved["calendar"] == "Trabalho"
+    assert saved["organizer"] == {"name": "Chefe", "email": "chefe@x.com"}
+    assert saved["attendees"] == [{"name": "Ana", "email": "ana@x.com"}, {"name": "", "email": "bia@x.com"}]
+    assert saved["url"] == "https://meet.google.com/abc-defg-hij" and saved["notes"] == "pauta"
+    world.client.post("/api/meetings/record/stop")

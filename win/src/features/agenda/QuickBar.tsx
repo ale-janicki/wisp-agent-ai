@@ -17,38 +17,47 @@ export function summary(q: Quick): string {
   return [q.title || "Sem título", when, q.calendar_name, q.location].filter(Boolean).join(" · ");
 }
 
-export function QuickBar({ now, onCreated }: { now: () => Date; onCreated: () => void }) {
+type Props = {
+  now: () => Date;
+  /** Titles of the calendars an event can be written to; "no calendário X" is only understood for these. */
+  calendarNames: string[];
+  /** Creates the event; returns what went wrong, or null when it worked (the bar then closes). */
+  onCommit: (parsed: Quick) => Promise<string | null>;
+};
+
+export function QuickBar({ now, calendarNames, onCommit }: Props) {
   const api = useRichApi("agenda");
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<Quick | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const ticket = useRef(0);
+  const names = calendarNames.join("\n");
+
+  const parse = (value: string) => api.post<{ event: Quick | null }>("/parse", { text: value, now: now().toISOString(), calendar_names: calendarNames });
 
   useEffect(() => {
     const mine = ++ticket.current;
     if (!text.trim()) return void setPreview(null);
     const timer = setTimeout(() => {
-      api
-        .post<{ event: Quick | null }>("/parse", { text, now: now().toISOString() })
+      parse(text)
         .then((r) => mine === ticket.current && setPreview(r.event))
         .catch(() => mine === ticket.current && setPreview(null));
     }, DEBOUNCE);
     return () => clearTimeout(timer);
-  }, [api, text, now]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, text, now, names]);
 
   const commit = async () => {
     if (!text.trim()) return;
     setProblem(null);
     try {
-      const parsed = (await api.post<{ event: Quick | null }>("/parse", { text, now: now().toISOString() })).event;
+      const parsed = (await parse(text)).event;
       if (!parsed) return;
-      const body: Record<string, unknown> = { title: parsed.title || "Sem título", start: parsed.start, end: parsed.end, all_day: parsed.all_day };
-      if (parsed.location) body.location = parsed.location;
-      await api.post("/events", body);
+      const failed = await onCommit(parsed);
+      if (failed) return setProblem(failed);
       ticket.current += 1;
       setText("");
       setPreview(null);
-      onCreated();
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "Não consegui criar o evento.");
     }
