@@ -1,17 +1,24 @@
 from __future__ import annotations
 
 import json
+import logging
+import queue
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Callable, Protocol
 
 from . import images
-from .store import MAX_TEXT_BYTES, ClipboardStore, ClipItem, fingerprint, kind_of, opted_out, should_capture
+from .store import (MAX_TEXT_BYTES, ClipboardStore, ClipItem, fingerprint, kind_of, opted_out, should_capture,
+                    thumbnail_name)
 
+log = logging.getLogger(__name__)
 POLL_SECONDS = 0.5
 EXPIRY_SECONDS = 600.0
 MAX_IMAGE_BYTES = 25_000_000
+SLIM_IDLE_SECONDS = 30.0
+SLIMMED_REMEMBERED = 256
 
 
 class ClipboardBusy(OSError):
@@ -37,6 +44,11 @@ class Clipboard:
         self._lock = threading.RLock()
         self._last = source.sequence() if source else 0
         self._swept = clock()
+        self._slimmed: OrderedDict[str, None] = OrderedDict()  # ids whose attempt ended, newest last, bounded
+        self._slim_lock = threading.Lock()  # one decode at a time (never held across plain file reads)
+        self._slim_guard = threading.Lock()  # a job put and the worker's exit never interleave
+        self._slim_jobs: queue.Queue[ClipItem] = queue.Queue()
+        self._slim_worker: threading.Thread | None = None
         self.expire_old()
 
     @property
@@ -106,8 +118,78 @@ class Clipboard:
         except OSError as error:
             self.notice = f"Não consegui salvar os copiados: {error}"
             return False
-        self._add(ClipItem.new("image", None, name, fp, self.clock(), item_id))
+        saved = ClipItem.new("image", None, name, fp, self.clock(), item_id)
+        self._add(saved)
+        size = images.png_size(raw)
+        if size is not None and max(size) > images.THUMBNAIL_PIXELS:
+            self._slim_later(saved)  # the real thumbnail is made off the capture thread
         return True
+
+    def _slim_later(self, item: ClipItem) -> None:
+        with self._slim_guard:
+            self._slim_jobs.put(item)
+            if self._slim_worker is None:
+                self._slim_worker = threading.Thread(target=self._slim_loop, name="wisp-clipboard-thumbs", daemon=True)
+                self._slim_worker.start()
+
+    def _slim_loop(self) -> None:
+        while True:
+            try:
+                job = self._slim_jobs.get(timeout=SLIM_IDLE_SECONDS)
+            except queue.Empty:
+                with self._slim_guard:
+                    if self._slim_jobs.empty():  # nothing slipped in while the timeout fired
+                        self._slim_worker = None
+                        return
+                continue
+            try:
+                self.slim_thumbnail(job)
+            except Exception:  # noqa: BLE001
+                log.warning("thumbnail job failed", exc_info=True)
+
+    def slim_thumbnail(self, item: ClipItem) -> None:
+        """An image saved before real thumbnails existed has the full PNG as its thumbnail: shrink it once, in place.
+        Blocking (decodes the image): runs on the background worker or, for the route, off the event loop. Decodes run one
+        at a time; an id counts as done only once its attempt ended, so a second request waits and then finds it done. The
+        swap is atomic and refused if the item was deleted meanwhile (no orphan thumbnail), and a failed decode is not retried."""
+        if not item.image or self._was_slimmed(item.id):
+            return
+        raw = self._slim_input(item)
+        if raw is None:
+            return
+        with self._slim_lock:
+            if self._was_slimmed(item.id):
+                return
+            try:
+                small = images.png_thumbnail(raw)
+                if small is not None:
+                    self.store.replace_thumbnail(item.image, small, len(raw))
+            except OSError:
+                log.warning("could not swap the thumbnail of %s", item.id, exc_info=True)
+            finally:
+                self._remember_slimmed(item.id)
+
+    def _was_slimmed(self, item_id: str) -> bool:
+        with self._lock:
+            return item_id in self._slimmed
+
+    def _remember_slimmed(self, item_id: str) -> None:
+        with self._lock:
+            self._slimmed[item_id] = None
+            while len(self._slimmed) > SLIMMED_REMEMBERED:
+                self._slimmed.popitem(last=False)
+
+    def _slim_input(self, item: ClipItem) -> bytes | None:
+        """The image bytes when its thumbnail is still the full-size copy and the picture is bigger than a thumbnail."""
+        image, thumb = self.store.path_of(item.image or ""), self.store.path_of(thumbnail_name(item.image or ""))
+        try:
+            if image is None or thumb is None or thumb.stat().st_size != image.stat().st_size:
+                return None
+            raw = image.read_bytes()
+        except OSError:
+            return None
+        size = images.png_size(raw)
+        return raw if size is not None and max(size) > images.THUMBNAIL_PIXELS else None
 
     def _add(self, item: ClipItem) -> None:
         with self._lock:

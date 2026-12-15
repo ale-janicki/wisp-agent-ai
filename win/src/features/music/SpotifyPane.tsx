@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useContextMenu } from "../../components/ContextMenu";
 import { useFeatureEvents } from "../../shell/context";
 import { TabCard } from "../../shell/TabCard";
 import { ChevronLeftIcon, LinkIcon, MusicIcon, PlayIcon, SpinnerIcon } from "../../shell/icons";
@@ -13,6 +14,13 @@ const DASHBOARD = "https://developer.spotify.com/dashboard";
 const SEARCH_DEBOUNCE = 300;
 const NOTICE_OK_MS = 4000;
 const NOTICE_ERROR_MS = 8000;
+/** The playlists are kept this long between visits to the tab (the Mac's 5-minute cache). */
+export const PLAYLIST_CACHE_MS = 5 * 60_000;
+
+let playlistCache: { items: Playlist[]; at: number } | null = null;
+export const resetPlaylistCache = () => {
+  playlistCache = null;
+};
 
 type Load<T> = { state: "idle" } | { state: "loading" } | { state: "loaded"; value: T } | { state: "failed"; message: string };
 type Notice = { text: string; error: boolean };
@@ -41,24 +49,35 @@ export function SpotifyPane() {
   useEffect(() => () => clearTimeout(noticeTimer.current), []);
 
   const loadStatus = useCallback(() => api.get<Status>("/status").then(setStatus).catch(() => {}), [api]);
-  const loadPlaylists = useCallback(async () => {
-    setPlaylists((p) => (p.state === "loaded" ? p : { state: "loading" }));
-    try {
-      setPlaylists({ state: "loaded", value: (await api.get<{ items: Playlist[] }>("/playlists")).items });
-    } catch (error) {
-      setPlaylists({ state: "failed", message: messageOf(error, "Não consegui carregar suas playlists no Spotify.") });
-      void loadStatus();
-    }
-  }, [api, loadStatus]);
+  const loadPlaylists = useCallback(
+    async (force = true) => {
+      if (!force && playlistCache && Date.now() - playlistCache.at < PLAYLIST_CACHE_MS) {
+        setPlaylists({ state: "loaded", value: playlistCache.items });
+        return;
+      }
+      setPlaylists((p) => (p.state === "loaded" ? p : { state: "loading" }));
+      try {
+        const items = (await api.get<{ items: Playlist[] }>("/playlists")).items;
+        playlistCache = { items, at: Date.now() };
+        setPlaylists({ state: "loaded", value: items });
+      } catch (error) {
+        setPlaylists({ state: "failed", message: messageOf(error, "Não consegui carregar suas playlists no Spotify.") });
+        void loadStatus();
+      }
+    },
+    [api, loadStatus],
+  );
 
   useEffect(() => void loadStatus(), [loadStatus]);
   useFeatureEvents("music", (event) => {
     if (event.type === "auth") void loadStatus();
   });
   const signedIn = status?.signed_in === true;
+  const statusKnown = status !== null;
   useEffect(() => {
-    if (signedIn) void loadPlaylists();
-  }, [signedIn, loadPlaylists]);
+    if (signedIn) void loadPlaylists(false);
+    else if (statusKnown) resetPlaylistCache();
+  }, [signedIn, statusKnown, loadPlaylists]);
 
   useEffect(() => {
     const text = query.trim();
@@ -133,7 +152,7 @@ export function SpotifyPane() {
             <button
               type="button"
               className={styles.pill}
-              onClick={() => void api.post("/signout").then(() => (setOpen(null), setPlaylists({ state: "idle" }), setQuery(""), loadStatus()))}
+              onClick={() => void api.post("/signout").then(() => (resetPlaylistCache(), setOpen(null), setPlaylists({ state: "idle" }), setQuery(""), loadStatus()))}
             >
               Sair
             </button>
@@ -148,7 +167,7 @@ export function SpotifyPane() {
           ) : open ? (
             <PlaylistDetail playlist={open} tracks={tracks} back={() => (setOpen(null), setTracks({ state: "idle" }))} {...actions} playTrack={(track) => playFrom(open, track)} />
           ) : (
-            <PlaylistGrid playlists={playlists} reload={loadPlaylists} open={openPlaylist} play={(p) => playContext(p.uri)} busy={busy} />
+            <PlaylistGrid playlists={playlists} reload={() => void loadPlaylists(true)} open={openPlaylist} play={(p) => playContext(p.uri)} busy={busy} />
           )}
           {!query.trim() && !open && <ClientIdEditor status={status} reload={loadStatus} />}
         </div>
@@ -280,7 +299,7 @@ function ClientIdEditor({ status, reload }: { status: Status; reload: () => Prom
   const save = () =>
     api
       .put("/client", { client_id: draft.trim() })
-      .then(() => (setFailed(false), setEditing(false), reload()))
+      .then(() => (resetPlaylistCache(), setFailed(false), setEditing(false), reload()))
       .catch(() => setFailed(true));
   return (
     <div className={styles.clientRow}>
@@ -322,25 +341,41 @@ function PlaylistGrid({ playlists, reload, open, play, busy }: { playlists: Load
       <div className={styles.caption}>Suas playlists</div>
       <div className={styles.grid}>
         {playlists.value.map((p) => (
-          <div key={p.id} className={styles.tile}>
-            <button type="button" className={styles.tileMain} onClick={() => open(p)} title={p.name}>
-              <Art url={p.image} />
-              <span className={styles.tileName}>{p.name}</span>
-              <span className={styles.caption}>{count(p.track_count)}</span>
-            </button>
-            <button type="button" className={styles.tilePlay} data-busy={busy === p.uri ? "" : undefined} disabled={busy !== null} onClick={() => play(p)} aria-label={`Tocar a playlist ${p.name}`} title="Tocar playlist">
-              {busy === p.uri ? <Busy /> : <PlayIcon size={12} />}
-            </button>
-          </div>
+          <PlaylistTile key={p.id} playlist={p} busy={busy} open={open} play={play} />
         ))}
       </div>
     </div>
   );
 }
 
-function TrackRow({ track, actions }: { track: SpotifyTrack; actions: Actions }) {
+/** A playlist card: click opens it; right-click offers Tocar playlist / Abrir (the Mac's context menu). */
+function PlaylistTile({ playlist: p, busy, open, play }: { playlist: Playlist; busy: string | null; open: (p: Playlist) => void; play: (p: Playlist) => void }) {
+  const { onContextMenu, menu } = useContextMenu(() => [
+    { label: "Tocar playlist", onSelect: () => play(p), disabled: busy !== null },
+    { label: "Abrir", onSelect: () => open(p) },
+  ]);
   return (
-    <li className={styles.item}>
+    <div className={styles.tile} onContextMenu={onContextMenu}>
+      <button type="button" className={styles.tileMain} onClick={() => open(p)} title={p.name}>
+        <Art url={p.image} />
+        <span className={styles.tileName}>{p.name}</span>
+        <span className={styles.caption}>{count(p.track_count)}</span>
+      </button>
+      <button type="button" className={styles.tilePlay} data-busy={busy === p.uri ? "" : undefined} disabled={busy !== null} onClick={() => play(p)} aria-label={`Tocar a playlist ${p.name}`} title="Tocar playlist">
+        {busy === p.uri ? <Busy /> : <PlayIcon size={12} />}
+      </button>
+      {menu}
+    </div>
+  );
+}
+
+function TrackRow({ track, actions }: { track: SpotifyTrack; actions: Actions }) {
+  const { onContextMenu, menu } = useContextMenu(() => [
+    { label: "Tocar", onSelect: () => actions.playTrack(track), disabled: actions.busy !== null },
+    { label: "Adicionar à fila", onSelect: () => actions.enqueue(track), disabled: actions.busy !== null },
+  ]);
+  return (
+    <li className={styles.item} onContextMenu={onContextMenu}>
       <Art url={track.image} />
       <span className={styles.itemText} title={`${track.name} — ${track.artists}`}>
         <span className={styles.preview}>{track.name}</span>
@@ -351,9 +386,7 @@ function TrackRow({ track, actions }: { track: SpotifyTrack; actions: Actions })
       <button type="button" className={styles.pill} disabled={actions.busy !== null} onClick={() => actions.playTrack(track)} aria-label="Tocar">
         Tocar
       </button>
-      <button type="button" className={styles.pill} disabled={actions.busy !== null} onClick={() => actions.enqueue(track)} aria-label="Adicionar à fila">
-        + Fila
-      </button>
+      {menu}
     </li>
   );
 }

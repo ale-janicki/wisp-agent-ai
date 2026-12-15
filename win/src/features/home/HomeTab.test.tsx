@@ -170,7 +170,7 @@ describe("Início: Conversas tile", () => {
   const iso = (d: Date) => d.toISOString();
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 18, 5);
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 30);
-  const summary = (id: string, title: string, updated: Date, preview: string | null = null) => ({ id, title, updated_at: iso(updated), engine: "claude", preview });
+  const summary = (id: string, title: string, updated: Date, preview: string | null = null) => ({ id, title, updated_at: Number.isNaN(updated.getTime()) ? "not a date" : iso(updated), engine: "claude", preview });
 
   it("lists the newest conversations with date and preview and opens one", async () => {
     const { open, navigate } = mount({ conversations: [summary("c2", "Ideias", yesterday), summary("c1", "Plano da semana", today, "Segunda: revisar")] });
@@ -211,6 +211,16 @@ describe("Início: Conversas tile", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it("sorts a conversation with an unreadable date last and shows no date for it", async () => {
+    mount({ conversations: [summary("bad", "Sem data", new Date(NaN)), summary("ok", "Com data", today)] });
+    const tile = await screen.findByRole("region", { name: "Conversas" });
+    const rows = within(tile).getAllByRole("button");
+    expect(rows[0]).toHaveTextContent("Com data");
+    expect(rows[1]).toHaveTextContent("Sem data");
+    expect(within(rows[1]!).queryByText(/hoje|ontem|Invalid/)).toBeNull();
+    expect(tile).not.toHaveTextContent("Invalid");
+  });
+
   it("says there are none yet", async () => {
     mount();
     const tile = await screen.findByRole("region", { name: "Conversas" });
@@ -226,6 +236,15 @@ describe("Início: Notificações tile", () => {
     await screen.findByRole("region", { name: "Conversas" });
     await waitFor(() => expect(screen.getAllByRole("region")).toHaveLength(3));
     expect(screen.queryByRole("region", { name: "Notificações" })).not.toBeInTheDocument();
+  });
+
+  it("shows a skeleton while Tarefas has not answered, then drops out if there is no tasks file", async () => {
+    let answer: (r: Response) => void = () => {};
+    mount({ extra: (c) => (c.path === "/api/tasks/list" ? new Promise<Response>((resolve) => (answer = resolve)) : undefined) });
+    const tile = await screen.findByRole("region", { name: "Notificações" });
+    expect(tile.querySelector("[aria-busy]")).not.toBeNull();
+    answer(new Response(JSON.stringify({ configured: false, groups: [], open_count: 0 }), { status: 200 }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Notificações" })).not.toBeInTheDocument());
   });
 
   it("lists only the urgent lines with a count", async () => {

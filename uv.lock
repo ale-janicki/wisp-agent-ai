@@ -1364,6 +1364,21 @@ wheels = [
 ]
 
 [[package]]
+name = "winrt-windows-graphics-imaging"
+version = "4!10.0.28000.2957"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "winrt-runtime" },
+    { name = "winrt-windows-foundation" },
+    { name = "winrt-windows-foundation-collections" },
+    { name = "winrt-windows-storage-streams" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/40/44/5e7a1ee1120a78db48d53da831bfb039617322dabbe2a3a51abf19ef807a/winrt_windows_graphics_imaging-4!10.0.28000.2957.tar.gz", hash = "sha256:c73b020093a2bfaa42fee0fa1f92a3b72ef363452a9a3cb147b44ad07bcc5a11", size = 19769, upload-time = "2026-10-31T23:44:39.805Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/be/d11c554f17aa976c80a063f5b8239d143ec94e6cf82774955d20eb8ff4d0/winrt_windows_graphics_imaging-4!10.0.28000.2957-py3-none-any.whl", hash = "sha256:af6f0b463cb0588b014e0a0c82d76e27c73be372d06d6cb2c25b63c573b204ac", size = 22021, upload-time = "2026-10-31T23:39:57.393Z" },
+]
+
+[[package]]
 name = "winrt-windows-media-control"
 version = "4!10.0.28000.2957"
 source = { registry = "https://pypi.org/simple" }
@@ -1411,6 +1426,7 @@ dependencies = [
     { name = "winrt-runtime", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-foundation", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-foundation-collections", marker = "sys_platform == 'win32'" },
+    { name = "winrt-windows-graphics-imaging", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'" },
     { name = "winrt-windows-storage-streams", marker = "sys_platform == 'win32'" },
     { name = "wisp-bot" },
@@ -1432,6 +1448,7 @@ requires-dist = [
     { name = "winrt-runtime", marker = "sys_platform == 'win32'", specifier = "==4.2.1" },
     { name = "winrt-windows-foundation", marker = "sys_platform == 'win32'", specifier = "==4!10.0.28000.2957" },
     { name = "winrt-windows-foundation-collections", marker = "sys_platform == 'win32'", specifier = "==4!10.0.28000.2957" },
+    { name = "winrt-windows-graphics-imaging", marker = "sys_platform == 'win32'", specifier = "==4!10.0.28000.2957" },
     { name = "winrt-windows-media-control", marker = "sys_platform == 'win32'", specifier = "==4!10.0.28000.2957" },
     { name = "winrt-windows-storage-streams", marker = "sys_platform == 'win32'", specifier = "==4!10.0.28000.2957" },
     { name = "wisp-bot", editable = "bot" },

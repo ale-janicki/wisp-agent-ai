@@ -1,8 +1,9 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import { failure, mountInShell, recordingFetch, type Seen } from "../home/testShell";
 import { MusicTab } from "./MusicTab";
+import { PLAYLIST_CACHE_MS, resetPlaylistCache } from "./SpotifyPane";
 import type { Status } from "./types";
 
 const status = (over: Partial<Status> = {}): Status => ({
@@ -47,6 +48,7 @@ function mount(over: Overrides = {}) {
   return { ...view, seen, state };
 }
 
+beforeEach(resetPlaylistCache);
 afterEach(() => vi.useRealTimers());
 
 describe("Música tab: now playing", () => {
@@ -142,7 +144,8 @@ describe("Música tab: Spotify library", () => {
     await userEvent.click(screen.getByRole("button", { name: "Tocar playlist" }));
     const row = screen.getByText("Desafinado").closest("li") as HTMLElement;
     await userEvent.click(within(row).getByRole("button", { name: "Tocar" }));
-    await userEvent.click(within(row).getByRole("button", { name: "Adicionar à fila" }));
+    fireEvent.contextMenu(row);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Adicionar à fila" }));
     const posts = seen.filter((c) => c.method === "POST").map((c) => [c.path, c.body]);
     expect(posts).toContainEqual(["/api/music/play", { context_uri: "spotify:playlist:p1" }]);
     expect(posts).toContainEqual(["/api/music/play", { context_uri: "spotify:playlist:p1", start_at: "spotify:track:t2" }]);
@@ -172,13 +175,53 @@ describe("Música tab: Spotify library", () => {
     await userEvent.click(within(row).getByRole("button", { name: "Tocar" }));
     expect(await within(row).findByRole("img", { name: "Aguardando o Spotify" })).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "Tocar" })).toBeDisabled();
-    expect(within(row).getByRole("button", { name: "Adicionar à fila" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Tocar playlist" })).toBeDisabled();
     await userEvent.click(within(row).getByRole("button", { name: "Tocar" }));
     expect(seen.filter((c) => c.path === "/api/music/play")).toHaveLength(1);
     release(new Response("{}", { status: 200 }));
     await waitFor(() => expect(within(row).getByRole("button", { name: "Tocar" })).toBeEnabled());
     expect(within(row).queryByRole("img", { name: "Aguardando o Spotify" })).toBeNull();
+  });
+
+  it("offers Tocar playlist and Abrir on a playlist card's context menu", async () => {
+    const { seen } = mount();
+    const card = (await screen.findByRole("button", { name: /^Bossa/ })).parentElement as HTMLElement;
+    fireEvent.contextMenu(card);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Tocar playlist" }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "POST", path: "/api/music/play", query: "", body: { context_uri: "spotify:playlist:p1" } }));
+    fireEvent.contextMenu(card);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Abrir" }));
+    expect(await screen.findByText("Chega de Saudade")).toBeInTheDocument();
+  });
+
+  it("offers Tocar and Adicionar à fila on a track's context menu", async () => {
+    const { seen } = mount();
+    await userEvent.click(await screen.findByRole("button", { name: /^Bossa/ }));
+    const row = (await screen.findByText("Desafinado")).closest("li") as HTMLElement;
+    fireEvent.contextMenu(row);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Tocar" }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "POST", path: "/api/music/play", query: "", body: { context_uri: "spotify:playlist:p1", start_at: "spotify:track:t2" } }));
+  });
+
+  it("keeps the playlists for five minutes between visits, and asks again after that", async () => {
+    const { seen, unmount } = mount();
+    expect(await screen.findByText("Bossa")).toBeInTheDocument();
+    const loads = () => seen.filter((c) => c.path === "/api/music/playlists").length;
+    expect(loads()).toBe(1);
+    unmount();
+    const again = mount();
+    expect(await screen.findByText("Bossa")).toBeInTheDocument();
+    expect(again.seen.filter((c) => c.path === "/api/music/playlists")).toHaveLength(0);
+    again.unmount();
+    const realNow = Date.now;
+    Date.now = () => realNow() + PLAYLIST_CACHE_MS + 1000;
+    try {
+      const later = mount();
+      expect(await screen.findByText("Bossa")).toBeInTheDocument();
+      expect(later.seen.filter((c) => c.path === "/api/music/playlists")).toHaveLength(1);
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   it("shows the Mac's sentence when Spotify refuses to list a playlist", async () => {
