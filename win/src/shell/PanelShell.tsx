@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createFeatureApi } from "../api/feature";
-import { features, featureById } from "../features/registry";
+import { DEFAULT_FEATURE, features } from "../features/registry";
+import { useRecording } from "../PillSurface";
 import { Sidebar } from "./Sidebar";
+import { GearIcon } from "./icons";
+import { TabSettingsPage, hasTabSettings } from "./TabSettingsPage";
+import { useTabSources } from "./useTabSources";
 import { ShellContext, type ShellValue } from "./context";
 import { useSelectedFeature } from "./useSelectedFeature";
 import styles from "./PanelShell.module.css";
@@ -11,14 +15,34 @@ type Props = {
   windowed: boolean;
   onToggleWindow: () => void;
   status: { label: string; tone: "ok" | "busy" | "error" };
+  /** The agent's status line of the last reply, shown after the status label. */
+  statusLine?: string | null;
+  persona?: { name: string; avatar: string | null };
+  /** False when the brain folder is missing: the Brain tab is then not offered. */
+  brainAvailable?: boolean;
+  /** Asks to switch tab (a notice was opened); each request has its own seq. */
+  request?: { id: string; seq: number };
+  onTab?: (id: string) => void;
+  /** A card floating over the content, under the top edge (a notice while the panel is open). */
+  floating?: ReactNode;
+  /** The user acted inside the panel (so a panel opened by hover stays open). */
+  onEngage?: () => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   registry?: typeof features;
 };
 
-export function PanelShell({ value, windowed, onToggleWindow, status, onMouseEnter, onMouseLeave, registry = features }: Props) {
+export function PanelShell({ value, windowed, onToggleWindow, status, statusLine, persona, brainAvailable = true, request, onTab, floating, onEngage, onMouseEnter, onMouseLeave, registry: all = features }: Props) {
   const [selected, select] = useSelectedFeature();
   const [railHovered, setRailHovered] = useState(false);
+  const [tabSettings, setTabSettings] = useState(false);
+  const sources = useTabSources(value.info, value.fetchImpl);
+  const recording = useRecording(value.bus, value.info, value.fetchImpl);
+  const registry = useMemo(
+    () => all.filter((f) => !(f.id === "tasks" && sources.tasksConfigured === false) && !(f.id === "brain" && !brainAvailable)),
+    [all, sources.tasksConfigured, brainAvailable],
+  );
+  const counts: Record<string, number | null> = { conversa: value.session.state.conversations.length, tasks: sources.tasks, agenda: sources.agenda };
 
   useEffect(() => {
     let live = true;
@@ -32,7 +56,15 @@ export function PanelShell({ value, windowed, onToggleWindow, status, onMouseEnt
       live = false;
     };
   }, [value.info, value.fetchImpl, select]);
-  const current = registry.find((f) => f.id === selected) ?? featureById(selected) ?? registry[0]!;
+  // A tab the profile does not offer (no tasks file, no brain folder) falls back to Início.
+  const current = registry.find((f) => f.id === selected) ?? registry.find((f) => f.id === DEFAULT_FEATURE) ?? registry[0]!;
+  useEffect(() => {
+    onTab?.(current.id);
+    setTabSettings(false);
+  }, [current.id, onTab]);
+  useEffect(() => {
+    if (request) select(registry.some((f) => f.id === request.id) ? request.id : DEFAULT_FEATURE);
+  }, [request, registry, select]);
   const rail = current.hasListColumn === true;
   const expanded = rail && railHovered;
 
@@ -67,6 +99,8 @@ export function PanelShell({ value, windowed, onToggleWindow, status, onMouseEnt
         data-testid="panel"
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
+        onPointerDownCapture={onEngage}
+        onFocusCapture={onEngage}
       >
         <div className={styles.slot} data-rail={rail}>
           <div
@@ -84,12 +118,34 @@ export function PanelShell({ value, windowed, onToggleWindow, status, onMouseEnt
               windowed={windowed}
               onToggleWindow={onToggleWindow}
               status={status}
+              statusLine={statusLine}
+              persona={persona}
+              counts={counts}
+              recording={recording}
             />
           </div>
         </div>
         <main className={styles.content} aria-label={current.label}>
-          <Content key={current.id} />
+          {tabSettings && hasTabSettings(current.id) ? (
+            <TabSettingsPage
+              tabId={current.id}
+              title={current.label}
+              onBack={() => setTabSettings(false)}
+              onAll={() => onSelect("settings")}
+              onSetup={() => onSelect("settings")}
+            />
+          ) : (
+            <>
+              <Content key={current.id} />
+              {hasTabSettings(current.id) && (
+                <button type="button" className={styles.gear} title={`Ajustes de ${current.label}`} aria-label={`Ajustes de ${current.label}`} onClick={() => setTabSettings(true)}>
+                  <GearIcon size={14} />
+                </button>
+              )}
+            </>
+          )}
         </main>
+        {floating && <div className={styles.floating}>{floating}</div>}
       </div>
     </ShellContext.Provider>
   );

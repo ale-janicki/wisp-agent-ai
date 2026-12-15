@@ -52,7 +52,9 @@ export function noticeFor(alert: MeetingAlert, now: number): Notice {
     kind: "meeting",
     title: alert.title,
     preview: minutes === 0 ? "Começando agora" : `Começa em ${minutes} min`,
-    conversationId: null,
+    time: now,
+    target: { type: "event", id: alert.key },
+    tone: alert.early ? "normal" : "warning",
     // The early heads-up is only a heads-up: Entrar belongs to the near-start notice.
     joinUrl: alert.early ? undefined : alert.url,
   };

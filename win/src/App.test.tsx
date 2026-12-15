@@ -3,12 +3,17 @@ import userEvent from "@testing-library/user-event";
 import { App } from "./App";
 import { FakeEventSource, fakeFetch } from "./test/fakes";
 
+type Handlers = { onClose: () => void; onToggle: () => void; onAgenda?: () => void };
 const bridge = vi.hoisted(() => ({
   setMode: vi.fn(async () => {}),
   quit: vi.fn(async () => {}),
+  toggleFullscreen: vi.fn(async () => {}),
+  avatarImage: vi.fn(async () => null),
+  initialMode: vi.fn(async () => "pill" as const),
+  openTarget: vi.fn(async () => {}),
   readSidecar: vi.fn(async () => ({ status: "ready" as const, port: 4242, token: "tok" })),
-  handlers: null as null | { onClose: () => void },
-  listenShell: vi.fn(async (h: { onClose: () => void }) => {
+  handlers: null as null | Handlers,
+  listenShell: vi.fn(async (h: Handlers) => {
     bridge.handlers = h;
     return () => {};
   }),
@@ -22,6 +27,7 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   FakeEventSource.reset();
   bridge.setMode.mockClear();
+  bridge.toggleFullscreen.mockClear();
   localStorage.setItem("wisp.tab", "conversa");
 });
 afterEach(() => {
@@ -32,7 +38,7 @@ afterEach(() => {
 const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 
 describe("shell behaviour", () => {
-  it("opens on hover after the dwell, collapses 600 ms after the mouse leaves", async () => {
+  it("opens on hover after the dwell and closes as soon as the pointer leaves", async () => {
     render(<App deps={deps} />);
     await settle();
     const pill = screen.getByRole("button", { name: "Wisp" });
@@ -43,11 +49,10 @@ describe("shell behaviour", () => {
     const panel = screen.getByTestId("panel");
     await userEvent.hover(panel);
     await userEvent.unhover(panel);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(650)));
     expect(bridge.setMode).toHaveBeenLastCalledWith("pill", false);
   });
 
-  it("does not collapse on leave while the draft has content, but Esc collapses", async () => {
+  it("keeps a panel opened by click when the pointer leaves, and Esc closes it", async () => {
     render(<App deps={deps} />);
     await settle();
     await userEvent.click(screen.getByRole("button", { name: "Wisp" }));
@@ -61,6 +66,20 @@ describe("shell behaviour", () => {
 
     await userEvent.keyboard("{Escape}");
     expect(bridge.setMode).toHaveBeenLastCalledWith("pill", false);
+  });
+
+  it("a search box with text clears on Esc instead of closing the panel", async () => {
+    render(<App deps={deps} />);
+    await settle();
+    await userEvent.click(screen.getByRole("button", { name: "Wisp" }));
+    const search = document.createElement("input");
+    search.type = "search";
+    search.value = "abc";
+    document.body.append(search);
+    search.focus();
+    await userEvent.keyboard("{Escape}");
+    expect(bridge.setMode).toHaveBeenLastCalledWith("panel", true);
+    search.remove();
   });
 
   it("opens as a window, stays open on Esc and on mouse leave, and goes back to the pill when the window is closed", async () => {
@@ -82,5 +101,51 @@ describe("shell behaviour", () => {
     await userEvent.click(screen.getByRole("button", { name: "Abrir em janela" }));
     await act(async () => bridge.handlers!.onClose());
     expect(bridge.setMode).toHaveBeenLastCalledWith("pill", false);
+  });
+
+  it("Ctrl+Shift+W opens the window, F11 toggles full screen, Ctrl+W closes it", async () => {
+    render(<App deps={deps} />);
+    await settle();
+    await userEvent.click(screen.getByRole("button", { name: "Wisp" }));
+    await userEvent.keyboard("{Control>}{Shift>}w{/Shift}{/Control}");
+    expect(bridge.setMode).toHaveBeenLastCalledWith("window", true);
+    await userEvent.keyboard("{F11}");
+    expect(bridge.toggleFullscreen).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Control>}w{/Control}");
+    expect(bridge.setMode).toHaveBeenLastCalledWith("pill", false);
+  });
+
+  it("the global shortcut brings an open window forward instead of leaving it", async () => {
+    render(<App deps={deps} />);
+    await settle();
+    await userEvent.click(screen.getByRole("button", { name: "Wisp" }));
+    await userEvent.keyboard("{Control>}{Shift>}w{/Shift}{/Control}");
+    bridge.setMode.mockClear();
+    await act(async () => bridge.handlers!.onToggle());
+    expect(bridge.setMode).toHaveBeenCalledWith("window", true);
+    expect(screen.getByTestId("panel")).toHaveAttribute("data-windowed", "true");
+  });
+
+  it("comes back as a window without telling Rust to turn into the pill", async () => {
+    localStorage.setItem("wisp.tab", "home");
+    bridge.initialMode.mockResolvedValueOnce("window" as never);
+    render(<App deps={deps} />);
+    await settle();
+    expect(screen.getByTestId("panel")).toHaveAttribute("data-windowed", "true");
+    // Rust already applied the saved window; any setMode here would shrink and undecorate it.
+    expect(bridge.setMode).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Voltar ao painel" }));
+    expect(bridge.setMode).toHaveBeenCalledTimes(1);
+    expect(bridge.setMode).toHaveBeenLastCalledWith("panel", true);
+  });
+
+  it("asks Rust for the pill only after it has learned which mode the app started in", async () => {
+    bridge.initialMode.mockClear();
+    render(<App deps={deps} />);
+    await settle();
+    expect(bridge.initialMode).toHaveBeenCalledTimes(1);
+    const first = bridge.setMode.mock.invocationCallOrder[0] ?? Infinity;
+    expect(bridge.initialMode.mock.invocationCallOrder[0]!).toBeLessThan(first);
+    expect(bridge.setMode).toHaveBeenCalledWith("pill", false);
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { useFeatureEvents } from "../../shell/context";
+import { onQuitFlush } from "../../shell/quitFlush";
 import type { BrainApi } from "./api";
 import type { NoteDoc } from "./types";
 
@@ -129,6 +130,8 @@ export function useNoteDoc(api: BrainApi, path: string, onGone: (path: string) =
       void save();
     };
   }, [fetchNote, path, save]);
+
+  useEffect(() => onQuitFlush(() => save()), [save]);
 
   useFeatureEvents("brain", (event) => {
     const paths = event.paths;

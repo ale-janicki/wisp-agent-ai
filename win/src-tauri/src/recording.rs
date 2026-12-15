@@ -17,11 +17,25 @@ pub struct RecordingState {
     active: AtomicBool,
 }
 
+impl RecordingState {
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
+    }
+}
+
 pub fn tooltip(active: bool) -> &'static str {
     if active {
         TOOLTIP_RECORDING
     } else {
         TOOLTIP_IDLE
+    }
+}
+
+/// The tray tooltip: the recording wins; otherwise the next meeting, which is the closest Windows has to the Mac's menu bar title.
+pub fn tooltip_with(active: bool, next: Option<&str>) -> String {
+    match (active, next) {
+        (false, Some(label)) => format!("{TOOLTIP_IDLE} · {label}"),
+        _ => tooltip(active).to_string(),
     }
 }
 
@@ -76,7 +90,8 @@ pub fn apply(app: &AppHandle, active: bool) -> Result<(), String> {
     let tray = app.tray_by_id(TRAY_ID).ok_or("ícone da bandeja ausente")?;
     let icon = if active { recording_icon()? } else { base_icon()? };
     tray.set_icon(Some(icon)).map_err(|e| e.to_string())?;
-    tray.set_tooltip(Some(tooltip(active))).map_err(|e| e.to_string())?;
+    let next = app.state::<crate::NextMeeting>().label.lock().ok().and_then(|g| g.clone());
+    tray.set_tooltip(Some(tooltip_with(active, next.as_deref()))).map_err(|e| e.to_string())?;
     bookmark_hotkey(app, active)
 }
 
@@ -116,6 +131,13 @@ mod tests {
     fn a_buffer_that_is_not_rgba_of_that_size_comes_back_unchanged() {
         assert_eq!(with_red_dot(&[1, 2, 3], 32, 32), vec![1, 2, 3]);
         assert_eq!(with_red_dot(&[], 0, 0), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn the_tooltip_names_the_next_meeting_unless_recording() {
+        assert_eq!(tooltip_with(false, Some("Daily · em 5 min")), "Wisp · Daily · em 5 min");
+        assert_eq!(tooltip_with(true, Some("Daily · em 5 min")), "Wisp · gravando");
+        assert_eq!(tooltip_with(false, None), "Wisp");
     }
 
     #[test]

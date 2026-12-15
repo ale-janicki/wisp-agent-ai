@@ -63,7 +63,37 @@
   border: 1px solid var(--stroke);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }
+.gear {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-hi);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.gear:hover {
+  color: var(--text-primary);
+}
+.floating {
+  position: absolute;
+  top: var(--space-s);
+  left: 50%;
+  z-index: 5;
+  width: 420px;
+  height: 76px;
+  transform: translateX(-50%);
+}
 .content {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;

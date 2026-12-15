@@ -1,93 +1,178 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFeatureApi } from "./api/feature";
 import type { ServerEvent } from "./api/types";
+import { NoticeCard } from "./components/NoticeCard";
 import { Pill, type PillTone } from "./components/Pill";
-import { NOTICE_MS, allows, noticeFor, offer, type Notice, type NoticeSettings } from "./notices";
+import type { Choice } from "./features/agenda/types";
+import { SECTION_KEY } from "./features/settings/SettingsTab";
+import { noticeFor, type Notice, type NoticeTarget, type Tone } from "./notices";
+import { AWAITING_APPROVAL, FAILED_TEXT, TRANSIENT_MS, bandText, resultText, toolStep } from "./pillText";
+import { PillSurface } from "./PillSurface";
 import { PanelShell } from "./shell/PanelShell";
 import { SELECTED_KEY } from "./shell/useSelectedFeature";
-import { listenShell, openTarget, quit, readSidecar, setMode, type ShellMode, type SidecarState } from "./shell/bridge";
+import { flushForQuit } from "./shell/quitFlush";
+import { initialMode, listenShell, openTarget, quit, readSidecar, setMode, toggleFullscreen, type ShellMode, type SidecarState } from "./shell/bridge";
+import { useNoticeCenter } from "./shell/useNoticeCenter";
+import { useShellSettings } from "./shell/useShellSettings";
 import type { ChatDeps } from "./state/useChat";
 import { useMeetingWatch } from "./useMeetingWatch";
+import { useNoticeSources } from "./useNoticeSources";
 import { WispSession } from "./WispSession";
 
 const HOVER_OPEN_MS = 300;
-const LEAVE_COLLAPSE_MS = 600;
+
+/** The pill's own sizes: resting, widened for a line of text, or with a notice card under it. */
+type Surface = "pill" | "panel" | "window";
+const TONE: Record<Tone, PillTone> = { normal: "attention", warning: "busy", alert: "error" };
+
+type Summary = { pendingPermission: boolean; thinking: boolean; failed: boolean; currentId: string | null };
+const quiet: Summary = { pendingPermission: false, thinking: false, failed: false, currentId: null };
+
+const storedTab = (): string | null => {
+  try {
+    return localStorage.getItem(SELECTED_KEY);
+  } catch {
+    return null;
+  }
+};
+const store = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+};
 
 export function App({ deps }: { deps?: ChatDeps }) {
   const [sidecar, setSidecar] = useState<SidecarState>({ status: "preparing" });
-  const [mode, setModeState] = useState<ShellMode>("pill");
+  const [mode, setModeState] = useState<Surface>("pill");
   const [focusComposer, setFocusComposer] = useState(false);
   const [draft, setDraft] = useState("");
-  const [pendingPermission, setPendingPermission] = useState(false);
-  const [thinking, setThinking] = useState(false);
-  const [notices, setNotices] = useState<Notice[]>([]);
+  const [summary, setSummary] = useState<Summary>(quiet);
+  const [step, setStep] = useState<string | null>(null);
+  const [transient, setTransient] = useState<string | null>(null);
+  const [failedText, setFailedText] = useState<string | null>(null);
+  const [statusLine, setStatusLine] = useState<string | null>(null);
+  const [booted, setBooted] = useState(false);
+  const [tab, setTab] = useState<string | null>(storedTab);
+  const [request, setRequest] = useState<{ id: string; seq: number } | undefined>();
 
   const open = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const close = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fold = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const sidecarRef = useRef(sidecar);
   sidecarRef.current = sidecar;
+  const summaryRef = useRef(summary);
+  summaryRef.current = summary;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const openedByHover = useRef(false);
   const titles = useRef(new Map<string, string>());
-  const blockedRef = useRef(false);
-  blockedRef.current = draft.trim() !== "" || pendingPermission;
-
-  const onSummary = useCallback((s: { pendingPermission: boolean; thinking: boolean }) => {
-    setPendingPermission(s.pendingPermission);
-    setThinking(s.thinking);
-  }, []);
+  const sessionRef = useRef<{ open: (id: string) => Promise<void> | void } | null>(null);
 
   const fetchImpl = deps?.fetchImpl;
+  const info = useMemo(() => (sidecar.status === "ready" ? { port: sidecar.port, token: sidecar.token } : null), [sidecar]);
+  const { settings, noticeSettings } = useShellSettings(info, fetchImpl, mode);
 
-  // A notice that arrives while only the pill is showing queues up, if Ajustes lets it.
-  const postNotice = useCallback(
-    (notice: Notice) => {
-      const side = sidecarRef.current;
-      if (modeRef.current !== "pill" || side.status !== "ready") return;
-      void createFeatureApi({ port: side.port, token: side.token }, "settings", fetchImpl)
-        .get<{ notices: NoticeSettings }>("/state")
-        .then(
-          (state) => state.notices,
-          () => null,
-        )
-        .then((settings) => {
-          if (settings && !allows(settings, notice.kind)) return;
-          if (modeRef.current === "pill") setNotices((queue) => offer(queue, notice));
-        });
-    },
-    [fetchImpl],
-  );
+  const onSummary = useCallback((s: Summary) => setSummary(s), []);
 
-  // A reply or an approval becomes a notice.
+  // What the screen already shows needs no card: the open conversation, or the tasks list.
+  const visible = useCallback((): NoticeTarget[] => {
+    if (modeRef.current === "pill") return [];
+    if (tabRef.current === "conversa" && summaryRef.current.currentId) return [{ type: "conversation", id: summaryRef.current.currentId }];
+    if (tabRef.current === "tasks") return [{ type: "reminders" }];
+    return [];
+  }, []);
+  const center = useNoticeCenter({ noticeSettings, visible });
+  const { prune, post } = center;
+
+  // Opening the panel marks every notice seen; a changed screen drops the cards it makes redundant.
+  useEffect(() => {
+    void prune(mode !== "pill");
+  }, [mode, tab, summary.currentId, prune]);
+
+  const flash = useCallback((text: string, kind: "result" | "failed") => {
+    if (fold.current) clearTimeout(fold.current);
+    if (kind === "result") setTransient(text);
+    else setFailedText(text);
+    fold.current = setTimeout(() => {
+      setTransient(null);
+      setFailedText(null);
+    }, TRANSIENT_MS);
+  }, []);
+
   const onServerEvent = useCallback(
     (event: ServerEvent) => {
       if (event.type === "title") titles.current.set(event.conversation_id, event.title);
       const notice = noticeFor(event, (id) => titles.current.get(id));
-      if (notice) postNotice(notice);
+      if (notice) void post(notice);
+      if (event.conversation_id !== summaryRef.current.currentId) return;
+      switch (event.type) {
+        case "tool_use":
+          setStep(toolStep(event.name, event.input));
+          break;
+        case "status":
+          if (event.state !== "thinking") setStep(null);
+          break;
+        case "result": {
+          setStep(null);
+          setStatusLine(event.status?.trim() || null);
+          if (event.is_error === true) flash(FAILED_TEXT, "failed");
+          else {
+            const text = resultText(event.status, event.text);
+            if (text) flash(text, "result");
+          }
+          break;
+        }
+        case "error":
+          setStep(null);
+          flash(FAILED_TEXT, "failed");
+          break;
+      }
     },
-    [postNotice],
+    [post, flash],
   );
-
-  const shown = notices[0];
-  useEffect(() => {
-    if (!shown) return;
-    const timer = setTimeout(() => setNotices((queue) => queue.slice(1)), NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [shown]);
 
   const clearTimers = () => {
     if (open.current) clearTimeout(open.current);
-    if (close.current) clearTimeout(close.current);
-    open.current = close.current = null;
+    open.current = null;
   };
 
-  const show = useCallback((next: ShellMode, byHover: boolean) => {
+  const show = useCallback((next: Surface, byHover: boolean) => {
     clearTimers();
-    if (next !== "pill") setNotices([]);
+    openedByHover.current = next === "panel" && byHover;
     setFocusComposer(next === "panel" && !byHover);
     setModeState(next);
-    void setMode(next, next !== "pill" && !byHover);
+    if (next !== "pill") void setMode(next, !byHover);
   }, []);
+
+  const goTo = useCallback((id: string) => {
+    store(SELECTED_KEY, id);
+    setTab(id);
+    setRequest((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
+  }, []);
+
+  // A card was clicked: open what it is about, in the panel.
+  const openNotice = useCallback(
+    (notice: Notice) => {
+      const target = notice.target;
+      if (target.type === "conversation") {
+        goTo("conversa");
+        void sessionRef.current?.open(target.id);
+      } else if (target.type === "reminders") goTo("tasks");
+      else if (target.type === "update") {
+        store(SECTION_KEY, "about");
+        goTo("settings");
+      } else goTo("agenda");
+      if (modeRef.current === "pill") show("panel", false);
+    },
+    [goTo, show],
+  );
+
+  const takeNotice = useCallback(() => {
+    const notice = center.open();
+    if (notice) openNotice(notice);
+    return notice !== null;
+  }, [center, openNotice]);
 
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -102,55 +187,101 @@ export function App({ deps }: { deps?: ChatDeps }) {
           .catch(() => {});
       },
       onSidecar: setSidecar,
-      onToggle: () => show(modeRef.current === "panel" ? "pill" : "panel", false),
+      onToggle: () => {
+        // With the window open the shortcut brings the window forward instead of leaving it.
+        if (modeRef.current === "window") void setMode("window", true);
+        else show(modeRef.current === "panel" ? "pill" : "panel", false);
+      },
       onOpen: () => show("panel", false),
+      onAgenda: () => {
+        goTo("agenda");
+        show(modeRef.current === "window" ? "window" : "panel", false);
+      },
+      onQuit: () => void flushForQuit().then(quit),
     }).then((fn) => (gone ? fn() : (off = fn)), () => {});
+    // Rust already applied the saved mode; the page only learns it, and says nothing to Rust until then.
+    void initialMode().then(
+      (first) => {
+        if (first === "window" && modeRef.current === "pill") setModeState("window");
+        setBooted(true);
+      },
+      () => setBooted(true),
+    );
     readSidecar().then(setSidecar, (e) => setSidecar({ status: "failed", message: String(e) }));
     return () => {
       gone = true;
       off?.();
     };
-  }, [show, fetchImpl]);
+  }, [show, goTo, fetchImpl]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Esc belongs to the terminal (vim, completion, history search) while it has focus.
-      const inTerminal = e.target instanceof Element && e.target.closest("[data-terminal]") !== null;
-      if (e.key === "Escape" && modeRef.current === "panel" && !inTerminal) show("pill", false);
+      const target = e.target instanceof Element ? e.target : null;
+      // Esc and the window shortcuts belong to the terminal (vim, completion, history search) while it has focus.
+      const inTerminal = target?.closest("[data-terminal]") != null;
+      if (e.key === "Escape") {
+        // A search box with text clears itself first.
+        const search = target instanceof HTMLInputElement && target.type === "search" && target.value !== "";
+        if (modeRef.current === "panel" && !inTerminal && !search) show("pill", false);
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "w" && e.shiftKey) {
+        e.preventDefault();
+        if (modeRef.current !== "window") show("window", false);
+      } else if (key === "w" && !e.shiftKey && modeRef.current === "window" && !inTerminal) {
+        e.preventDefault();
+        show("pill", false);
+      }
+    };
+    const onFull = (e: KeyboardEvent) => {
+      if (e.key === "F11" && modeRef.current === "window") {
+        e.preventDefault();
+        void toggleFullscreen();
+      }
     };
     const onBlur = () => {
-      if (modeRef.current === "panel" && !pendingPermission) show("pill", false);
+      if (modeRef.current === "panel" && !summaryRef.current.pendingPermission) show("pill", false);
     };
     document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onFull);
     window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onFull);
       window.removeEventListener("blur", onBlur);
     };
-  }, [show, pendingPermission]);
+  }, [show]);
 
-  const pillEnter = () => {
-    clearTimers();
-    open.current = setTimeout(() => show("panel", true), HOVER_OPEN_MS);
-  };
-  const pillLeave = () => clearTimers();
-  const panelEnter = () => {
-    if (close.current) clearTimeout(close.current);
-    close.current = null;
-  };
-  const panelLeave = () => {
-    if (modeRef.current === "window") return;
-    const typing = document.activeElement instanceof HTMLTextAreaElement;
-    if (blockedRef.current || typing) return;
-    close.current = setTimeout(() => show("pill", false), LEAVE_COLLAPSE_MS);
-  };
+  useMeetingWatch({ info, fetchImpl, post });
+  useNoticeSources({ info, fetchImpl, post });
 
-  const info = useMemo(
-    () => (sidecar.status === "ready" ? { port: sidecar.port, token: sidecar.token } : null),
-    [sidecar],
+  const respond = useCallback(
+    async (eventId: string, choice: Choice) => {
+      const side = sidecarRef.current;
+      if (side.status !== "ready") throw new Error("O Wisp ainda está preparando.");
+      await createFeatureApi({ port: side.port, token: side.token }, "agenda", fetchImpl).post(`/events/${encodeURIComponent(eventId)}/rsvp`, { choice });
+      center.dismiss();
+    },
+    [fetchImpl, center],
   );
 
-  useMeetingWatch({ info, fetchImpl, canPost: () => modeRef.current === "pill", post: postNotice });
+  const join = useCallback(
+    (url: string) => {
+      void openTarget(url).catch(() => {});
+      if (center.current) center.dismissSource(center.current.sourceId);
+    },
+    [center],
+  );
+
+  const shown = center.current;
+  const pillShape: ShellMode = mode !== "pill" ? mode : shown ? "notice" : "pill";
+  const text = mode === "pill" ? bandText({ failed: failedText, step: summary.pendingPermission ? AWAITING_APPROVAL : step, thinking: summary.thinking || summary.pendingPermission, transient, persona: settings.persona }) : null;
+  const surface: ShellMode = mode === "pill" && !shown && text ? "active" : pillShape;
+  useEffect(() => {
+    if (booted && mode === "pill") void setMode(surface, false);
+  }, [surface, mode, booted]);
 
   if (sidecar.status !== "ready" || !info) {
     const failed = sidecar.status === "failed";
@@ -168,26 +299,54 @@ export function App({ deps }: { deps?: ChatDeps }) {
     );
   }
 
-  const chatStatus = (s: { error: string | null }, busy: boolean) =>
-    s.error ? ({ label: "Erro", tone: "error" } as const) : busy ? ({ label: "Pensando…", tone: "busy" } as const) : ({ label: "Pronto", tone: "ok" } as const);
+  const chatStatus = (): { label: string; tone: "ok" | "busy" | "error" } => {
+    if (summary.failed) return { label: "Erro", tone: "error" };
+    if (!settings.loaded) return { label: "Verificando…", tone: "busy" };
+    if (!settings.setupFinished) return { label: "Configuração pendente", tone: "busy" };
+    return summary.thinking ? { label: "Pensando…", tone: "busy" } : { label: "Pronto", tone: "ok" };
+  };
 
-  const tone: PillTone = shown || pendingPermission ? "attention" : thinking ? "busy" : "idle";
-  const noticeText = shown ? `${shown.title} · ${shown.preview}` : undefined;
-  const label = noticeText ?? (pendingPermission ? "Esperando tua aprovação" : thinking ? "Pensando…" : "Wisp");
+  // The dot is only for what asks for attention: an unseen notice, an approval waiting, a failure, or work in progress.
+  const tone: PillTone = summary.failed
+    ? "error"
+    : center.unseen
+      ? TONE[center.unseen]
+      : summary.pendingPermission
+        ? "busy"
+        : summary.thinking
+          ? "busy"
+          : "idle";
+
+  const card = (notice: Notice) => (
+    <NoticeCard
+      notice={notice}
+      badge={center.queue.pending.length}
+      avatarUrl={settings.avatar}
+      onOpen={takeNotice}
+      onDismiss={center.dismiss}
+      onHover={center.hover}
+      onJoin={join}
+      onRespond={respond}
+    />
+  );
+
+  const pillEnter = () => {
+    clearTimers();
+    // Resting on the pill opens the panel, unless a notice is on screen.
+    if (shown) return;
+    open.current = setTimeout(() => show("panel", true), HOVER_OPEN_MS);
+  };
 
   return (
-    <WispSession
-      info={info}
-      deps={{ ...deps, onServerEvent }}
-      onSummary={onSummary}
-    >
-      {(session, bus) =>
-        mode !== "pill" ? (
+    <WispSession info={info} deps={{ ...deps, onServerEvent }} onSummary={onSummary}>
+      {(session, bus) => {
+        sessionRef.current = session;
+        return mode !== "pill" ? (
           <PanelShell
             value={{
               info,
               bus,
-              fetchImpl: deps?.fetchImpl,
+              fetchImpl,
               session,
               draft,
               setDraft,
@@ -195,45 +354,49 @@ export function App({ deps }: { deps?: ChatDeps }) {
             }}
             windowed={mode === "window"}
             onToggleWindow={() => show(mode === "window" ? "panel" : "window", false)}
-            status={chatStatus(session.state, thinking)}
-            onMouseEnter={panelEnter}
-            onMouseLeave={panelLeave}
-          />
-        ) : (
-          <Pill
-            label={label}
-            tone={tone}
-            hint={noticeText}
-            action={
-              shown?.joinUrl
-                ? {
-                    label: "Entrar",
-                    onClick: () => {
-                      void openTarget(shown.joinUrl!).catch(() => {});
-                      setNotices((queue) => queue.filter((n) => n.sourceId !== shown.sourceId));
-                    },
-                  }
-                : undefined
-            }
-            onMouseEnter={pillEnter}
-            onMouseLeave={pillLeave}
-            onDragStart={clearTimers}
-            onClick={() => {
-              if (shown?.conversationId) {
-                try {
-                  localStorage.setItem(SELECTED_KEY, "conversa");
-                } catch {}
-                void session.open(shown.conversationId);
-              } else if (shown?.kind === "meeting") {
-                try {
-                  localStorage.setItem(SELECTED_KEY, "agenda");
-                } catch {}
-              }
-              show("panel", false);
+            status={chatStatus()}
+            statusLine={statusLine}
+            persona={{ name: settings.persona, avatar: settings.avatar }}
+            brainAvailable={settings.brain}
+            request={request}
+            onTab={setTab}
+            floating={shown ? card(shown) : undefined}
+            onMouseEnter={() => {}}
+            onMouseLeave={() => {
+              // Opened by resting on the pill, the panel closes as soon as the pointer leaves it.
+              if (openedByHover.current && modeRef.current === "panel") show("pill", false);
+            }}
+            onEngage={() => {
+              openedByHover.current = false;
             }}
           />
-        )
-      }
+        ) : (
+          <PillSurface
+            bus={bus}
+            info={info}
+            fetchImpl={fetchImpl}
+            label={text ?? "Wisp"}
+            tone={tone}
+            text={text}
+            avatarUrl={settings.avatar}
+            arrivals={center.arrivals}
+            notice={shown}
+            badge={center.queue.pending.length}
+            onMouseEnter={pillEnter}
+            onMouseLeave={clearTimers}
+            onDragStart={clearTimers}
+            onClick={() => {
+              if (shown) takeNotice();
+              else show("panel", false);
+            }}
+            onNoticeHover={center.hover}
+            onNoticeOpen={takeNotice}
+            onNoticeDismiss={center.dismiss}
+            onJoin={join}
+            onRespond={respond}
+          />
+        );
+      }}
     </WispSession>
   );
 }

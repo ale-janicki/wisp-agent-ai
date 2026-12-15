@@ -17,7 +17,10 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use logging::Logger;
 use sidecar::{SidecarHost, SidecarState};
 
-const HOTKEY: &str = "ctrl+alt+space";
+/// Alt+Space is the Mac's ⌥Space; Ctrl+Alt+Space stays as the fallback for when another program holds Alt+Space.
+const HOTKEYS: [&str; 2] = ["alt+space", "ctrl+alt+space"];
+/// How long the page gets to flush pending writes after "Sair" before the app exits anyway.
+const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[tauri::command]
 fn sidecar_info(host: State<'_, SidecarHost>) -> SidecarState {
@@ -40,9 +43,39 @@ fn shell_drop_pill(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn shell_initial_mode(app: AppHandle) -> &'static str {
+    if shell::was_window(&app) {
+        "window"
+    } else {
+        "pill"
+    }
+}
+
+#[tauri::command]
+fn toggle_fullscreen(app: AppHandle) -> Result<(), String> {
+    shell::toggle_fullscreen(&app)
+}
+
+#[tauri::command]
+fn avatar_image(path: String) -> Option<String> {
+    shell::avatar_image(&path)
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     app.state::<SidecarHost>().kill();
     app.exit(0);
+}
+
+/// Asks the page to finish pending writes (it answers with quit_app); exits by itself if it does not.
+fn request_quit(app: &AppHandle) {
+    let _ = app.emit("shell://quit", ());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(QUIT_GRACE);
+        app.state::<SidecarHost>().kill();
+        app.exit(0);
+    });
 }
 
 fn open_panel(app: &AppHandle) {
@@ -51,8 +84,9 @@ fn open_panel(app: &AppHandle) {
 
 /// The link of the meeting the tray menu offers to join, if any.
 #[derive(Default)]
-struct NextMeeting {
+pub struct NextMeeting {
     url: Mutex<Option<String>>,
+    pub label: Mutex<Option<String>>,
 }
 
 /// The tray menu: the next meeting (with Entrar when it has a link) above the usual items.
@@ -63,6 +97,7 @@ fn tray_menu(app: &AppHandle, next: Option<&str>, joinable: bool) -> tauri::Resu
         if joinable {
             menu.append(&MenuItem::with_id(app, "join", "Entrar", true, None::<&str>)?)?;
         }
+        menu.append(&MenuItem::with_id(app, "agenda", "Abrir na Agenda", true, None::<&str>)?)?;
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
     menu.append(&MenuItem::with_id(app, "open", "Abrir", true, None::<&str>)?)?;
@@ -81,9 +116,12 @@ fn set_next_meeting(
     let label = label.map(|l| l.trim().chars().take(80).collect::<String>()).filter(|l| !l.is_empty());
     let url = url.filter(|_| label.is_some());
     *state.url.lock().map_err(|e| e.to_string())? = url.clone();
+    *state.label.lock().map_err(|e| e.to_string())? = label.clone();
     let menu = tray_menu(&app, label.as_deref(), url.is_some()).map_err(|e| e.to_string())?;
     let tray = app.tray_by_id(recording::TRAY_ID).ok_or("ícone da bandeja ausente")?;
-    tray.set_menu(Some(menu)).map_err(|e| e.to_string())
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    let recording = app.state::<recording::RecordingState>().is_active();
+    tray.set_tooltip(Some(recording::tooltip_with(recording, label.as_deref()))).map_err(|e| e.to_string())
 }
 
 pub fn run() {
@@ -113,6 +151,9 @@ pub fn run() {
             set_mode,
             shell_move_pill,
             shell_drop_pill,
+            shell_initial_mode,
+            toggle_fullscreen,
+            avatar_image,
             quit_app,
             terminal::terminal_spawn,
             terminal::terminal_write,
@@ -132,9 +173,13 @@ pub fn run() {
             opener::reveal_path,
         ])
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.emit("shell://close", ());
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.emit("shell://close", ());
+                }
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => shell::remember_window(window.app_handle()),
+                _ => {}
             }
         })
         .setup(|app| {
@@ -143,8 +188,10 @@ pub fn run() {
             let log = Arc::new(Logger::open(&log_dir)?);
             log.line("wisp started");
 
-            if let Err(e) = app.global_shortcut().register(HOTKEY) {
-                log.line(&format!("hotkey {HOTKEY} not registered: {e}"));
+            for hotkey in HOTKEYS {
+                if let Err(e) = app.global_shortcut().register(hotkey) {
+                    log.line(&format!("hotkey {hotkey} not registered: {e}"));
+                }
             }
 
             let menu = tray_menu(&handle, None, false)?;
@@ -161,13 +208,13 @@ pub fn run() {
                             let _ = opener::open_target(url);
                         }
                     }
+                    "agenda" => {
+                        let _ = app.emit("shell://agenda", ());
+                    }
                     "centre" => {
                         let _ = shell::reset_pill(app);
                     }
-                    "quit" => {
-                        app.state::<SidecarHost>().kill();
-                        app.exit(0);
-                    }
+                    "quit" => request_quit(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -182,7 +229,10 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            shell::apply(&handle, "pill", false)?;
+            // A window left open at quit comes back; otherwise the app starts as the pill.
+            let start = if shell::was_window(&handle) { "window" } else { "pill" };
+            shell::apply(&handle, start, false)?;
+            shell::watch_monitors(handle.clone());
             sidecar::start(handle, log);
             Ok(())
         })

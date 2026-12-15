@@ -3,7 +3,8 @@ import { createFeatureApi } from "./api/feature";
 import type { SidecarInfo } from "./api/types";
 import type { ApiEvent, Status } from "./features/agenda/types";
 import { setNextMeeting } from "./features/meetings/tray";
-import { HORIZON_MS, alertsFor, due, nextMeeting, noticeFor } from "./meetingNotices";
+import { INVITE_HORIZON_MS, fresh, loadLedger, noticesFor as inviteNotices, saveLedger } from "./inviteNotices";
+import { alertsFor, due, nextMeeting, noticeFor } from "./meetingNotices";
 import type { Notice } from "./notices";
 
 const TICK_MS = 10_000;
@@ -12,15 +13,13 @@ const REFRESH_MS = 2 * 60_000;
 type Options = {
   info: SidecarInfo | null;
   fetchImpl?: typeof fetch;
-  /** Notices only come down while the pill is showing; until then they wait, as long as the meeting has not started. */
-  canPost: () => boolean;
   post: (notice: Notice) => void;
 };
 
 /** Watches the calendar for the pill's meeting notices and the tray's next meeting. Silent while Google is not connected. */
-export function useMeetingWatch({ info, fetchImpl, canPost, post }: Options): void {
-  const latest = useRef({ canPost, post });
-  latest.current = { canPost, post };
+export function useMeetingWatch({ info, fetchImpl, post }: Options): void {
+  const latest = useRef({ post });
+  latest.current = { post };
 
   useEffect(() => {
     if (!info) return;
@@ -29,6 +28,8 @@ export function useMeetingWatch({ info, fetchImpl, canPost, post }: Options): vo
     let loadedAt = Number.NEGATIVE_INFINITY;
     let shownInTray: string | null = null;
     const posted = new Set<string>();
+    let ledger = loadLedger();
+    let read = false;
     let alive = true;
     let busy = false;
 
@@ -40,9 +41,10 @@ export function useMeetingWatch({ info, fetchImpl, canPost, post }: Options): vo
         } else {
           const r = await api.get<{ items: ApiEvent[] }>("/events", {
             start: new Date(now).toISOString(),
-            end: new Date(now + HORIZON_MS).toISOString(),
+            end: new Date(now + INVITE_HORIZON_MS).toISOString(),
           });
           events = r.items;
+          read = true;
         }
       } catch {
         // Keep what was known; the next refresh tries again.
@@ -69,7 +71,12 @@ export function useMeetingWatch({ info, fetchImpl, canPost, post }: Options): vo
         tray(at);
         const alerts = alertsFor(events, at);
         for (const id of [...posted]) if (!alerts.some((a) => a.id === id)) posted.delete(id);
-        if (!latest.current.canPost()) return;
+        if (read) {
+          const seen = fresh(ledger, events, at);
+          if (JSON.stringify(seen.ledger) !== JSON.stringify(ledger)) saveLedger(seen.ledger);
+          ledger = seen.ledger;
+          for (const notice of inviteNotices(seen.news, at)) latest.current.post(notice);
+        }
         for (const alert of due(alerts, posted, at)) {
           posted.add(alert.id);
           latest.current.post(noticeFor(alert, at));
