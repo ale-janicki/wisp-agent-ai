@@ -12,9 +12,10 @@ type Props = {
   onToggle: (changes: Record<string, boolean>) => void;
   onDismissNudge: () => void;
   onCheck: (id: string, done: boolean) => void;
+  onOpenHit: (path: string) => void;
 };
 
-export function LiveView({ state, lines, brainSearch, onBookmark, onToggle, onDismissNudge, onCheck }: Props) {
+export function LiveView({ state, lines, brainSearch, onBookmark, onToggle, onDismissNudge, onCheck, onOpenHit }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
 
@@ -73,6 +74,7 @@ export function LiveView({ state, lines, brainSearch, onBookmark, onToggle, onDi
         onToggle={onToggle}
         onDismissNudge={onDismissNudge}
         onCheck={onCheck}
+        onOpenHit={onOpenHit}
       />
     </div>
   );

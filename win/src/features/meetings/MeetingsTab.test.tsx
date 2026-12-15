@@ -10,6 +10,7 @@ const info = { port: 4242, token: "tok" };
 
 const copilot = (over: Partial<Copilot> = {}): Copilot => ({
   assist: false,
+  assist_status: null,
   lookup: false,
   lookup_others: false,
   nudges: false,
@@ -30,6 +31,7 @@ const state = (over: Partial<MeetingsState> = {}): MeetingsState => ({
   sources: "both",
   source_labels: { both: "Microfone e áudio do computador", mic: "Só microfone", system: "Só áudio do computador" },
   warnings: [],
+  cards: [],
   levels: { mic: 0, system: 0 },
   lag: false,
   saving: null,
@@ -93,7 +95,7 @@ const models = (installed = true): { items: ModelItem[]; attribution: string } =
 
 type Routes = Parameters<typeof fakeFetch>[0];
 
-function setup(routes: Routes, bus: FeatureBus = createFeatureBus()) {
+function setup(routes: Routes, bus: FeatureBus = createFeatureBus(), navigate: (id: string) => void = () => {}) {
   const base: Routes = {
     "GET /api/meetings/state": () => state(),
     "GET /api/meetings/meetings": () => ({ items: [] }),
@@ -104,7 +106,7 @@ function setup(routes: Routes, bus: FeatureBus = createFeatureBus()) {
   const fake = fakeFetch(base);
   render(
     <ShellContext.Provider
-      value={{ info, bus, fetchImpl: fake.impl, session: null as never, draft: "", setDraft: () => {}, focusComposer: false, navigate: () => {} }}
+      value={{ info, bus, fetchImpl: fake.impl, session: null as never, draft: "", setDraft: () => {}, focusComposer: false, navigate }}
     >
       <MeetingsTab />
     </ShellContext.Provider>,
@@ -113,7 +115,7 @@ function setup(routes: Routes, bus: FeatureBus = createFeatureBus()) {
 }
 
 const settingsPayload = () => ({
-  values: { webhookEnabled: false, webhookSigns: false, limitMinutes: 120, autoSummary: true, language: "pt", postCallEngine: "whisperLargeV3", cleanupDays: 0 },
+  values: { webhookEnabled: false, webhookSigns: false, limitMinutes: 120, autoSummary: true, language: "pt", postCallEngine: "whisperLargeV3", echoCancel: "automatic", cleanupDays: 0 },
   languages: [
     { id: "pt", label: "Português (BR)" },
     { id: "en", label: "English" },
@@ -121,6 +123,11 @@ const settingsPayload = () => ({
   engines: [
     { id: "whisperLargeV3", label: "Whisper large-v3 (recomendado)" },
     { id: "off", label: "Desligado (só o ao vivo)" },
+  ],
+  echo_modes: [
+    { id: "automatic", label: "Automático" },
+    { id: "always", label: "Sempre" },
+    { id: "never", label: "Nunca" },
   ],
   limit_choices: [30, 60, 120],
   cleanup_choices: [7, 14, 30],
@@ -346,7 +353,7 @@ describe("Reuniões tab", () => {
 
   it("shows the webhook offer with the exact bytes behind an expander and sends only after Permitir", async () => {
     const user = userEvent.setup();
-    const offer = { id: "m1", host: "hooks.example.org", masked_url: "https://hooks.example.org/•••", preview: "Combinamos a data.\n1 tópico(s) · 1 ação(ões)", size: "312 B", signed: true, body: '{"a":1}', formatted: '{\n  "a": 1\n}' };
+    const offer = { id: "m1", title: "Plano de lançamento", host: "hooks.example.org", masked_url: "https://hooks.example.org/•••", preview: "Combinamos a data.\n1 tópico(s) · 1 ação(ões)", size: "312 B", signed: true, body: '{"a":1}', formatted: '{\n  "a": 1\n}' };
     const { calls } = setup({
       "GET /api/meetings/state": () => state({ webhook_offers: { m1: offer } }),
       "POST /api/meetings/meetings/m1/webhook/confirm": () => ({ confirm: "nonce-1" }),

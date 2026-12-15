@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from wisp.meetings_win import copilot as cop
+from wisp.meetings_win.bleed import BleedConfig
 from wisp.meetings_win import janitor, recordings, settings, webhook
 from wisp.meetings_win.insights import NudgeEngine, bookmark_lines, compute_metrics
 from wisp.meetings_win.language import (LANGUAGE_LABELS, LIVE_ENGINE_NAME, LIVE_MODEL, POST_CALL_ENGINES, LanguagePicker,
@@ -21,7 +22,7 @@ from wisp.meetings_win.language import (LANGUAGE_LABELS, LIVE_ENGINE_NAME, LIVE_
 from wisp.meetings_win.live import LiveTranscriber, TranscriptStore
 from wisp.meetings_win.models import MODELS, DownloadCancelled, ModelError, ModelStore
 from wisp.meetings_win.pipeline import (MeetingPipeline, NoteBusy, SubprocessBrainWriter, SubprocessNoteWriter, run_wisp)
-from wisp.meetings_win.recorder import MeetingRecorder
+from wisp.meetings_win.recorder import MESSAGES as RECORDER_MESSAGES, MeetingRecorder
 from wisp.meetings_win.refine import PostCallRefiner
 from wisp.meetings_win.transcriber import Cancelled, MeetingTranscriber, audio_path
 from wisp.meetings_win.transcript import clock, read_transcript, segments_of, transcript_path, write_private
@@ -35,6 +36,15 @@ METRICS_SECONDS = 2.0
 LIVE_OFF_MESSAGE = ("O modelo de transcrição ainda não foi baixado: a gravação segue e a reunião é transcrita "
                     "assim que ele estiver instalado.")
 ATTRIBUTION = "Modelos Whisper da OpenAI (licença MIT), convertidos para CTranslate2 pela Systran e pela Dropbox."
+PERMISSION_PROBE_SECONDS = 3.0
+MIC_CARD = {"id": "mic", "title": "O Wisp não pode usar o microfone",
+            "message": "Libere o acesso ao microfone em Configurações > Privacidade e segurança > Microfone "
+                       "(inclusive para apps da área de trabalho) para gravar a sua voz.",
+            "button": "Abrir Configurações do Windows", "action": "microphone", "neutral": False}
+SILENCE_CARD = {"id": "system-silence", "title": "Não estou ouvindo o computador",
+                "message": "Se o computador só está em silêncio, pode ignorar; some quando o som chegar. "
+                           "Se não, confira a saída de som e o volume.",
+                "button": "Abrir Configurações de som", "action": "sound", "neutral": True}
 
 
 class Conflict(Exception):
@@ -86,6 +96,8 @@ class Env:
     clock: Callable[[], float] = time.perf_counter
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     free_bytes: Callable[[Path], int] | None = None
+    open_settings: Callable[[str], None] = lambda page: None
+    mic_allowed: Callable[[], bool | None] = lambda: None
     note_writer: object | None = None
     brain_writer: object | None = None
     background: bool = True
@@ -120,7 +132,8 @@ def default_env() -> Env:
     return Env(data_dir=data_dir(), wisp_dir=wisp_dir, home=Path.home(), state_dir=state,
                make_source=lambda kind: PortAudioSource(kind), store=store, recognizer=recognizer, run=run,
                wisp=[sys.executable, "-m", "wisp"], secrets=winsys.CredentialStore(state / "meetings-secrets.json"),
-               trash=winsys.trash, reveal=winsys.reveal)
+               trash=winsys.trash, reveal=winsys.reveal, open_settings=winsys.open_settings,
+               mic_allowed=winsys.microphone_allowed)
 
 
 ENV_FACTORY: Callable[[], Env] = default_env
@@ -197,6 +210,11 @@ class MeetingsService:
         self._cleanup_lock = threading.Lock()
         self._sources = self._saved_sources()
         self._prep: list[dict] = []
+        self._prep_event: dict | None = None
+        self._prep_cancel: threading.Event | None = None
+        self._description = ""
+        self._offer_titles: dict[str, str] = {}
+        self._mic_probe: tuple[float, bool | None] | None = None
         self._reset_copilot()
         self._started = False
 
@@ -215,6 +233,12 @@ class MeetingsService:
             loop.call_soon_threadsafe(functools.partial(self._host.publish_feature, FEATURE, type_, **fields))
         except RuntimeError:
             pass
+
+    @staticmethod
+    def _bleed(values: dict) -> BleedConfig:
+        """The Mac's "Cancelar eco do alto-falante": Windows has no voice-processing mic, so the setting turns the
+        loopback bleed suppression on (Automático, Sempre) or off (Nunca)."""
+        return BleedConfig(enabled=values["echoCancel"] != "never")
 
     def _root(self) -> Path:
         top = settings.load(self.env.settings_file)
@@ -276,7 +300,10 @@ class MeetingsService:
     def _startup(self) -> None:
         try:
             root = self._root()
-            recordings.recover(root, active={self._recording_id()} if self._recorder else ())
+            found = recordings.recover(root, active={self._recording_id()} if self._recorder else ())
+            if found and self._phase == "idle":
+                noun = "gravação interrompida" if len(found) == 1 else "gravações interrompidas"
+                self._notify(f"Recuperei {len(found)} {noun} da última vez e vou transcrever.")
             for entry in reversed(recordings.pending(root)):
                 self._enqueue("process", entry.id)
             self._emit("meetings")
@@ -293,6 +320,9 @@ class MeetingsService:
             report = janitor.run([self._root()], days=days, excluded=active, home=self.env.home, trash=self.env.trash,
                                  is_excluded=lambda meeting: meeting in self._jobs)
         if report["removed"]:
+            count = len(report["removed"])
+            self._emit("notice", tone="info", message="Limpei 1 gravação antiga (foi para a Lixeira)." if count == 1
+                       else f"Limpei {count} gravações antigas (foram para a Lixeira).")
             self._emit("meetings")
         return report
 
@@ -306,7 +336,8 @@ class MeetingsService:
             "paused": bool(rec and rec.paused),
             "sources": self._sources,
             "source_labels": SOURCE_LABELS,
-            "warnings": rec.warnings() if recording else [],
+            "warnings": [w for w in rec.warnings() if w != RECORDER_MESSAGES["system_silent"]] if recording else [],
+            "cards": self._cards(rec if recording else None),
             "levels": rec.levels() if recording else {"mic": 0.0, "system": 0.0},
             "lag": self._lag,
             "saving": self._saving,
@@ -316,6 +347,30 @@ class MeetingsService:
             "processing": {m: {"kind": j.kind, "stage": j.stage, "fraction": j.fraction} for m, j in self._jobs.items()},
             "webhook_offers": {m: self._offer_json(m, p) for m, p in self._approval.offers.items()},
         }
+
+    def _mic_allowed(self) -> bool | None:
+        now = self.env.clock()
+        if self._mic_probe is None or now - self._mic_probe[0] > PERMISSION_PROBE_SECONDS:
+            try:
+                answer = self.env.mic_allowed()
+            except Exception:
+                answer = None
+            self._mic_probe = (now, answer)
+        return self._mic_probe[1]
+
+    def _cards(self, rec: MeetingRecorder | None) -> list[dict]:
+        cards = []
+        if self._sources != "system" and self._mic_allowed() is False:
+            cards.append(dict(MIC_CARD))
+        if rec is not None and self._sources != "mic" and RECORDER_MESSAGES["system_silent"] in rec.warnings():
+            cards.append(dict(SILENCE_CARD))
+        return cards
+
+    def open_settings(self, page: str) -> dict:
+        if page not in ("microphone", "sound"):
+            raise Invalid("página de configurações desconhecida")
+        self.env.open_settings(page)
+        return {"ok": True}
 
     def _publish_state(self) -> None:
         self._emit("state", state=self.state())
@@ -366,7 +421,7 @@ class MeetingsService:
             if live_ready:
                 self._live = LiveTranscriber(
                     self.env.recognizer(LIVE_MODEL, "live", LIVE_ENGINE_NAME), self._store, self._picker,
-                    on_update=lambda snapshot: self._on_live_update(), on_failure=self._on_live_failure,
+                    bleed=self._bleed(values), on_update=lambda snapshot: self._on_live_update(), on_failure=self._on_live_failure,
                     on_lag=self._on_live_lag)
             rec = MeetingRecorder(
                 self._root(), self._sources, self.env.make_source("mic") if self._sources != "system" else None,
@@ -574,11 +629,17 @@ class MeetingsService:
     def open_folder(self, meeting_id: str) -> None:
         self.env.reveal(self._meeting_folder(meeting_id))
 
-    def open_brain_note(self, meeting_id: str) -> None:
+    def open_brain_note(self, meeting_id: str) -> dict:
+        """The note's path inside the brain, for the Brain tab to open it like the Mac does; Explorer when it lies elsewhere."""
+        from wisp.serve.features.tasks import brain_relative
+
         note = recordings.read_meta(self._meeting_folder(meeting_id)).get("brain_note")
         if not note or not Path(note).exists():
             raise NotFound("a nota do brain não existe")
-        self.env.reveal(Path(note))
+        inside = brain_relative(Path(note))
+        if inside is None:
+            self.env.reveal(Path(note))
+        return {"path": inside}
 
     def _enqueue(self, kind: str, meeting_id: str) -> None:
         with self._wake:
@@ -660,8 +721,10 @@ class MeetingsService:
                     m.pop("brain_error", None)
 
                 recordings.update_meta(folder, ok)
+                self._emit("notice", tone="info", message=f"Salvo no brain: meetings/{saved.name}")
             except Exception as problem:
                 recordings.update_meta(folder, lambda m: m.update(brain_error=str(problem)))
+                self._emit("notice", message=f"Não consegui salvar no brain: {problem}")
             self._emit("meetings")
             self._emit("meeting", id=meeting_id)
 
@@ -683,14 +746,14 @@ class MeetingsService:
                 while self.is_recording() and not self._closing.is_set():
                     time.sleep(1.0)
 
-        transcriber = MeetingTranscriber(final, picker, pause=wait_idle)
+        transcriber = MeetingTranscriber(final, picker, bleed=self._bleed(values), pause=wait_idle)
 
         def refiner(meta: dict):
             if engine["model"] is None:
                 return None
             large = self.env.recognizer(engine["model"], "refine", engine["engine_name"])
             return PostCallRefiner(engine, str(meta.get("language") or values["language"]), large, self.env.store,
-                                   is_recording=self.is_recording)
+                                   is_recording=self.is_recording, bleed=self._bleed(values))
 
         notes = self.env.note_writer or SubprocessNoteWriter(self.env.wisp)
         brain = self.env.brain_writer or SubprocessBrainWriter(self.env.wisp)
@@ -738,11 +801,17 @@ class MeetingsService:
             else:
                 pipeline.process(folder, stage, job.cancel)
                 self._offer_webhook(job.meeting, folder)
-        except (Cancelled, NoteBusy) as problem:
-            if isinstance(problem, NoteBusy):
-                self._emit("notice", message=str(problem))
+        except NoteBusy as problem:
+            self._emit("notice", message=str(problem))
+        except Cancelled:
+            if job.kind == "improve":
+                self._emit("notice", tone="info", message="Transcrição cancelada.")
+            elif job.stage == "writing_note":
+                self._emit("notice", tone="info", message="Geração da nota cancelada.")
         except Exception as problem:
-            self._emit("notice", message=f"{job.meeting}: {problem}")
+            what = {"regenerate": "gerar a nota", "improve": "melhorar a transcrição"}.get(job.kind)
+            self._emit("notice", message=f"Não consegui {what}: {problem}" if what
+                       else f"Não consegui transcrever {job.meeting}: {problem}")
 
     def models(self) -> dict:
         values = self._values()
@@ -810,7 +879,7 @@ class MeetingsService:
             "values": values,
             "languages": [{"id": k, "label": v} for k, v in LANGUAGE_LABELS.items()],
             "engines": [{"id": e["id"], "label": e["label"]} for e in POST_CALL_ENGINES],
-            "limit_choices": list(settings.LIMIT_CHOICES), "cleanup_choices": list(janitor.DAY_CHOICES),
+            "echo_modes": list(settings.ECHO_MODES), "limit_choices": list(settings.LIMIT_CHOICES), "cleanup_choices": list(janitor.DAY_CHOICES),
             "recordings_path": str(self._root()), "webhook": self.webhook_config(),
             "brain_search": self._brain_search_available(),
         }
@@ -871,7 +940,8 @@ class MeetingsService:
         return {"secret": self.env.secrets.get("secret")}
 
     def _offer_json(self, meeting_id: str, pending: webhook.Pending) -> dict:
-        return {"id": meeting_id, "host": pending.host, "masked_url": pending.masked_url, "preview": pending.preview,
+        return {"id": meeting_id, "title": self._offer_titles.get(meeting_id, "Reunião"), "host": pending.host,
+                "masked_url": pending.masked_url, "preview": pending.preview,
                 "size": pending.size_text, "signed": pending.signed, "body": pending.body_text,
                 "formatted": pending.formatted_body_text}
 
@@ -886,6 +956,7 @@ class MeetingsService:
             note = (folder / recordings.NOTE_FILE).read_text("utf-8")
             body, preview = webhook.content(str(meta.get("title") or "Reunião"), str(meta.get("started_at") or ""),
                                             float(meta.get("duration_s") or 0), note, meta.get("metrics"))
+            self._offer_titles[meeting_id] = str(meta.get("title") or "Reunião")
             self._approval.offer(webhook.Pending(webhook.validate(url), body, preview, values["webhookSigns"]), meeting_id)
             self._offer_changed(meeting_id)
         except (OSError, webhook.WebhookError) as problem:
@@ -923,7 +994,8 @@ class MeetingsService:
             try:
                 self.env.send_webhook(pending, secret)
                 recordings.update_meta(folder, lambda m: m.update(webhook_sent_at=webhook_time(self.env.now())))
-                self._emit("webhook_result", id=meeting_id, ok=True)
+                self._emit("webhook_result", id=meeting_id, ok=True, host=pending.host,
+                           title=self._offer_titles.get(meeting_id, "Reunião"))
             except webhook.WebhookError as problem:
                 self._emit("webhook_result", id=meeting_id, ok=False, message=str(problem))
             except Exception as problem:
@@ -964,14 +1036,16 @@ class MeetingsService:
         self._stats = None
         self._checklist = list(self._prep) if keep_prep else []
         if not keep_prep:
-            self._prep = []
-        self._context_event: dict | None = None
-        self._description = ""
+            self._prep, self._prep_event, self._description = [], None, ""
+        self._assist_status: str | None = None
+        # What was prepared before recording is the context of the live suggestions, as on the Mac.
+        self._context_event: dict | None = self._prep_event
 
     def _copilot_state(self) -> dict:
         return {
             "assist": self._assist_on, "lookup": self._lookup_on, "lookup_others": self._lookup_others,
             "nudges": self._nudges_on, "items": [i.to_json() for i in self._shown], "hits": [h.to_json() for h in self._hits],
+            "assist_status": self._assist_status if self._assist_on else None,
             "nudge": self._nudge, "metrics": self._stats.metrics if self._stats else None, "checklist": list(self._checklist),
             "prep": list(self._prep) if self._phase == "idle" else [],
         }
@@ -986,6 +1060,8 @@ class MeetingsService:
                 cancel = self._calls.get(key)
                 if cancel is not None:
                     cancel.set()
+                if key == "assist":
+                    self._assist_status = None
                 if key == "lookup":
                     self._hits = []
             if key == "nudges" and not value:
@@ -998,18 +1074,39 @@ class MeetingsService:
         self._publish_state()
         return self._copilot_state()
 
-    def prepare(self, title: str = "", description: str = "") -> dict:
-        if not (title or description).strip():
+    def prepare(self, title: str = "", description: str = "", event: dict | None = None) -> dict:
+        info = event_info(event)
+        if info is None and not (title or description).strip():
             raise Invalid("escreva o assunto ou a descrição da reunião")
+        payload: dict = {"titulo": title.strip() or (info["title"] if info else ""), "descricao": description}
+        if info is not None:
+            payload["notas"] = info.get("notes", "")
+            payload["participantes"] = [p["name"] or p["email"] for p in info["attendees"]]
+        with self._lock:
+            if self._prep_cancel is not None:
+                raise Conflict("já estou preparando a reunião")
+            cancel = self._prep_cancel = threading.Event()
         try:
-            report = self._engine().prep({"titulo": title, "descricao": description})
+            report = self._engine().prep(payload, cancel)
+        except Cancelled:
+            return {"checklist": list(self._prep), "cancelled": True}
         except cop.EngineFailed as problem:
             raise Invalid(str(problem)) from None
+        finally:
+            self._prep_cancel = None
         self._prep = [{"id": f"p{n}", "text": text, "done": False} for n, text in enumerate(cop.prep_items(report))]
         self._checklist = list(self._prep)
         self._description = description
+        self._prep_event = copilot_event(info, event) if info is not None else None
+        self._context_event = self._prep_event
         self._publish_state()
         return {"checklist": self._checklist}
+
+    def cancel_prep(self) -> dict:
+        cancel = self._prep_cancel
+        if cancel is not None:
+            cancel.set()
+        return {"ok": True}
 
     def toggle_check(self, item_id: str, done: bool) -> dict:
         for item in self._checklist:
@@ -1048,15 +1145,18 @@ class MeetingsService:
     def _assist_call(self, finals, elapsed: float) -> None:
         cancel = self._calls.setdefault("assist", threading.Event())
         cancel.clear()
+        self._assist_status = "Pensando…"
+        self._publish_state()
         try:
             text = cop.assist_window(finals, elapsed)
             context = cop.build_context(self._context_event, self._description, self._checklist, self._hits)
             fresh = self._engine().assist(text, context, [i.text for i in self._shown], cancel)
             if not cancel.is_set():
                 self._shown = cop.merge_assist(fresh, self._shown)
+                self._assist_status = None
         except Exception as problem:
             if not cancel.is_set():
-                self._emit("notice", message=f"o Copiloto não respondeu: {problem}")
+                self._assist_status = f"Sem sugestões agora: {problem}"
         finally:
             self._assist_gate.finished()
             self._publish_state()

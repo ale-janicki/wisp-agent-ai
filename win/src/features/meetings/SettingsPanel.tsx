@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { copyText } from "../home/external";
 import { ModelCard } from "./ModelCard";
 import type { Meetings } from "./useMeetings";
 import styles from "./Meetings.module.css";
@@ -40,6 +41,20 @@ export function SettingsPanel({ m, onBack }: { m: Meetings; onBack: () => void }
           ))}
         </select>
       </label>
+      <label className={styles.field}>
+        Cancelar eco do alto-falante
+        <select className={styles.select} value={v.echoCancel} onChange={(e) => void m.putSettings({ echoCancel: e.target.value })}>
+          {settings.echo_modes.map((mode) => (
+            <option key={mode.id} value={mode.id}>
+              {mode.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className={styles.hint}>
+        Com Automático ou Sempre, o que o microfone ouve só porque o som do computador saiu pelo alto-falante não entra na transcrição. Com
+        Nunca, entra tudo o que o microfone ouve. Vale na próxima gravação.
+      </p>
       <label className={styles.field}>
         Limite de gravação
         <select className={styles.select} value={v.limitMinutes} onChange={(e) => void m.putSettings({ limitMinutes: Number(e.target.value) })}>
@@ -89,6 +104,11 @@ export function SettingsPanel({ m, onBack }: { m: Meetings; onBack: () => void }
           >
             Salvar endereço
           </button>
+          {hook.url_set && (
+            <button type="button" className={styles.ghost} onClick={() => void m.putWebhook({ url: "" })}>
+              Remover endereço
+            </button>
+          )}
         </div>
         <label className={styles.toggle}>
           <input type="checkbox" checked={hook.signs} onChange={(e) => void m.putWebhook({ signs: e.target.checked })} />
@@ -98,6 +118,16 @@ export function SettingsPanel({ m, onBack }: { m: Meetings; onBack: () => void }
           <div className={styles.actions}>
             <button type="button" className={styles.link} onClick={async () => setSecret(await m.revealSecret())}>
               Mostrar a chave
+            </button>
+            <button
+              type="button"
+              className={styles.link}
+              onClick={async () => {
+                const key = await m.revealSecret();
+                if (key && (await copyText(key))) m.notify("Chave copiada.");
+              }}
+            >
+              Copiar a chave
             </button>
             {secret && <code className={styles.mono}>{secret}</code>}
           </div>

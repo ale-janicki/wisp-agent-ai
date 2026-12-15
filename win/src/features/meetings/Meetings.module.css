@@ -564,3 +564,130 @@ textarea.input {
   margin: 0;
   text-align: center;
 }
+
+.permission {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-m);
+  padding: var(--space-m);
+  border-radius: var(--radius-nav);
+  background: rgba(245, 184, 61, 0.1);
+}
+.permissionNeutral {
+  background: var(--surface-hi);
+}
+.permissionText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+.count {
+  margin-left: var(--space-s);
+  margin-right: auto;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.liveRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  margin: 0 0 var(--space-xs, 4px);
+  padding: 6px var(--space-s);
+  border: 0;
+  border-radius: var(--radius-nav);
+  background: none;
+  color: var(--error);
+  font-weight: 600;
+  text-align: left;
+}
+.liveRow:hover {
+  background: var(--highlight);
+}
+.liveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--error);
+}
+.rowDetail {
+  grid-column: 1 / -1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.timerPaused {
+  color: var(--text-tertiary);
+}
+.pausedLabel {
+  flex: 1;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.share {
+  display: block;
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.share > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.hits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  user-select: text;
+}
+.hitRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+.cardToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.done {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-hi);
+  color: var(--text-primary);
+  line-height: 1;
+}

@@ -1,4 +1,4 @@
-import type { Detail, Phase, Row } from "./types";
+import type { Detail, JobInfo, Phase, Row } from "./types";
 
 export function clock(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -9,7 +9,15 @@ export function clock(seconds: number): string {
   return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
-export const statusLine = (row: Row): string => `${row.date_text} · ${row.duration_text} · ${row.badge.label}`;
+/** The badge text with the running stage's percentage ("transcrevendo 40%", "Revisando a transcrição 40%"), as on the Mac. */
+export function badgeLabel(row: Row, job?: JobInfo | null): string {
+  const percent = job?.fraction === null || job?.fraction === undefined ? null : Math.floor(Math.min(1, Math.max(0, job.fraction)) * 100);
+  if (job?.stage === "transcribing" && percent !== null && percent > 0) return `${row.badge.label} ${percent}%`;
+  if (job?.stage === "refining" && percent !== null) return `Revisando a transcrição ${percent}%`;
+  return row.badge.label;
+}
+
+export const statusLine = (row: Row, job?: JobInfo | null): string => `${row.date_text} · ${row.duration_text} · ${badgeLabel(row, job)}`;
 
 export function recordButton(phase: Phase, saving: number | null): { title: string; enabled: boolean } {
   switch (phase) {
@@ -51,6 +59,14 @@ export const shouldFollow = (distanceFromBottom: number): boolean => distanceFro
 
 export const meterFraction = (levels: { mic: number; system: number }): number =>
   Math.min(1, Math.max(0, levels.mic, levels.system));
+
+/** "180 MB de 461 MB" for a download in progress. */
+export function downloadText(progress: number, totalBytes: number): string {
+  const mb = (bytes: number) => `${Math.round(bytes / 1024 ** 2)} MB`;
+  return `${mb(Math.min(1, Math.max(0, progress)) * totalBytes)} de ${mb(totalBytes)}`;
+}
+
+export const sharePercent = (part: number, whole: number): number => (whole > 0 ? Math.round((100 * part) / whole) : 0);
 
 export function sizeText(bytes: number): string {
   const mb = bytes / 1024 ** 2;

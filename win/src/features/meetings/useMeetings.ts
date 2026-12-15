@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useShell } from "../../shell/context";
 import { createCall, MeetingsError } from "./api";
+import { eventAt, eventsToday, type EventBody, type TodayEvent } from "./eventLink";
 import { ensureTrayWatcher } from "./tray";
 import type { Detail, Line, MeetingsState, ModelItem, Row, SettingsPayload, Sources } from "./types";
 
 export type Toast = { text: string; tone: "info" | "error" };
+export type Prep = { busy: boolean; message: string | null };
+
+/** Where the Brain tab looks for the note it should open on arrival (the Agenda and Tarefas use the same key). */
+export const BRAIN_OPEN_KEY = "wisp.brain.open";
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export function useMeetings() {
-  const { info, bus, fetchImpl } = useShell();
+  const { info, bus, fetchImpl, navigate } = useShell();
   ensureTrayWatcher(bus);
   const call = useRef(createCall(info, fetchImpl));
   call.current = createCall(info, fetchImpl);
@@ -21,8 +26,11 @@ export function useMeetings() {
   const [models, setModels] = useState<{ items: ModelItem[]; attribution: string }>({ items: [], attribution: "" });
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [todayEvents, setTodayEvents] = useState<TodayEvent[]>([]);
+  const [prep, setPrep] = useState<Prep>({ busy: false, message: null });
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selected;
+  const recording = useRef<string | null>(null);
 
   const fail = useCallback((error: unknown) => setToast({ text: reason(error), tone: "error" }), []);
 
@@ -42,6 +50,7 @@ export function useMeetings() {
       if (selectedRef.current === id) setDetail(null);
     }
   }, []);
+  const loadEvents = useCallback(async () => setTodayEvents(await eventsToday(info, fetchImpl, Date.now())), [info, fetchImpl]);
 
   useEffect(() => {
     void Promise.all([loadState(), loadRows(), loadModels(), loadSettings()]).catch(fail);
@@ -69,11 +78,13 @@ export function useMeetings() {
             void loadModels().catch(fail);
             break;
           case "notice":
-            setToast({ text: String(event.message), tone: "error" });
+            setToast({ text: String(event.message), tone: event.tone === "info" ? "info" : "error" });
             break;
           case "webhook_result":
             setToast(
-              event.ok ? { text: "Webhook enviado.", tone: "info" } : { text: String(event.message ?? "o envio falhou"), tone: "error" },
+              event.ok
+                ? { text: `Enviei "${String(event.title ?? "a reunião")}" para ${String(event.host ?? "o webhook")}.`, tone: "info" }
+                : { text: String(event.message ?? "o envio falhou"), tone: "error" },
             );
             void loadDetail(selectedRef.current);
             break;
@@ -85,6 +96,16 @@ export function useMeetings() {
   useEffect(() => {
     if (state?.phase === "idle") setLines([]);
   }, [state?.phase]);
+
+  // The meeting that was just recorded opens by itself when the recording ends, as on the Mac.
+  useEffect(() => {
+    if (!state) return;
+    if (state.phase !== "idle" && state.meeting) recording.current = state.meeting;
+    else if (state.phase === "idle" && recording.current) {
+      setSelected(recording.current);
+      recording.current = null;
+    }
+  }, [state]);
 
   useEffect(() => {
     void loadDetail(selected);
@@ -112,6 +133,32 @@ export function useMeetings() {
     [run],
   );
 
+  const prepare = useCallback(
+    async (title: string, description: string, event: EventBody | null) => {
+      setPrep({ busy: true, message: null });
+      try {
+        const got = await call.current<{ checklist: unknown[]; cancelled?: boolean }>("POST", "/copilot/prep", {
+          title,
+          description,
+          ...(event ? { event } : {}),
+        });
+        setPrep({ busy: false, message: got.cancelled || got.checklist.length > 0 ? null : "O motor não sugeriu nada para esse evento." });
+      } catch (error) {
+        setPrep({ busy: false, message: `Não consegui preparar: ${reason(error)}` });
+      }
+      await loadState();
+    },
+    [loadState],
+  );
+
+  const openBrainPath = useCallback(
+    (path: string) => {
+      localStorage.setItem(BRAIN_OPEN_KEY, JSON.stringify({ path }));
+      navigate("brain");
+    },
+    [navigate],
+  );
+
   return {
     state,
     rows,
@@ -121,11 +168,15 @@ export function useMeetings() {
     models,
     settings,
     toast,
+    todayEvents,
+    prep,
     dismissToast: () => setToast(null),
+    notify: (text: string) => setToast({ text, tone: "info" }),
     select: (id: string | null) => setSelected(id),
     start: async () => {
       setSelected(null);
-      await act("POST", "/record/start", {});
+      const event = await eventAt(info, fetchImpl, Date.now());
+      await act("POST", "/record/start", event ? { event } : {});
     },
     stop: () => act("POST", "/record/stop"),
     pause: () => act("POST", "/record/pause"),
@@ -133,12 +184,18 @@ export function useMeetings() {
     bookmark: () => act("POST", "/record/bookmark", {}),
     setSources: (sources: Sources) => act("PUT", "/record/sources", { sources }),
     dismissMessage: () => act("POST", "/record/message/dismiss"),
+    openPermission: (action: string) => run("POST", `/permissions/${encodeURIComponent(action)}/open`),
     generateNote: (id: string) => act("POST", `/meetings/${encodeURIComponent(id)}/note`),
     cancelNote: (id: string) => act("POST", `/meetings/${encodeURIComponent(id)}/cancel`),
     improve: (id: string) => act("POST", `/meetings/${encodeURIComponent(id)}/improve`),
     retry: (id: string) => act("POST", `/meetings/${encodeURIComponent(id)}/retry`),
     saveToBrain: (id: string) => act("POST", `/meetings/${encodeURIComponent(id)}/brain`, {}),
-    openBrainNote: (id: string) => act("POST", `/meetings/${encodeURIComponent(id)}/open-brain-note`),
+    /** Opens the saved note in the Brain tab; a note outside the brain folder opens in Explorer instead. */
+    openBrainNote: async (id: string) => {
+      const got = await run<{ path: string | null }>("POST", `/meetings/${encodeURIComponent(id)}/open-brain-note`);
+      if (got?.path) openBrainPath(got.path);
+    },
+    openBrainPath,
     openFolder: (id: string) => act("POST", `/meetings/${encodeURIComponent(id)}/open-folder`),
     allowWebhook: async (id: string) => {
       const got = await run<{ confirm: string }>("POST", `/meetings/${encodeURIComponent(id)}/webhook/confirm`);
@@ -165,10 +222,9 @@ export function useMeetings() {
     revealSecret: async () => (await run<{ secret: string | null }>("GET", "/webhook/secret"))?.secret ?? null,
     setCopilot: (changes: Record<string, boolean>) => act("PUT", "/copilot", changes),
     dismissNudge: () => act("POST", "/copilot/nudge/dismiss"),
-    prepare: async (title: string, description: string) => {
-      await act("POST", "/copilot/prep", { title, description });
-      await loadState();
-    },
+    prepare,
+    cancelPrep: () => run("POST", "/copilot/prep/cancel"),
+    loadEvents,
     toggleCheck: async (id: string, done: boolean) => {
       await run("PUT", `/copilot/checklist/${encodeURIComponent(id)}`, { done });
       await loadState();

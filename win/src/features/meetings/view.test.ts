@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  badgeLabel,
   clock,
+  downloadText,
   failureLine,
   meterFraction,
   primaryAction,
@@ -128,5 +130,27 @@ describe("meterFraction and sizeText", () => {
   it("prints sizes", () => {
     expect(sizeText(483546902)).toBe("461 MB");
     expect(sizeText(3087284237)).toBe("2,9 GB");
+  });
+  it("prints a download as done of total", () => {
+    expect(downloadText(0.5, 483546902)).toBe("231 MB de 461 MB");
+    expect(downloadText(2, 483546902)).toBe("461 MB de 461 MB");
+  });
+});
+
+describe("badgeLabel (the stage's percentage on the list badge)", () => {
+  const working = row({ badge: { label: "transcrevendo", tone: "working" } });
+  it("adds the transcription percentage once it moves", () => {
+    expect(badgeLabel(working, { kind: "process", stage: "transcribing", fraction: 0.4 })).toBe("transcrevendo 40%");
+    expect(badgeLabel(working, { kind: "process", stage: "transcribing", fraction: 0 })).toBe("transcrevendo");
+    expect(badgeLabel(working, { kind: "process", stage: "transcribing", fraction: null })).toBe("transcrevendo");
+  });
+  it("names the review while it runs, even at 0%", () => {
+    expect(badgeLabel(working, { kind: "improve", stage: "refining", fraction: 0 })).toBe("Revisando a transcrição 0%");
+    expect(badgeLabel(working, { kind: "improve", stage: "refining", fraction: 0.756 })).toBe("Revisando a transcrição 75%");
+  });
+  it("leaves the label alone for other stages or no job", () => {
+    expect(badgeLabel(working, { kind: "process", stage: "writing_note", fraction: null })).toBe("transcrevendo");
+    expect(badgeLabel(working)).toBe("transcrevendo");
+    expect(statusLine(row(), { kind: "process", stage: "writing_note", fraction: null })).toBe("01/05 13:30 · 2:05 · pronto");
   });
 });

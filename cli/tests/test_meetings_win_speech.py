@@ -189,6 +189,17 @@ def test_bleed_detects_the_speakers_copy_on_the_mic_and_keeps_double_talk():
     assert not BleedDetector.is_bleed(other, start, history)
 
 
+def test_bleed_suppression_can_be_turned_off_for_the_never_echo_mode():
+    from wisp.meetings_win.bleed import BleedConfig
+
+    system = envelope([1, 0, 1, 1, 0, 0, 1, 0], 1, 0.1)
+    history = ChannelHistory(R * 30)
+    history.append(silence(0.3) + system + silence(0.3))
+    copy = array("f", (x * 0.4 for x in system))
+    assert BleedDetector.is_bleed(copy, int(0.3 * R), history, BleedConfig(enabled=True))
+    assert not BleedDetector.is_bleed(copy, int(0.3 * R), history, BleedConfig(enabled=False))
+
+
 def test_bleed_never_judges_short_segments_or_unknown_history():
     system = envelope([1, 0, 1, 0], 1, 0.1)
     history = ChannelHistory(R * 30)

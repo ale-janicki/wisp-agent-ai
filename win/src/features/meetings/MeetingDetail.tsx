@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Markdown } from "../../components/Markdown";
+import { copyText } from "../home/external";
 import { fetchAudioUrl } from "./api";
 import { LineRow } from "./LiveView";
 import { WebhookCard } from "./WebhookCard";
@@ -45,10 +46,11 @@ export function MeetingDetail({ m }: { m: Meetings }) {
     else if (action.kind === "openBrain") void m.openBrainNote(id);
   };
 
-  const copy = () => {
-    const text = tab === "note" && detail.note ? detail.note : detail.lines.map((l) => `[${l.time}] ${l.speaker}: ${l.text}`).join("\n");
-    void navigator.clipboard?.writeText(text);
+  const copy = async () => {
+    const note = tab === "note" && detail.note !== null;
+    const text = note && detail.note ? detail.note : detail.lines.map((l) => `[${l.time}] ${l.speaker}: ${l.text}`).join("\n");
     setMenu(false);
+    if (text && (await copyText(text))) m.notify(note ? "Nota copiada." : "Transcrição copiada.");
   };
 
   const listen = async () => {
@@ -62,9 +64,12 @@ export function MeetingDetail({ m }: { m: Meetings }) {
   return (
     <article className={styles.detail}>
       <header className={styles.detailHead}>
+        <button type="button" className={styles.back} onClick={() => m.select(null)} title="Voltar às reuniões" aria-label="Voltar às reuniões">
+          ‹
+        </button>
         <div className={styles.detailTitles}>
           <h2 className={styles.detailTitle}>{detail.row.title}</h2>
-          <p className={styles.rowMeta}>{statusLine(detail.row)}</p>
+          <p className={styles.rowMeta}>{statusLine(detail.row, job)}</p>
         </div>
         {action.kind !== "none" && (
           <button type="button" className={styles.primary} onClick={runPrimary}>
@@ -77,7 +82,7 @@ export function MeetingDetail({ m }: { m: Meetings }) {
           </button>
           {menu && (
             <div className={styles.menu} role="menu">
-              <button type="button" role="menuitem" onClick={copy}>
+              <button type="button" role="menuitem" onClick={() => void copy()}>
                 Copiar
               </button>
               <button type="button" role="menuitem" onClick={() => { setMenu(false); void m.openFolder(id); }}>

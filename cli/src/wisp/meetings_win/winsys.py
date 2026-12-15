@@ -57,6 +57,37 @@ def open_path(path: Path) -> None:
     os.startfile(str(path))  # noqa: S606
 
 
+SETTINGS_PAGES = {"microphone": "ms-settings:privacy-microphone", "sound": "ms-settings:sound"}
+CONSENT_KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+
+
+def open_settings(page: str) -> None:
+    _require()
+    uri = SETTINGS_PAGES.get(page)
+    if uri is None:
+        raise ValueError("página de configurações desconhecida")
+    os.startfile(uri)  # noqa: S606
+
+
+def microphone_allowed() -> bool | None:
+    """False when Windows privacy blocks the microphone for this user or for desktop apps; None when it cannot be read."""
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    def value(sub: str) -> str | None:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CONSENT_KEY + sub) as key:
+                return str(winreg.QueryValueEx(key, "Value")[0])
+        except OSError:
+            return None
+
+    answers = [value(""), value(r"\NonPackaged")]
+    if any(a == "Deny" for a in answers):
+        return False
+    return True if any(a == "Allow" for a in answers) else None
+
+
 def _blob(data: bytes):
     import ctypes
     from ctypes import wintypes

@@ -1,5 +1,6 @@
 import { GearIcon } from "../../shell/icons";
-import type { Row, Tone } from "./types";
+import type { JobInfo, Row, Tone } from "./types";
+import { badgeLabel } from "./view";
 import styles from "./Meetings.module.css";
 
 const TONES: Record<Tone, string> = {
@@ -13,16 +14,25 @@ type Props = {
   rows: Row[] | null;
   selected: string | null;
   recordingId: string | null;
+  /** A recording is running or being saved: the "Gravando agora" line is offered. */
+  live: boolean;
+  processing: Record<string, JobInfo>;
   onSelect: (id: string) => void;
+  onLive: () => void;
   onSettings: () => void;
   settingsOpen: boolean;
 };
 
-export function MeetingList({ rows, selected, recordingId, onSelect, onSettings, settingsOpen }: Props) {
+export function MeetingList({ rows, selected, recordingId, live, processing, onSelect, onLive, onSettings, settingsOpen }: Props) {
   return (
     <div className={styles.list}>
       <div className={styles.listHead}>
         <span className={styles.heading}>Reuniões</span>
+        {rows !== null && rows.length > 0 && (
+          <span className={styles.count} aria-label={`${rows.length} reuniões`}>
+            {rows.length}
+          </span>
+        )}
         <button
           type="button"
           className={`${styles.gear} ${settingsOpen ? styles.gearOn : ""}`}
@@ -34,6 +44,12 @@ export function MeetingList({ rows, selected, recordingId, onSelect, onSettings,
           <GearIcon size={14} />
         </button>
       </div>
+      {live && (
+        <button type="button" className={`${styles.liveRow} ${selected === null ? styles.current : ""}`} onClick={onLive}>
+          <span className={styles.liveDot} aria-hidden />
+          Gravando agora
+        </button>
+      )}
       <div className={styles.rows} role="list">
         {rows === null && (
           <div aria-label="Carregando reuniões" className={styles.skeletons}>
@@ -56,8 +72,9 @@ export function MeetingList({ rows, selected, recordingId, onSelect, onSettings,
               {row.date_text} · {row.duration_text}
             </span>
             <span className={`${styles.badge} ${TONES[row.badge.tone]}`} data-live={row.id === recordingId}>
-              {row.badge.label}
+              {badgeLabel(row, processing[row.id])}
             </span>
+            {row.detail && <span className={styles.rowDetail}>{row.detail}</span>}
           </button>
         ))}
       </div>
