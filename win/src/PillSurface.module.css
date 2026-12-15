@@ -1,0 +1,22 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+/* The band keeps the pill's 32 px, centred over the wider active and notice windows. */
+.band {
+  flex: none;
+  width: 100%;
+  height: 32px;
+}
+.stack[data-notice="true"] .band {
+  width: 200px;
+}
+.drop {
+  flex: none;
+  width: 100%;
+  height: 76px;
+  margin-top: 6px;
+}

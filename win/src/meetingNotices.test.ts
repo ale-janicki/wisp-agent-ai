@@ -26,6 +26,11 @@ const event = (id: string, startIn: number, over: Partial<ApiEvent> = {}): ApiEv
 });
 
 describe("meeting alerts", () => {
+  it("ignores meetings past its own 48 h horizon even when the calendar read reaches 14 days", () => {
+    const week = 7 * 24 * 60;
+    expect(alertsFor([event("far", week), event("near", 60)], NOW).map((a) => a.key)).toEqual(["near", "near"]);
+  });
+
   it("plans an early heads-up and a near-start alert for a meeting with a link", () => {
     const alerts = alertsFor([event("a", 30)], NOW);
     expect(alerts.map((a) => [a.id, (a.fireAt - NOW) / 60_000, a.early])).toEqual([

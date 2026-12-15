@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { baseUrl, ApiError } from "../../api/client";
 import type { SidecarInfo } from "../../api/types";
 import { useFeatureEvents } from "../../shell/context";
+import { onQuitFlush } from "../../shell/quitFlush";
 import type { BrainApi } from "./api";
 import styles from "./Drawing.module.css";
 
@@ -65,6 +66,15 @@ export function DrawingFrame({ api, info, path, editing, onOpenNote, onReadOnly 
       }
     },
     [api, path],
+  );
+
+  useEffect(
+    () =>
+      onQuitFlush(async () => {
+        clearTimeout(timer.current);
+        if (pendingScene.current) await write(pendingScene.current);
+      }),
+    [write],
   );
 
   useEffect(() => {

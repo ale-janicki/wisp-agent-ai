@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { getVersion } from "@tauri-apps/api/app";
-import { insideTauri } from "./loginItem";
+import { appVersion } from "../../appVersion";
 import { Button, Detail, Divider, Group, InlineError, Row, ToggleRow } from "./ui";
 import { useAction, useSettingsApi } from "./hooks";
 import type { SettingsState, UpdateInfo } from "./types";
@@ -8,8 +7,6 @@ import type { SettingsState, UpdateInfo } from "./types";
 const REPO_URL = "https://github.com/ale-janicki/wisp-agent-ai";
 
 type Check = { ok: boolean; error?: string; available?: UpdateInfo | null };
-
-export const appVersion = async (fallback: string): Promise<string> => (insideTauri() ? getVersion().catch(() => fallback) : fallback);
 
 export function AboutPane({ state }: { state: SettingsState }) {
   const api = useSettingsApi();

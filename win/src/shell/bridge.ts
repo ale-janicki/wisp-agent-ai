@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export type ShellMode = "pill" | "panel" | "window";
+/** "pill" is the resting strip; "active" widens it to show a line of text; "notice" drops a notice card under it. */
+export type ShellMode = "pill" | "active" | "notice" | "panel" | "window";
 
 export type SidecarState =
   | { status: "preparing" }
@@ -20,6 +21,21 @@ export async function movePill(grab: number): Promise<void> {
 
 export async function dropPill(): Promise<void> {
   if (inTauri()) await invoke("shell_drop_pill");
+}
+
+/** "window" when the app was left open as a window and came back as one, otherwise "pill". */
+export async function initialMode(): Promise<ShellMode> {
+  return inTauri() ? invoke<ShellMode>("shell_initial_mode") : "pill";
+}
+
+/** Full screen for the window and back (F11); the pill and the panel never go full screen. */
+export async function toggleFullscreen(): Promise<void> {
+  if (inTauri()) await invoke("toggle_fullscreen");
+}
+
+/** The persona picture as a data URL, or null when the file is missing, too big or not a picture. */
+export async function avatarImage(path: string): Promise<string | null> {
+  return inTauri() ? invoke<string | null>("avatar_image", { path }) : null;
 }
 
 export async function quit(): Promise<void> {
@@ -45,6 +61,10 @@ export async function listenShell(handlers: {
   onToggle: () => void;
   onOpen: () => void;
   onClose: () => void;
+  /** The tray offered to open the next meeting in the Agenda. */
+  onAgenda?: () => void;
+  /** Quit was asked (tray Sair): flush what is pending, then call quit(). */
+  onQuit?: () => void;
   /** Ctrl+Alt+B while a meeting is recording. */
   onBookmark?: () => void;
 }): Promise<() => void> {
@@ -53,6 +73,8 @@ export async function listenShell(handlers: {
     listen("shell://toggle", () => handlers.onToggle()),
     listen("shell://open", () => handlers.onOpen()),
     listen("shell://close", () => handlers.onClose()),
+    listen("shell://agenda", () => handlers.onAgenda?.()),
+    listen("shell://quit", () => handlers.onQuit?.()),
     listen("meetings://bookmark", () => handlers.onBookmark?.()),
   ]);
   return () => offs.forEach((off) => off());

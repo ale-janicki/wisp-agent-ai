@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFeatureApi } from "../../shell/context";
+import { onQuitFlush } from "../../shell/quitFlush";
 
 export const useSettingsApi = () => useFeatureApi("settings");
 
@@ -33,12 +34,16 @@ export function useAction() {
   const run = useCallback(async <T,>(key: string, job: () => Promise<T>, onFail: string): Promise<T | undefined> => {
     setBusy(key);
     setError(null);
+    let off = () => {};
     try {
-      return await job();
+      const running = job();
+      off = onQuitFlush(() => running.then(() => undefined, () => undefined));
+      return await running;
     } catch {
       setError({ key, text: onFail });
       return undefined;
     } finally {
+      off();
       setBusy(null);
     }
   }, []);

@@ -7,22 +7,33 @@ export type PillTone = "idle" | "busy" | "attention" | "error";
 
 const DRAG_THRESHOLD_PX = 4;
 
+export type Recording = "recording" | "paused";
+
 type Props = {
+  /** What the pill says to a screen reader; also its band text when no `text` is given and the tone is not idle. */
   label: string;
   tone: PillTone;
+  /** The line the band shows while active (the current step, a result, a failure). */
+  text?: string | null;
+  /** The persona picture; the drawn mascot when absent. */
+  avatarUrl?: string | null;
+  /** Counts up with every new notice: each arrival makes the outline glow once. */
+  arrivals?: number;
+  /** Music is playing: three bars on the right. */
+  playing?: boolean;
+  /** A meeting is being recorded. */
+  recording?: Recording | null;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onDragStart: () => void;
   onClick: () => void;
   /** Full text of what the label shows when it is cut short, e.g. a notice. */
   hint?: string;
-  /** A second button beside the pill, e.g. Entrar on a meeting notice. */
-  action?: { label: string; onClick: () => void };
 };
 
 type Press = { startX: number; grab: number; active: boolean; frame: number | null };
 
-export function Pill({ label, tone, hint, action, onMouseEnter, onMouseLeave, onDragStart, onClick }: Props) {
+export function Pill({ label, tone, text, avatarUrl, arrivals = 0, playing = false, recording = null, hint, onMouseEnter, onMouseLeave, onDragStart, onClick }: Props) {
   const press = useRef<Press | null>(null);
   const dragged = useRef(false);
   const [dragging, setDragging] = useState(false);
@@ -88,11 +99,14 @@ export function Pill({ label, tone, hint, action, onMouseEnter, onMouseLeave, on
     onClick();
   };
 
-  const button = (
+  const line = text === undefined ? (tone === "idle" ? null : label) : text;
+  const classes = [styles.pill, dragging && styles.dragging, arrivals > 0 && (arrivals % 2 === 0 ? styles.glowA : styles.glowB)].filter(Boolean).join(" ");
+
+  return (
     <button
       type="button"
-      className={dragging ? `${styles.pill} ${styles.dragging}` : styles.pill}
-      aria-label={label}
+      className={classes}
+      aria-label={text || label}
       title={hint ?? "Arraste para mover"}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
@@ -103,18 +117,17 @@ export function Pill({ label, tone, hint, action, onMouseEnter, onMouseLeave, on
       onLostPointerCapture={endPress}
       onClick={handleClick}
     >
-      <WispAvatar size={16} busy={tone === "busy"} />
+      <WispAvatar size={16} busy={tone === "busy"} imageUrl={avatarUrl ?? undefined} />
       {tone !== "idle" && <span className={`${styles.dot} ${styles[tone]}`} aria-hidden />}
-      {tone !== "idle" && <span className={styles.label}>{label}</span>}
+      {line && <span className={styles.label}>{line}</span>}
+      {recording && <span className={`${styles.rec} ${recording === "paused" ? styles.paused : ""}`} role="img" aria-label={recording === "paused" ? "Gravação pausada" : "Gravando"} />}
+      {playing && (
+        <span className={styles.bars} role="img" aria-label="Tocando música">
+          <i />
+          <i />
+          <i />
+        </span>
+      )}
     </button>
-  );
-  if (!action) return button;
-  return (
-    <div className={styles.row}>
-      {button}
-      <button type="button" className={styles.action} onClick={action.onClick}>
-        {action.label}
-      </button>
-    </div>
   );
 }
