@@ -1,13 +1,20 @@
 import asyncio
 import json
 import os
+import select
 import subprocess
 import sys
 
 import pytest
-
 from wisp.email.mail_app import MailError, MailSummary
-from wisp.email.server import ToolFailure, build_server, email_list, email_read, email_search, email_send
+from wisp.email.server import (
+    ToolFailure,
+    build_server,
+    email_list,
+    email_read,
+    email_search,
+    email_send,
+)
 
 ROW = MailSummary('["a",["INBOX"],1]', "a", "INBOX", "x@y.z", "Oi", "2026-01-01T00:00:00Z", True)
 
@@ -28,7 +35,7 @@ class FakeMail:
     def search(self, query, limit=20):
         return [ROW]
 
-    def send(self, to, subject, body, cc=[]):
+    def send(self, to, subject, body, cc=()):
         self.sent.append((to, subject, body, cc))
 
 
@@ -102,8 +109,22 @@ def test_over_real_stdio_with_the_old_switch_empty_and_no_host_nothing_is_sent(f
     call = {"name": "email_send", "arguments": {"to": ["a@b.c"], "subject": "s", "body": "b"}}
     stdin = _rpc(1, "initialize", init) + _rpc(None, "notifications/initialized") + _rpc(2, "tools/call", call)
     env = {k: v for k, v in os.environ.items() if k != "WISP_APPROVAL_SOCKET"}
-    done = subprocess.run([sys.executable, "-c", SERVER], input=stdin, capture_output=True, timeout=30,
-                          env={**env, "HOME": str(fake_home), "WISP_SEND_GATE": ""}, start_new_session=True)
-    assert b"SENT" not in done.stderr
-    assert b"n\\u00e3o enviei" in done.stdout or "não enviei".encode() in done.stdout
+    with subprocess.Popen(
+        [sys.executable, "-c", SERVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env={**env, "HOME": str(fake_home), "WISP_SEND_GATE": ""}, start_new_session=True, bufsize=0,
+    ) as proc:
+        try:
+            proc.stdin.write(stdin)
+            replies = {}
+            for _ in range(2):
+                assert select.select([proc.stdout], [], [], 15)[0]
+                message = json.loads(proc.stdout.readline())
+                replies[message["id"]] = message
+            assert replies[2]["result"]["isError"] is True
+            output = json.dumps(replies[2]).encode()
+        finally:
+            proc.kill()
+            _, stderr = proc.communicate()
+    assert b"SENT" not in stderr
+    assert b"n\\u00e3o enviei" in output or "não enviei".encode() in output
     assert not (fake_home / ".local/state/wisp/approvals").exists()
