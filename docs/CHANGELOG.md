@@ -9,6 +9,10 @@ Entries are in descending chronological order (newest first).
 
 ## [Unreleased]
 
+### Security
+
+- Excalidraw web bundle: cross-spawn 7.1.2 and dompurify 3.5.1, closing a critical Windows command-injection advisory and a high DOMPurify sanitizer bypass. Python: filelock 4.6.1.
+
 ## [0.6.3] - 2026-12-10
 
 - Version 0.6.3 (build 22).
