@@ -36,7 +36,7 @@ export function MeetingsTab() {
       brainSearch={m.settings?.brain_search ?? false}
       onBookmark={() => void m.bookmark()}
       onToggle={(changes) => void m.setCopilot(changes)}
-      onDismissNudge={() => void m.dismissNudge()}
+      onDismissNudge={(id) => void m.dismissNudge(id)}
       onCheck={(id, done) => void m.toggleCheck(id, done)}
       onOpenHit={(path) => m.openBrainPath(path)}
     />

@@ -479,6 +479,18 @@ def test_live_metrics_and_nudges_follow_the_transcript_while_recording(world):
     world.client.post("/api/meetings/record/stop")
 
 
+def test_gentle_notices_stack_as_chips_and_dismiss_one_by_id_or_all(world):
+    world.client.get("/api/meetings/state")
+    svc = world.client.app.app.app.state.meetings
+    svc._nudge_list = [{"id": "n1", "kind": "monologue", "text": "Monólogo de 3 min"},
+                       {"id": "n2", "kind": "noQuestion", "text": "Nenhuma pergunta há 11 min"}]
+    state = world.client.get("/api/meetings/state").json()["copilot"]
+    assert [n["id"] for n in state["nudge_list"]] == ["n1", "n2"] and state["nudge"]["id"] == "n2"
+    got = world.client.post("/api/meetings/copilot/nudge/dismiss", json={"id": "n1"}).json()
+    assert [n["id"] for n in got["nudge_list"]] == ["n2"]
+    assert world.client.post("/api/meetings/copilot/nudge/dismiss").json()["nudge_list"] == []
+
+
 def test_a_confirmation_is_one_use_expires_and_needs_an_offer(world):
     webhook_setup(world, signs=False)
     record_a_meeting(world)

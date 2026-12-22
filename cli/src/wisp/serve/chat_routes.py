@@ -13,7 +13,7 @@ from starlette.routing import Route
 
 from wisp.serve import protocol, readiness, telegram
 from wisp.serve.features.settings import store as settings_store
-from wisp.serve.store import claude_history, is_image, locate_claude_session, wisp_history
+from wisp.serve.store import claude_history, is_image, locate_claude_session, weave_system, wisp_history
 
 AVATAR_LIMIT = 4 * 1024 * 1024
 READINESS_WAIT = 12.0
@@ -68,16 +68,25 @@ def info_of(path: str, reply: bool) -> dict:
 
 
 def history_of(host, record: dict) -> list[dict]:
+    """The messages of the conversation without the app's own notes (what `after` of a note counts)."""
     messages = None
     if record.get("sessionId"):
         path = locate_claude_session(record["sessionId"], record.get("cwd"))
         messages = claude_history(path, host.status_prefix()) if path else None
     if not messages:
-        key = str(record["id"]).lower()
-        if not (host.transcripts.folder / f"{key}.jsonl").exists():
-            key = host.transcripts.find(record.get("sessionId")) or key
-        messages = wisp_history(host.transcripts.messages(key))
+        messages = wisp_history(host.transcripts.messages(transcript_key(host, record)))
     return messages
+
+
+def transcript_key(host, record: dict) -> str:
+    key = str(record["id"]).lower()
+    if not (host.transcripts.folder / f"{key}.jsonl").exists():
+        key = host.transcripts.find(record.get("sessionId")) or key
+    return key
+
+
+def history_with_notes(host, record: dict) -> list[dict]:
+    return weave_system(history_of(host, record), host.transcripts.entries(transcript_key(host, record)))
 
 
 def build(host) -> list[Route]:

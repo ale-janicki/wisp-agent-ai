@@ -471,6 +471,11 @@ textarea.input {
   font-size: 12px;
   user-select: text;
 }
+.nudges {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
 .nudge {
   display: flex;
   align-items: center;

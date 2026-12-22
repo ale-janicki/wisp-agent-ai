@@ -231,7 +231,7 @@ export function useMeetings() {
     },
     revealSecret: async () => (await run<{ secret: string | null }>("GET", "/webhook/secret"))?.secret ?? null,
     setCopilot: (changes: Record<string, boolean>) => act("PUT", "/copilot", changes),
-    dismissNudge: () => act("POST", "/copilot/nudge/dismiss"),
+    dismissNudge: (id = "") => act("POST", "/copilot/nudge/dismiss", id ? { id } : undefined),
     prepare,
     cancelPrep: () => run("POST", "/copilot/prep/cancel"),
     loadEvents,

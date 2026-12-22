@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { FakeEventSource, fakeFetch } from "../test/fakes";
 import { WispSession } from "../WispSession";
+import { state as meetingsState } from "../features/meetings/meetingsKit";
 import { PanelShell } from "./PanelShell";
 
 const info = { port: 4242, token: "tok" };
@@ -97,6 +98,25 @@ describe("sidebar sources", () => {
   });
 });
 
+describe("invalid profile", () => {
+  const invalid = { state: "profileInvalid", title: "Perfil inválido", detail: "O perfil não é um JSON válido: Expecting value", action: null, blocks: true };
+  const ready = { state: "ready", title: "", detail: "", action: null, blocks: false };
+
+  it("the whole panel becomes the error screen with Recarregar perfil, and the panel comes back once the profile reads", async () => {
+    let answer: object = invalid;
+    const { impl, calls } = routes({ "GET /readiness": () => answer });
+    render(<Shell fetchImpl={impl} />);
+    act(() => FakeEventSource.last().open());
+    const screenRegion = await screen.findByRole("region", { name: "Configuração do chat" });
+    expect(within(screenRegion).getByText("O perfil não é um JSON válido: Expecting value")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Abas" })).toBeNull();
+    answer = ready;
+    await userEvent.click(within(screenRegion).getByRole("button", { name: "Recarregar perfil" }));
+    await waitFor(() => expect(screen.getByRole("navigation", { name: "Abas" })).toBeInTheDocument());
+    expect(calls.filter((c) => c.path === "/readiness")).toHaveLength(2);
+  });
+});
+
 describe("tab settings", () => {
   it("a gear opens the tab's settings page and Voltar returns", async () => {
     const { impl } = routes({
@@ -153,6 +173,25 @@ describe("tab settings", () => {
     const page = screen.getByRole("region", { name: "Ajustes de Conversa" });
     expect(await within(page).findByText("Bot fora: sem rede")).toBeInTheDocument();
     expect(await within(page).findByRole("button", { name: "Desconectar" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["brain", "Brain"],
+    ["agenda", "Agenda"],
+    ["mymac", "Meu PC"],
+    ["music", "Música"],
+    ["meetings", "Reuniões"],
+  ])("%s has its gear in the shell, exactly one, and it opens that tab's page", async (id, label) => {
+    const { impl } = routes({
+      "GET /api/settings/state": () => ({ version: "1", platform: "win32", engine: "claude", permission: { choice: null, source: "standard", claude_mode: null, profile_is_link: false }, paths: { wisp_dir: "", has_wisp_dir: false, brain: null, brain_default: "", brain_missing: false, brain_learn: false }, profile: { name: "Wisp", user: "", avatar: null }, notices: {}, blocks: { routines: false, hooks: false, commands: false }, setup_finished: true }),
+      "GET /api/meetings/state": () => meetingsState(),
+    });
+    localStorage.setItem("wisp.tab", id);
+    render(<Shell fetchImpl={impl} />);
+    const gear = await screen.findByRole("button", { name: `Ajustes de ${label}` });
+    expect(screen.getAllByRole("button", { name: `Ajustes de ${label}` })).toHaveLength(1);
+    await userEvent.click(gear);
+    expect(screen.getByRole("region", { name: `Ajustes de ${label}` })).toBeInTheDocument();
   });
 
   it("tabs without settings have no gear", async () => {

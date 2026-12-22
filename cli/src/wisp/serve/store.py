@@ -502,11 +502,27 @@ def decode_entries(data: bytes) -> list[dict]:
             raw = json.loads(line)
         except ValueError:
             continue
-        if isinstance(raw, dict) and raw.get("kind") in ("session", "user", "assistant"):
-            entries.append({"kind": raw["kind"], "at": raw.get("at", ""), **{
+        if isinstance(raw, dict) and raw.get("kind") in ("session", "user", "assistant", "system"):
+            entry = {"kind": raw["kind"], "at": raw.get("at", ""), **{
                 key: raw[key] for key in ("surface", "text", "engine", "model", "session", "reason")
-                if isinstance(raw.get(key), str)}})
+                if isinstance(raw.get(key), str)}}
+            if isinstance(raw.get("after"), int) and not isinstance(raw["after"], bool):
+                entry["after"] = raw["after"]
+            entries.append(entry)
     return entries
+
+
+def weave_system(messages: list[dict], entries: list[dict]) -> list[dict]:
+    """The app's own notes, put back where they were said: each one after the `after` messages that preceded it."""
+    woven = list(messages)
+    placed = 0
+    for entry in entries:
+        if entry["kind"] != "system" or not entry.get("text"):
+            continue
+        at = min(max(entry.get("after", len(messages)), 0) + placed, len(woven))
+        woven.insert(at, {"role": "system", "blocks": [{"type": "text", "text": entry["text"]}]})
+        placed += 1
+    return woven
 
 
 def _clip(text: str, limit: int) -> str:
@@ -608,6 +624,11 @@ class TranscriptStore:
                          model: str | None) -> str:
         return self._append({"kind": "assistant", "at": self._stamp(), "surface": surface, "text": text,
                              "engine": engine, "model": model or ""}, conversation, opening_session)
+
+    def append_system(self, conversation: str, opening_session: str | None, text: str, after: int) -> str:
+        """An app note (a line the Mac draws centred). The Mac's reader skips kinds it does not know, so the file stays shared."""
+        return self._append({"kind": "system", "at": self._stamp(), "surface": "app", "text": text, "after": after},
+                            conversation, opening_session)
 
     def link(self, session: str, conversation: str, engine: str, reason: str) -> None:
         self._append({"kind": "session", "at": self._stamp(), "engine": engine, "session": session,

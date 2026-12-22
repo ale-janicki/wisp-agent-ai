@@ -470,5 +470,26 @@ describe("Reuniões: library notices, the brain note and the settings", () => {
     expect(within(card).getByRole("heading", { name: 'Enviar "Plano de lançamento" para hooks.example.org?' })).toBeInTheDocument();
     expect(within(card).getByText(/Não vai: a transcrição, os marcadores, a checklist nem o texto das métricas/)).toBeInTheDocument();
     expect(within(card).getByText(/Assinado com HMAC-SHA256/)).toBeInTheDocument();
+    expect(within(card).getByText(/título, data, duração, resumo, pontos principais, ações e as métricas em números/)).toBeInTheDocument();
+  });
+
+  it("gentle notices stack as chips, each dismissed on its own", async () => {
+    const user = userEvent.setup();
+    const live = state({
+      phase: "recording",
+      meeting: "m9",
+      copilot: copilot({
+        nudges: true,
+        nudge: { kind: "noQuestion", text: "Nenhuma pergunta há 11 min" },
+        nudge_list: [{ id: "n1", kind: "monologue", text: "Monólogo de 3 min" }, { id: "n2", kind: "noQuestion", text: "Nenhuma pergunta há 11 min" }],
+      }),
+    });
+    const { calls } = mount({ "GET /api/meetings/state": () => live, "POST /api/meetings/copilot/nudge/dismiss": () => copilot() });
+    expect(await screen.findByText("Monólogo de 3 min")).toBeInTheDocument();
+    expect(screen.getByText("Nenhuma pergunta há 11 min")).toBeInTheDocument();
+    const dismiss = screen.getAllByRole("button", { name: "Dispensar aviso" });
+    expect(dismiss).toHaveLength(2);
+    await user.click(dismiss[0]!);
+    await waitFor(() => expect(calls.find((c) => c.path.endsWith("/nudge/dismiss"))?.body).toEqual({ id: "n1" }));
   });
 });

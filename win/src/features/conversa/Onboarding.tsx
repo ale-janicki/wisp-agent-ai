@@ -16,7 +16,7 @@ export function Onboarding({ readiness, onSettings, onRecheck }: Props) {
           </button>
         )}
         <button type="button" className={styles.secondary} onClick={onRecheck}>
-          Verificar de novo
+          {readiness.state === "profileInvalid" ? "Recarregar perfil" : "Verificar de novo"}
         </button>
       </div>
     </div>

@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Copilot } from "./types";
 import { clock, sharePercent } from "./view";
 import styles from "./Meetings.module.css";
+
+export const NUDGE_LIFE_MS = 30_000;
 
 type Props = {
   copilot: Copilot;
   brainSearch: boolean;
   onToggle: (changes: Record<string, boolean>) => void;
-  onDismissNudge: () => void;
+  onDismissNudge: (id: string) => void;
   onCheck: (id: string, done: boolean) => void;
   onOpenHit: (path: string) => void;
 };
@@ -20,16 +22,46 @@ export function CopilotPanel({ copilot, brainSearch, onToggle, onDismissNudge, o
       if (!next.delete(path)) next.add(path);
       return next;
     });
+  const chips = copilot.nudge_list ?? (copilot.nudge ? [{ id: "", ...copilot.nudge }] : []);
+  // Each chip lives 30 s from the moment it shows up (the Mac's nudgeLife), unless dismissed before.
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const dismiss = useRef(onDismissNudge);
+  dismiss.current = onDismissNudge;
+  const ids = chips.map((c) => c.id).join("|");
+  useEffect(() => {
+    const live = new Set(ids.split("|"));
+    for (const [id, timer] of timers.current) {
+      if (!live.has(id)) {
+        clearTimeout(timer);
+        timers.current.delete(id);
+      }
+    }
+    if (ids === "") return;
+    for (const id of live) {
+      if (!timers.current.has(id)) timers.current.set(id, setTimeout(() => (timers.current.delete(id), dismiss.current(id)), NUDGE_LIFE_MS));
+    }
+  }, [ids]);
+  useEffect(() => {
+    const all = timers.current;
+    return () => {
+      all.forEach(clearTimeout);
+      all.clear();
+    };
+  }, []);
   const m = copilot.metrics;
   const spoken = m ? m.you.speaking_s + m.others.speaking_s : 0;
   return (
     <aside className={styles.side} aria-label="Copiloto">
-      {copilot.nudge && (
-        <div className={styles.nudge} role="status">
-          <span>{copilot.nudge.text}</span>
-          <button type="button" className={styles.x} onClick={onDismissNudge} aria-label="Dispensar aviso">
-            ×
-          </button>
+      {chips.length > 0 && (
+        <div className={styles.nudges}>
+          {chips.map((chip) => (
+            <div key={chip.id} className={styles.nudge} role="status">
+              <span>{chip.text}</span>
+              <button type="button" className={styles.x} onClick={() => onDismissNudge(chip.id)} aria-label="Dispensar aviso">
+                ×
+              </button>
+            </div>
+          ))}
         </div>
       )}
       <section className={styles.sideSection}>

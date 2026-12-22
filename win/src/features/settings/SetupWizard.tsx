@@ -18,12 +18,13 @@ type Phase = "idle" | "running" | "done" | "skipped" | "needs_user" | "failed";
 type Step = { phase: Phase; summary: string; details: StepDetail[] };
 
 const ORDER: StepId[] = ["system", "login", "brain", "harness", "profile"];
-const TITLES: Record<StepId, string> = {
-  system: "Git e Claude Code",
-  login: "Login no Claude",
-  brain: "Seu cérebro",
-  harness: "As ferramentas do Claude",
-  profile: "Seu perfil",
+/** The engines the setup offers on Windows: the IA local (MLX) does not run here. */
+export type SetupEngine = "claude" | "codex";
+const ENGINE_NAMES: Record<SetupEngine, string> = { claude: "Claude", codex: "Codex" };
+const titleOf = (id: StepId, engine: SetupEngine): string => {
+  if (id === "system") return engine === "claude" ? "Git e Claude Code" : "Git";
+  if (id === "login") return `Login no ${ENGINE_NAMES[engine]}`;
+  return { brain: "Seu cérebro", harness: "As ferramentas do Claude", profile: "Seu perfil" }[id];
 };
 const RUNNING: Record<StepId, string> = {
   system: "Conferindo o PC e instalando o que falta",
@@ -32,7 +33,12 @@ const RUNNING: Record<StepId, string> = {
   harness: "Instalando as ferramentas",
   profile: "Montando o seu perfil",
 };
-const DOCTOR_CHECKS: Record<StepId, string[]> = { system: ["git", "claude"], login: ["claude_login"], brain: ["brain"], harness: ["harness"], profile: ["profile"] };
+const checksOf = (id: StepId, engine: SetupEngine): string[] => {
+  if (id === "system") return engine === "claude" ? ["git", "claude"] : ["git"];
+  if (id === "login") return [`${engine}_login`];
+  return [id];
+};
+const DOCTOR_ONLY = "git,claude,claude_login,codex_login,brain,harness,profile";
 const ICON: Record<Phase, ReactNode> = {
   idle: <CircleIcon size={14} />,
   running: <SpinnerIcon size={14} />,
@@ -77,6 +83,7 @@ export function SetupWizard({ state, onFinish, onClose }: Props) {
   const [picking, setPicking] = useState(false);
   const [manifest, setManifest] = useState<Manifest | null | undefined>(undefined);
   const [profileMode, setProfileMode] = useState<ProfileMode>("ask");
+  const [engine, setEngine] = useState<SetupEngine>(state.engine === "codex" ? "codex" : "claude");
   const live = useRef(true);
   const chosen = useRef(false);
   useEffect(() => () => void (live.current = false), []);
@@ -84,16 +91,25 @@ export function SetupWizard({ state, onFinish, onClose }: Props) {
   const patch = useCallback((id: StepId, next: Partial<Step>) => live.current && setSteps((s) => ({ ...s, [id]: { ...s[id], ...next } })), []);
 
   const readiness = useCallback(async (): Promise<Record<StepId, boolean>> => {
-    const report = await api.get<DoctorReport>("/doctor", { only: "git,claude,claude_login,brain,harness,profile" });
+    const report = await api.get<DoctorReport>("/doctor", { only: DOCTOR_ONLY });
     const ok = (id: string) => report.checks.find((c) => c.id === id)?.ok === true;
-    const ready = Object.fromEntries(ORDER.map((id) => [id, DOCTOR_CHECKS[id].every(ok)])) as Record<StepId, boolean>;
+    const ready = Object.fromEntries(ORDER.map((id) => [id, checksOf(id, engine).every(ok)])) as Record<StepId, boolean>;
     for (const id of ORDER) {
       if (!ready[id]) continue;
-      const checks = report.checks.filter((c) => DOCTOR_CHECKS[id].includes(c.id));
-      patch(id, { phase: "done", summary: checks.map((c) => sentence(c.summary)).join(" · "), details: [{ command: `wisp doctor --json --only ${DOCTOR_CHECKS[id].join(",")}`, exit: 0, output: checks.map((c) => `${c.id}: ${c.summary}`).join("\n") }] });
+      const wanted = checksOf(id, engine);
+      const checks = report.checks.filter((c) => wanted.includes(c.id));
+      patch(id, { phase: "done", summary: checks.map((c) => sentence(c.summary)).join(" · "), details: [{ command: `wisp doctor --json --only ${wanted.join(",")}`, exit: 0, output: checks.map((c) => `${c.id}: ${c.summary}`).join("\n") }] });
     }
     return ready;
-  }, [api, patch]);
+  }, [api, patch, engine]);
+
+  /** Another engine: what was proved for the old one (the install and the login) no longer counts. */
+  const chooseEngine = (next: SetupEngine) => {
+    if (next === engine || running) return;
+    patch("system", idle());
+    patch("login", idle());
+    setEngine(next);
+  };
 
   useEffect(() => {
     void readiness().catch(() => {});
@@ -118,19 +134,19 @@ export function SetupWizard({ state, onFinish, onClose }: Props) {
 
   const login = async (): Promise<boolean> => {
     patch("login", { phase: "running", summary: RUNNING.login, details: [] });
-    const opened = await api.post<{ ok: boolean; error?: string; command?: string }>("/setup/login", { engine: "claude" }).catch(() => null);
+    const opened = await api.post<{ ok: boolean; error?: string; command?: string }>("/setup/login", { engine }).catch(() => null);
     if (!opened?.ok) {
       patch("login", { phase: "failed", summary: opened?.error ?? "Não consegui abrir o terminal do login.", details: [] });
       return false;
     }
-    const details = [{ command: opened.command ?? "claude auth login", exit: 0, output: "terminal aberto; o Wisp confere o login a cada poucos segundos" }];
+    const details = [{ command: opened.command ?? (engine === "claude" ? "claude auth login" : "codex login"), exit: 0, output: "terminal aberto; o Wisp confere o login a cada poucos segundos" }];
     patch("login", { details });
     const until = Date.now() + WIZARD_LOGIN_TIMEOUT_MS;
     while (live.current && Date.now() < until) {
       await sleep(WIZARD_LOGIN_POLL_MS);
-      const report = await api.get<DoctorReport>("/doctor", { only: "claude_login" }).catch(() => null);
-      if (report?.checks.find((c) => c.id === "claude_login")?.ok) {
-        patch("login", { phase: "done", summary: "Você está dentro do Claude", details });
+      const report = await api.get<DoctorReport>("/doctor", { only: `${engine}_login` }).catch(() => null);
+      if (report?.checks.find((c) => c.id === `${engine}_login`)?.ok) {
+        patch("login", { phase: "done", summary: `Você está dentro do ${ENGINE_NAMES[engine]}`, details });
         return true;
       }
     }
@@ -201,6 +217,13 @@ export function SetupWizard({ state, onFinish, onClose }: Props) {
           return;
         }
       }
+      if (engine !== state.engine) {
+        const picked = await api.post<Report>("/engine", { engine });
+        if (picked.status === "failed") {
+          setProblem(sentence(picked.summary));
+          return;
+        }
+      }
       await api.post("/setup/finish");
       setAllDone(true);
     } catch {
@@ -220,20 +243,24 @@ export function SetupWizard({ state, onFinish, onClose }: Props) {
     <TabCard title="Configurar o Wisp" icon={GearIcon}>
       <div className={styles.scroll}>
         <ThisPc />
+        <Group title="Motor" caption="Quem responde as suas conversas. A IA local ainda não roda no Windows.">
+          <Radio selected={engine === "claude"} title="Claude" detail="Usa a sua conta do Claude. O Wisp instala o Claude Code se faltar." disabled={running} onSelect={() => chooseEngine("claude")} />
+          <Radio selected={engine === "codex"} title="Codex" detail="Usa a sua conta do Codex. Precisa do Codex instalado (npm install -g @openai/codex)." disabled={running} onSelect={() => chooseEngine("codex")} />
+        </Group>
         <Group title="O que o Wisp confere" caption="Cada passo mostra o que realmente rodou em “detalhes”. Começar só refaz o que faltar.">
           <ol className={styles.steps}>
             {ORDER.map((id) => (
               <li key={id} className={styles.step}>
                 <div className={styles.stepHead}>
                   <span className={`${styles.stepIcon} ${TONE[steps[id].phase]}`} aria-label={steps[id].phase}>{ICON[steps[id].phase]}</span>
-                  <span className={styles.title}>{TITLES[id]}</span>
+                  <span className={styles.title}>{titleOf(id, engine)}</span>
                   <span style={{ flex: 1 }} />
                   {id === "brain" && brainReady && !changingBrain && !running && <Button onClick={() => setChangingBrain(true)}>Trocar o brain</Button>}
                   {steps[id].details.length > 0 && <Button onClick={() => setOpen(open === id ? null : id)}>{open === id ? "ocultar detalhes" : "detalhes"}</Button>}
                 </div>
                 {steps[id].summary && <span className={steps[id].phase === "failed" ? styles.error : styles.detail}>{steps[id].summary}</span>}
                 {open === id && (
-                  <pre className={styles.log} aria-label={`Detalhes: ${TITLES[id]}`}>
+                  <pre className={styles.log} aria-label={`Detalhes: ${titleOf(id, engine)}`}>
                     {steps[id].details.map((d) => `$ ${d.command}  (saída ${d.exit})${d.output ? `\n${d.output}` : ""}`).join("\n\n")}
                   </pre>
                 )}

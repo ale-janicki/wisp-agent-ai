@@ -109,7 +109,7 @@ routes = [
     Route("/webhook/secret", _guard(lambda s, r, b: s.webhook_secret()), methods=["GET"]),
     Route("/copilot", _guard(lambda s, r, b: s.set_copilot(**{k: v for k, v in b.items() if k in (
         "assist", "lookup", "lookup_others", "nudges")})), methods=["PUT"]),
-    Route("/copilot/nudge/dismiss", _guard(lambda s, r, b: s.dismiss_nudge()), methods=["POST"]),
+    Route("/copilot/nudge/dismiss", _guard(lambda s, r, b: s.dismiss_nudge(_text(b, "id") or None)), methods=["POST"]),
     Route("/copilot/prep", _guard(lambda s, r, b: s.prepare(_text(b, "title"), _text(b, "description"),
                                                               b.get("event") if isinstance(b.get("event"), dict) else None)),
           methods=["POST"]),

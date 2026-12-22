@@ -29,6 +29,7 @@ from wisp.meetings_win.transcript import clock, read_transcript, segments_of, tr
 
 FEATURE = "meetings"
 log = logging.getLogger(__name__)
+MAX_NUDGES = 3
 SOURCES = ("both", "mic", "system")
 SOURCE_LABELS = {"both": "Microfone e áudio do computador", "mic": "Só microfone", "system": "Só áudio do computador"}
 TICK_SECONDS = 1.0
@@ -1040,8 +1041,8 @@ class MeetingsService:
         self._nudge_engine = NudgeEngine()
         self._shown: list[cop.AssistItem] = []
         self._hits: list[cop.BrainHit] = []
-        self._nudge: dict | None = None
-        self._nudge_at = 0.0
+        self._nudge_list: list[dict] = []
+        self._nudge_serial = 0
         self._stats = None
         self._checklist = list(self._prep) if keep_prep else []
         if not keep_prep:
@@ -1055,7 +1056,8 @@ class MeetingsService:
             "assist": self._assist_on, "lookup": self._lookup_on, "lookup_others": self._lookup_others,
             "nudges": self._nudges_on, "items": [i.to_json() for i in self._shown], "hits": [h.to_json() for h in self._hits],
             "assist_status": self._assist_status if self._assist_on else None,
-            "nudge": self._nudge, "metrics": self._stats.metrics if self._stats else None, "checklist": list(self._checklist),
+            "nudge": self._nudge_list[-1] if self._nudge_list else None, "nudge_list": list(self._nudge_list),
+            "metrics": self._stats.metrics if self._stats else None, "checklist": list(self._checklist),
             "prep": list(self._prep) if self._phase == "idle" else [],
         }
 
@@ -1074,12 +1076,13 @@ class MeetingsService:
                 if key == "lookup":
                     self._hits = []
             if key == "nudges" and not value:
-                self._nudge = None
+                self._nudge_list = []
         self._publish_state()
         return self._copilot_state()
 
-    def dismiss_nudge(self) -> dict:
-        self._nudge = None
+    def dismiss_nudge(self, nudge_id: str | None = None) -> dict:
+        """One chip by id, or all of them when no id comes."""
+        self._nudge_list = [n for n in self._nudge_list if n["id"] != nudge_id] if nudge_id else []
         self._publish_state()
         return self._copilot_state()
 
@@ -1135,12 +1138,11 @@ class MeetingsService:
         segments = store.snapshot
         self._stats = compute_metrics(segments, elapsed)
         if self._nudges_on:
-            if self._nudge and elapsed - self._nudge_at >= 30:
-                self._nudge = None
-            if self._nudge is None:
-                made = self._nudge_engine.evaluate(self._stats, elapsed)
-                if made:
-                    self._nudge, self._nudge_at = {"kind": made.kind, "text": made.text}, elapsed
+            made = self._nudge_engine.evaluate(self._stats, elapsed)
+            if made:
+                # Notices stack as chips until dismissed (the engine already spaces them 5 min apart); the oldest go first.
+                self._nudge_serial += 1
+                self._nudge_list = [*self._nudge_list, {"id": f"n{self._nudge_serial}", "kind": made.kind, "text": made.text}][-MAX_NUDGES:]
         finals = [s for s in segments if s.is_final]
         if self._assist_on and self._assist_gate.should_run(elapsed, len(finals)):
             self._assist_gate.started(elapsed, len(finals))
