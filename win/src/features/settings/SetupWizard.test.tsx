@@ -125,6 +125,51 @@ describe("Configurar o Wisp", () => {
     expect(await screen.findByRole("button", { name: "Abrir o Wisp" })).toBeInTheDocument();
   });
 
+  it("offers Claude and Codex (never the local engine), and a Codex choice logs into Codex and is saved before finishing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let codexIn = false;
+    const doctor = () => ({ checks: [...missing().checks, check("codex_login", codexIn)] });
+    const view = renderWith(
+      {
+        "GET /api/settings/doctor": doctor,
+        "POST /api/settings/setup/login": () => ({ ok: true, command: "codex login" }),
+        "POST /api/settings/engine": () => report("config", "done", "motor ligado"),
+        "POST /api/settings/setup/finish": () => ({ ok: true }),
+        "GET /api/settings/telegram": () => ({ configured: false }),
+      },
+      <SetupWizard state={baseState()} onFinish={() => {}} />,
+    );
+    await waitFor(() => expect(within(step("Login no Claude")).getByLabelText("done")).toBeInTheDocument());
+    expect(screen.getByRole("radio", { name: /^Claude/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("radio", { name: /local/i })).toBeNull();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("radio", { name: /^Codex/ }));
+    await waitFor(() => expect(within(step("Login no Codex")).getByLabelText("idle")).toBeInTheDocument());
+    expect(within(step("Git")).getByLabelText("done")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Começar" }));
+    await waitFor(() => expect(within(step("Login no Codex")).getByLabelText("running")).toBeInTheDocument());
+    expect(view.posts("/api/settings/setup/login")[0]?.body).toEqual({ engine: "codex" });
+    codexIn = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(WIZARD_LOGIN_POLL_MS + 50);
+    });
+    expect(await screen.findByRole("button", { name: "Abrir o Wisp" })).toBeInTheDocument();
+    expect(view.posts("/api/settings/engine")[0]?.body).toEqual({ engine: "codex" });
+    const order = view.calls.filter((c) => c.method === "POST").map((c) => c.path);
+    expect(order.indexOf("/api/settings/engine")).toBeLessThan(order.indexOf("/api/settings/setup/finish"));
+  });
+
+  it("keeping the engine already set does not post it again", async () => {
+    const view = renderWith(
+      { "GET /api/settings/doctor": () => missing(), "POST /api/settings/setup/finish": () => ({ ok: true }), "GET /api/settings/telegram": () => ({ configured: false }) },
+      <SetupWizard state={baseState()} onFinish={() => {}} />,
+    );
+    await waitFor(() => expect(within(step("Login no Claude")).getByLabelText("done")).toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: "Começar" }));
+    await screen.findByRole("button", { name: "Abrir o Wisp" });
+    expect(view.posts("/api/settings/engine")).toHaveLength(0);
+  });
+
   it("a login console that does not open fails the step with the sidecar's sentence", async () => {
     renderWith(
       { "GET /api/settings/doctor": () => missing("claude_login"), "POST /api/settings/setup/login": () => ({ ok: false, error: "O Claude não está instalado." }) },
@@ -160,7 +205,7 @@ describe("Seu brain: de onde ele vem", () => {
     renderWith(brainRoutes(() => found()), <SetupWizard state={baseState()} onFinish={() => {}} />);
     expect(await screen.findByRole("radio", { name: /Já tenho um brain neste computador/ })).toHaveAttribute("aria-checked", "false");
     expect(screen.queryByRole("radio", { name: /Clonar|GitHub/ })).toBeNull();
-    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Seu brain" })).getAllByRole("radio")).toHaveLength(2);
     expect(screen.getByRole("radio", { name: /Começar um brain novo.*~\/Wisp\/brain/ })).toHaveAttribute("aria-checked", "true");
   });
 

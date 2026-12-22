@@ -60,9 +60,25 @@ describe("Sobre", () => {
     localStorage.setItem("wisp.updates.auto", "off");
     const view = renderWith({ "GET /api/settings/updates/check": () => ({ ok: true, available: null }) }, <AboutPane state={baseState()} />);
     expect(screen.getByRole("switch", { name: "Verificar automaticamente" })).toHaveAttribute("aria-checked", "false");
-    expect(view.calls).toHaveLength(0);
+    const updates = () => view.calls.filter((c) => c.path === "/api/settings/updates/check");
+    expect(updates()).toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "Verificar agora" }));
-    await waitFor(() => expect(view.calls).toHaveLength(1));
+    await waitFor(() => expect(updates()).toHaveLength(1));
+  });
+
+  it("credits the voice models and their license, as the Mac does", async () => {
+    renderWith(
+      { "GET /api/settings/updates/check": () => ({ ok: true, available: null }), "GET /api/meetings/models": () => ({ items: [], attribution: "Modelos X (licença MIT)." }) },
+      <AboutPane state={baseState()} />,
+    );
+    expect(await screen.findByText("Modelos X (licença MIT).")).toBeInTheDocument();
+    expect(screen.getByText("Modelo de voz")).toBeInTheDocument();
+  });
+
+  it("shows no voice-model row while the credit is unavailable", async () => {
+    renderWith({ "GET /api/settings/updates/check": () => ({ ok: true, available: null }) }, <AboutPane state={baseState()} />);
+    await screen.findByText("Você está na versão mais nova.");
+    expect(screen.queryByText("Modelo de voz")).toBeNull();
   });
 
   it("Abrir no GitHub goes through the sidecar's allow-listed opener", async () => {

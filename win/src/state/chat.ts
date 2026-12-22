@@ -181,6 +181,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         currentId: action.conversation.id,
         title: action.conversation.title,
         messages: action.conversation.messages,
+        notes: { ...state.notes, [action.conversation.id]: withoutPersisted(state.notes[action.conversation.id], action.conversation.messages) },
         closed: action.conversation.closed === true,
         away: action.conversation.away === true,
         loading: false,
@@ -341,6 +342,17 @@ function without<T>(map: Record<string, T>, id: string): Record<string, T> {
   if (!(id in map)) return map;
   const { [id]: _gone, ...rest } = map;
   return rest;
+}
+
+/** The notes the sidecar already kept in the conversation (they come back inside the messages), one for one. */
+function withoutPersisted(notes: Note[] | undefined, messages: Message[]): Note[] {
+  const kept = messages.filter((m) => m.role === "system").map((m) => m.blocks.map((b) => (b.type === "text" ? b.text : "")).join(""));
+  return (notes ?? []).filter((note) => {
+    const at = kept.indexOf(note.text);
+    if (at < 0) return true;
+    kept.splice(at, 1);
+    return false;
+  });
 }
 
 function withNote(state: ChatState, id: string, text: string): ChatState {

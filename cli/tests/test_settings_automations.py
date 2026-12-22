@@ -190,6 +190,55 @@ def test_toggle_hook_quotes_the_id_and_refuses_locked_or_unknown(env, monkeypatc
     assert not any("rm -rf" in " ".join(c) for c in runner.calls)
 
 
+def _script(folder, name, first_line):
+    path = folder / name
+    path.write_text(first_line + "\necho ok\n")
+    return path
+
+
+def test_a_bash_script_hook_runs_through_git_bash_on_windows(env, monkeypatch):
+    home, _ = env
+    monkeypatch.setattr(automations, "WINDOWS", True)
+    bash = home / "Git" / "bin" / "bash.exe"
+    bash.parent.mkdir(parents=True)
+    bash.write_text("")
+    monkeypatch.setattr(automations, "find_git_bash", lambda: str(bash))
+    hooks = _script(home, "klaus-hooks", "#!/usr/bin/env bash")
+    assert automations.shell_argv(f'"{hooks}" list') == [str(bash), "-c", f"'{hooks.as_posix()}' list"]
+    assert automations.shell_argv(f'{hooks}') == [str(bash), "-c", f"'{hooks.as_posix()}'"]
+    plain = _script(home, "tool.cmd", "@echo off")
+    assert automations.shell_argv(f'"{plain}" list')[:4] == ["cmd.exe", "/d", "/s", "/c"]
+    assert automations.shell_argv("wisp hooks list")[:4] == ["cmd.exe", "/d", "/s", "/c"]
+
+
+def test_a_bash_script_hook_without_git_bash_fails_clearly(env, monkeypatch):
+    home, config = env
+    monkeypatch.setattr(automations, "WINDOWS", True)
+    monkeypatch.setattr(automations, "find_git_bash", lambda: None)
+    hooks = _script(home, "klaus-hooks", "#!/bin/bash")
+    with pytest.raises(automations.BashMissing):
+        automations.shell_argv(f'"{hooks}" list')
+    profile(config, hooks={"list": f'"{hooks}" list', "disable": f'"{hooks}" off {{id}}'})
+    monkeypatch.setattr(automations, "runner", lambda: FakeRunner({}))
+    assert automations.hooks()["error"] == automations.NO_BASH
+    assert automations.toggle_hook("a", False)["ok"] is False
+
+
+def test_git_bash_is_found_by_the_git_install_and_never_the_wsl_launcher(tmp_path, monkeypatch):
+    git = tmp_path / "Git"
+    (git / "bin").mkdir(parents=True)
+    (git / "cmd").mkdir()
+    (git / "bin" / "bash.exe").write_text("")
+    (git / "cmd" / "git.exe").write_text("")
+    for variable in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(automations.shutil, "which", lambda name: str(git / "cmd" / "git.exe") if name == "git" else None)
+    assert automations.find_git_bash() == str(git / "bin" / "bash.exe")
+    wsl = tmp_path / "Windows" / "System32" / "bash.exe"
+    monkeypatch.setattr(automations.shutil, "which", lambda name: str(wsl) if name == "bash" else None)
+    assert automations.find_git_bash() is None
+
+
 def test_first_comment_reads_hash_rem_and_colon_styles():
     assert automations.first_comment("#!/bin/sh\n\n# Faz isso\nexec x\n") == "Faz isso"
     assert automations.first_comment("@echo off\nrem x") is None

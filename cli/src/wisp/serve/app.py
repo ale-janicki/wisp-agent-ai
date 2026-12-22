@@ -103,6 +103,9 @@ class Host:
     def history(self, record: dict) -> list[dict]:
         return chat_routes.history_of(self, record)
 
+    def history_with_notes(self, record: dict) -> list[dict]:
+        return chat_routes.history_with_notes(self, record)
+
     def tail_preview(self, record: dict) -> str | None:
         """What a conversation with no stored preview ended on, read from its transcript once per change."""
         key = (record["id"], record.get("sessionId"), str(record.get("updatedAt")))
@@ -266,7 +269,7 @@ def create_app(token: str, heartbeat: float = protocol.HEARTBEAT_SECONDS) -> COR
         if record is None:
             return not_found()
         host.current_id = public_id(record)
-        messages = await asyncio.to_thread(host.history, record)
+        messages = await asyncio.to_thread(host.history_with_notes, record)
         return JSONResponse({"id": public_id(record), "title": record["title"], "messages": messages,
                              "closed": "closedAt" in record, "away": bool(record.get("awayOnPhone"))})
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createFeatureApi } from "../api/feature";
 import type { Persona } from "../api/types";
 import { DEFAULT_FEATURE, features } from "../features/registry";
+import { Onboarding } from "../features/conversa/Onboarding";
 import { useRecording } from "../PillSurface";
 import { Sidebar } from "./Sidebar";
 import { GearIcon } from "./icons";
@@ -92,6 +93,17 @@ export function PanelShell({ value, windowed, onToggleWindow, status, statusLine
   }, [hasConversa, newConversation, select]);
 
   const Content = current.Component;
+  // A profile the sidecar cannot read replaces the whole panel, like the Mac: nothing else works until it is fixed.
+  const readiness = value.session.state.readiness;
+  if (readiness?.state === "profileInvalid") {
+    return (
+      <div className={styles.panel} data-windowed={windowed} data-testid="panel">
+        <main className={styles.content} aria-label="Perfil inválido">
+          <Onboarding readiness={readiness} onSettings={() => {}} onRecheck={() => void value.session.recheck()} />
+        </main>
+      </div>
+    );
+  }
   return (
     <ShellContext.Provider value={{ ...value, navigate: onSelect, persona, openTabSettings: () => setTabSettings(true) }}>
       <div

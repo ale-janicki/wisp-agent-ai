@@ -35,6 +35,11 @@ export function buildRows(messages: Message[], live: Block[], notes: Note[] = []
   };
   messages.forEach((message, i) => {
     addNotes(i);
+    if (message.role === "system") {
+      const text = message.blocks.map((b) => (b.type === "text" ? b.text : "")).join("");
+      if (text.trim()) rows.push({ kind: "note", key: `sys${i}`, text });
+      return;
+    }
     if (message.role === "user") {
       if (hasText(message)) rows.push({ kind: "user", key: `m${i}`, message });
       return;

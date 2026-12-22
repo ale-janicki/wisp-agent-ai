@@ -144,8 +144,77 @@ def routine_log(label: str, index: int) -> dict:
     return {"ok": True, "lines": lines[-LOG_LINES:], "path": path, "paths": paths}
 
 
+class BashMissing(Exception):
+    """A hook command is a bash script and this PC has no Git Bash to run it."""
+
+
+NO_BASH = ("Esse hook é um script bash e o Git Bash não está instalado neste PC. Instale o Git para Windows "
+           "(git-scm.com) e tente de novo.")
+
+
+def _git_bash_candidates() -> list[Path]:
+    found: list[Path] = []
+    for variable in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        base = os.environ.get(variable)
+        if base:
+            found.append(Path(base) / "Git" / "bin" / "bash.exe")
+            if variable == "LOCALAPPDATA":
+                found.append(Path(base) / "Programs" / "Git" / "bin" / "bash.exe")
+    git = shutil.which("git")
+    if git:
+        found.append(Path(git).resolve().parent.parent / "bin" / "bash.exe")
+    return found
+
+
+def find_git_bash() -> str | None:
+    """Git for Windows' bash.exe. The `bash.exe` in System32 and WindowsApps is the WSL launcher, not a bash for these scripts."""
+    for path in _git_bash_candidates():
+        if path.is_file():
+            return str(path)
+    on_path = shutil.which("bash")
+    if on_path and not any(part.lower() in ("system32", "windowsapps") for part in Path(on_path).parts):
+        return on_path
+    return None
+
+
+def _first_word(command: str) -> tuple[str, str]:
+    text = command.lstrip()
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        return (text[1:], "") if end < 0 else (text[1:end], text[end + 1:])
+    word, _, rest = text.partition(" ")
+    return word, rest
+
+
+def _is_bash_script(command: str) -> Path | None:
+    """The script a Windows hook command starts with, when its shebang (or `.sh`) says bash."""
+    word, _ = _first_word(command)
+    if not word:
+        return None
+    path = Path(_expand(word))
+    try:
+        if not path.is_file():
+            return None
+        with open(path, "rb") as handle:
+            head = handle.readline(200)
+    except OSError:
+        return None
+    shebang = head.startswith(b"#!") and (b"bash" in head or head.rstrip().endswith(b"/sh") or b"env sh" in head)
+    return path if shebang or path.suffix.lower() == ".sh" else None
+
+
 def shell_argv(command: str) -> list[str]:
-    return ["cmd.exe", "/d", "/s", "/c", command] if WINDOWS else ["/bin/sh", "-c", command]
+    if not WINDOWS:
+        return ["/bin/sh", "-c", command]
+    script = _is_bash_script(command)
+    if script is None:
+        return ["cmd.exe", "/d", "/s", "/c", command]
+    bash = find_git_bash()
+    if bash is None:
+        raise BashMissing(NO_BASH)
+    _, rest = _first_word(command)
+    quoted = script.as_posix().replace("'", "'\\''")
+    return [bash, "-c", f"'{quoted}'" + (f" {rest.strip()}" if rest.strip() else "")]
 
 
 def _quote(value: str) -> str:
@@ -171,7 +240,11 @@ def hooks() -> dict:
     listing = block.get("list")
     if not isinstance(listing, str) or not listing.strip():
         return {"available": False, "groups": [], "count": 0, "locked": 0}
-    result = runner().run(shell_argv(listing), timeout=30)
+    try:
+        argv = shell_argv(listing)
+    except BashMissing as problem:
+        return {"available": True, "groups": [], "count": 0, "locked": 0, "error": str(problem)}
+    result = runner().run(argv, timeout=30)
     if result.exit != 0:
         return {"available": True, "groups": [], "count": 0, "locked": 0,
                 "error": f"Não consegui listar os hooks: {(result.stderr or result.stdout).strip()[-200:] or 'o comando falhou'}"}
@@ -198,7 +271,11 @@ def toggle_hook(hook_id: str, on: bool) -> dict:
     template = _block("hooks").get("enable" if on else "disable")
     if hook is None or hook["locked"] or not isinstance(template, str) or not SAFE_ID.fullmatch(hook_id):
         return {"ok": False, "error": "Esse hook não pode ser alterado."}
-    result = runner().run(shell_argv(template.replace("{id}", _quote(hook_id))), timeout=30)
+    try:
+        argv = shell_argv(template.replace("{id}", _quote(hook_id)))
+    except BashMissing as problem:
+        return {"ok": False, "error": str(problem)}
+    result = runner().run(argv, timeout=30)
     if result.exit != 0:
         verb = "ligar" if on else "desligar"
         return {"ok": False, "error": f"Não consegui {verb} {hook['title']}: {(result.stderr or result.stdout).strip()[-200:] or 'o comando falhou'}"}

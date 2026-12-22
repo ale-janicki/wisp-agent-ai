@@ -1,4 +1,5 @@
 import type { ServerEvent, StagedFile } from "../api/types";
+import { buildRows } from "../features/conversa/rows";
 import { chatReducer, initialChat, type ChatState } from "./chat";
 
 const apply = (state: ChatState, event: ServerEvent) => chatReducer(state, { type: "event", event });
@@ -39,6 +40,21 @@ describe("chat reducer: Mac parity", () => {
     const noted = apply(open("c1"), { conversation_id: "c1", type: "system", text: "nota" });
     const refetched = chatReducer(noted, { type: "opened", conversation: { id: "c1", title: "c1", messages: [] } });
     expect(refetched.notes).toEqual({ c1: [{ text: "nota", at: 0 }] });
+  });
+
+  it("a note the sidecar kept comes back inside the messages, in place, and is not shown twice", () => {
+    const text = (role: "user" | "assistant" | "system", t: string) => ({ role, blocks: [{ type: "text" as const, text: t }] });
+    const noted = apply(open("c1"), { conversation_id: "c1", type: "system", text: "modo mudou" });
+    const reloaded = chatReducer(noted, {
+      type: "opened",
+      conversation: { id: "c1", title: "c1", messages: [text("user", "oi"), text("system", "modo mudou"), text("assistant", "olá")] },
+    });
+    expect(reloaded.notes.c1).toEqual([]);
+    expect(buildRows(reloaded.messages, [], reloaded.notes.c1).map((r) => r.kind)).toEqual(["user", "note", "text"]);
+    // A note the file does not have yet stays on screen.
+    const other = apply(reloaded, { conversation_id: "c1", type: "system", text: "outra" });
+    const again = chatReducer(other, { type: "opened", conversation: { id: "c1", title: "c1", messages: reloaded.messages } });
+    expect(again.notes.c1).toEqual([{ text: "outra", at: 3 }]);
   });
 
   it("marks an unseen reply only for another conversation and an error never counts", () => {

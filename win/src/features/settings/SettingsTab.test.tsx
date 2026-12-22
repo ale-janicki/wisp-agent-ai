@@ -51,6 +51,41 @@ describe("Ajustes shell", () => {
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 
+  describe("Abrir ao ligar on setup finish", () => {
+    const login = () => {
+      const set = vi.fn(async () => ({ state: "enabled" as const, error: null }));
+      return { set, api: { available: true, status: async () => ({ state: "disabled" as const, error: null }), set } };
+    };
+
+    it("turns it on once when setup was already complete and finished itself", async () => {
+      const { set, api } = login();
+      renderWith(
+        { "GET /api/settings/state": () => baseState({ setup_finished: false }), "GET /api/settings/doctor": () => ready, "POST /api/settings/setup/finish": () => ({ ok: true }) },
+        <SettingsTab loginItem={api} />,
+      );
+      await waitFor(() => expect(set).toHaveBeenCalledWith(true));
+      expect(set).toHaveBeenCalledTimes(1);
+    });
+
+    it("turns it on when the wizard's Abrir o Wisp is pressed", async () => {
+      const { set, api } = login();
+      let asked = 0;
+      renderWith(
+        {
+          "GET /api/settings/state": () => baseState({ setup_finished: false }),
+          // The first read (the shell's) finds something missing so the wizard opens; the wizard's own reads find it all in place.
+          "GET /api/settings/doctor": () => (asked++ === 0 ? { checks: [check("git", false)] } : ready),
+          "POST /api/settings/setup/finish": () => ({ ok: true }),
+          "GET /api/settings/telegram": () => ({ configured: false }),
+        },
+        <SettingsTab loginItem={api} />,
+      );
+      await userEvent.click(await screen.findByRole("button", { name: "Começar" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Abrir o Wisp" }));
+      await waitFor(() => expect(set).toHaveBeenCalledWith(true));
+    });
+  });
+
   it("Rodar o setup de novo opens the wizard and Voltar closes it", async () => {
     localStorage.setItem(SECTION_KEY, "general");
     renderWith(

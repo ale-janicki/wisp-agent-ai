@@ -10,7 +10,7 @@ type Props = {
   brainSearch: boolean;
   onBookmark: () => void;
   onToggle: (changes: Record<string, boolean>) => void;
-  onDismissNudge: () => void;
+  onDismissNudge: (id: string) => void;
   onCheck: (id: string, done: boolean) => void;
   onOpenHit: (path: string) => void;
 };

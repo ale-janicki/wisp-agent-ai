@@ -129,6 +129,21 @@ def test_transcript_reads_a_mac_written_file_and_repairs_broken_tail(tmp_path):
     assert [m["text"] for m in store.messages(conv)] == ["oi", "de novo"]
 
 
+def test_system_entries_keep_their_place_and_stay_out_of_the_model_context(tmp_path):
+    from wisp.serve.store import weave_system
+    store = TranscriptStore(tmp_path)
+    store.append_user("c1", opening_session=None, text="oi", surface="app")
+    store.append_system("c1", None, "nota um", 1)
+    store.append_assistant("c1", opening_session=None, text="olá", surface="app", engine="claude", model=None)
+    store.append_system("c1", None, "nota dois", 2)
+    history = [{"role": "user", "blocks": [{"type": "text", "text": "oi"}]}, {"role": "assistant", "blocks": [{"type": "text", "text": "olá"}]}]
+    woven = weave_system(history, store.entries("c1"))
+    assert [(m["role"], m["blocks"][0]["text"]) for m in woven] == [("user", "oi"), ("system", "nota um"), ("assistant", "olá"), ("system", "nota dois")]
+    assert [m["text"] for m in store.messages("c1")] == ["oi", "olá"]
+    assert "nota" not in (store.context("c1") or "")
+    assert weave_system(history[:1], store.entries("c1"))[-1]["blocks"][0]["text"] == "nota dois"
+
+
 def test_transcript_rejects_bad_ids(tmp_path):
     store = TranscriptStore(tmp_path)
     for bad in ["", "../x", "a/b", "x" * 65, "a b"]:

@@ -72,6 +72,26 @@ def test_a_conversation_without_preview_gets_it_from_its_transcript(data, tmp_pa
     assert item["preview"] == "a resposta final" and item["has_session"] is True and item["away"] is False
 
 
+def test_a_system_note_is_kept_in_the_conversation_where_it_was_said_and_the_mac_reader_skips_it(data):
+    app = create_app(TOKEN)
+    client = TestClient(app, headers=AUTH)
+    cid = client.post("/conversations", json={"title": "x"}).json()["id"]
+    host = app.app.app.state.host
+    host.transcripts.append_user(cid, None, "pergunta", "app")
+    host.transcripts.append_assistant(cid, None, "resposta", "app", "claude", None)
+    host.session(cid)._publish("system", text="o modo mudou")
+    host.transcripts.append_user(cid, None, "outra", "app")
+    texts = [(m["role"], m["blocks"][0]["text"]) for m in client.get(f"/conversations/{cid}").json()["messages"]]
+    assert texts == [("user", "pergunta"), ("assistant", "resposta"), ("system", "o modo mudou"), ("user", "outra")]
+    # Each reload gives the same order, and what the preview and Telegram read never sees the note.
+    again = [m["role"] for m in client.get(f"/conversations/{cid}").json()["messages"]]
+    assert again == ["user", "assistant", "system", "user"]
+    assert [m["role"] for m in host.history(host.store.get(cid))] == ["user", "assistant", "user"]
+    lines = (host.transcripts.folder / f"{cid}.jsonl").read_text(encoding="utf-8").splitlines()
+    assert '"kind":"system"' in lines[2] and '"after":2' in lines[2]
+    assert [m["role"] for m in host.transcripts.messages(cid)] == ["user", "assistant", "user"]
+
+
 def test_persona_and_file_info_routes(data, guards, tmp_path):
     folder = tmp_path / "config" / "wisp"
     folder.mkdir(parents=True)

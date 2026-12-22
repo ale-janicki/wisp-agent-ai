@@ -1275,7 +1275,21 @@ class ConversationSession:
                           "o Telegram não respondeu; esta conversa chega lá quando ele voltar")
 
     def _publish(self, type_: str, **fields: Any) -> None:
+        if type_ == "system" and fields.get("text"):
+            self._record_system(fields["text"])
         self.host.publish(self.id, type_, **fields)
+
+    def _record_system(self, text: str) -> None:
+        """An app note stays in the conversation file, after the messages that preceded it."""
+        from wisp.serve import chat_routes
+
+        record = self.host.store.get(self.id) or {}
+        key = self._key(record)
+        try:
+            after = len(chat_routes.history_of(self.host, record)) if record else 0
+        except (OSError, ValueError, KeyError):
+            after = 0
+        self._safely(lambda: self.host.transcripts.append_system(key, record.get("sessionId"), text, after))
 
     def _key(self, record: dict) -> str:
         transcripts = self.host.transcripts

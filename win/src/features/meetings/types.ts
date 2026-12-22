@@ -43,6 +43,8 @@ export type Copilot = {
   items: AssistItem[];
   hits: BrainHit[];
   nudge: { kind: string; text: string } | null;
+  /** The gentle notices on screen, stacked as chips (absent on an older sidecar, which only sends `nudge`). */
+  nudge_list?: { id: string; kind: string; text: string }[];
   metrics: Metrics | null;
   checklist: CheckItem[];
   prep: CheckItem[];

@@ -8,7 +8,8 @@ export type ToolResultBlock = {
 };
 export type Block = TextBlock | ToolUseBlock | ToolResultBlock;
 
-export type Role = "user" | "assistant";
+/** `system` is an app note the sidecar kept in the conversation file (the Mac draws it centred, small). */
+export type Role = "user" | "assistant" | "system";
 export type Message = { role: Role; blocks: Block[] };
 
 export type ConversationSummary = {
