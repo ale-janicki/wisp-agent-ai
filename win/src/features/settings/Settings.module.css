@@ -124,7 +124,7 @@
 .btnAccent {
   background: var(--accent);
   border-color: var(--accent);
-  color: #111214;
+  color: var(--bg);
 }
 .btnDanger {
   background: var(--error);

@@ -187,7 +187,7 @@ export function BrainTab() {
   useEffect(() => {
     if (phase !== "ready") return;
     const raw = localStorage.getItem(OPEN_KEY);
-    if (!raw) return;
+    if (!raw || raw.includes('"link"')) return;
     localStorage.removeItem(OPEN_KEY);
     try {
       const { path, line } = JSON.parse(raw) as { path?: unknown; line?: unknown };
@@ -260,6 +260,20 @@ export function BrainTab() {
     },
     [api, show, createAndOpen],
   );
+
+  // A `[[link]]` followed from another tab (the meeting note): same path as a click in the reader, including the offer to create it.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const raw = localStorage.getItem(OPEN_KEY);
+    if (!raw || !raw.includes('"link"')) return;
+    localStorage.removeItem(OPEN_KEY);
+    try {
+      const { link } = JSON.parse(raw) as { link?: { target?: unknown; heading?: unknown } };
+      if (typeof link?.target === "string") void openLink(link.target, typeof link.heading === "string" ? link.heading : "", "");
+    } catch {
+      /* a malformed request is dropped */
+    }
+  }, [phase, openLink]);
 
   const openDrawing = useCallback(
     (file: string, from: string) => {

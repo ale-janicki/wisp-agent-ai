@@ -275,7 +275,7 @@
 }
 .today {
   background: var(--accent);
-  color: #111214;
+  color: var(--bg);
 }
 .allDay {
   display: flex;
@@ -558,7 +558,7 @@
   color: var(--error);
 }
 .statusIcon[data-status="tentative"] {
-  color: var(--busy, #f5a524);
+  color: var(--busy);
 }
 .detailFoot {
   display: flex;
@@ -581,7 +581,7 @@
 }
 .unanswered {
   opacity: 0.7;
-  background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(255, 255, 255, 0.16) 4px 8px);
+  background-image: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--text-primary) 16%, transparent) 4px 8px);
 }
 .ghosted {
   opacity: 0.35;
@@ -650,7 +650,7 @@
   inset: 0;
   z-index: 4;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.05), transparent);
+  background: linear-gradient(90deg, transparent, var(--highlight), transparent);
   background-size: 200% 100%;
   animation: shimmer 1.4s linear infinite;
 }
@@ -667,7 +667,7 @@
   position: relative;
 }
 .shaded {
-  background: rgba(255, 255, 255, 0.025);
+  background: color-mix(in srgb, var(--text-primary) 2.5%, transparent);
 }
 .schedule {
   flex: 1;

@@ -247,6 +247,25 @@ describe("Reuniões tab", () => {
     expect(screen.getByText("Outros")).toBeInTheDocument();
   });
 
+  it("a [[wikilink]] in the note opens the target in the Brain tab through the Brain's own link request", async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem("wisp.brain.open");
+    const navigate = vi.fn();
+    setup(
+      {
+        "GET /api/meetings/meetings": () => ({ items: [row()] }),
+        "GET /api/meetings/meetings/m1": () => detail({ note: "# Plano\n\nFalar com [[Maria Souza#Contato]] amanhã." }),
+      },
+      createFeatureBus(),
+      navigate,
+    );
+    await user.click(await screen.findByRole("listitem"));
+    await user.click(await screen.findByRole("link", { name: "Maria Souza#Contato" }));
+    expect(navigate).toHaveBeenCalledWith("brain");
+    expect(JSON.parse(localStorage.getItem("wisp.brain.open") ?? "null")).toEqual({ link: { target: "Maria Souza", heading: "Contato" } });
+    localStorage.removeItem("wisp.brain.open");
+  });
+
   it("offers 'Gerar nota' for a transcript without a note and 'Cancelar nota' while it is written", async () => {
     const user = userEvent.setup();
     let working = false;

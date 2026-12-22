@@ -159,6 +159,15 @@ export function useMeetings() {
     [navigate],
   );
 
+  /** A `[[link]]` in the note: the Brain tab resolves it (and offers to create it when it does not exist), as for a link in a Brain note. */
+  const openBrainLink = useCallback(
+    (target: string, heading: string) => {
+      localStorage.setItem(BRAIN_OPEN_KEY, JSON.stringify({ link: { target, heading } }));
+      navigate("brain");
+    },
+    [navigate],
+  );
+
   return {
     state,
     rows,
@@ -196,6 +205,7 @@ export function useMeetings() {
       if (got?.path) openBrainPath(got.path);
     },
     openBrainPath,
+    openBrainLink,
     openFolder: (id: string) => act("POST", `/meetings/${encodeURIComponent(id)}/open-folder`),
     allowWebhook: async (id: string) => {
       const got = await run<{ confirm: string }>("POST", `/meetings/${encodeURIComponent(id)}/webhook/confirm`);
