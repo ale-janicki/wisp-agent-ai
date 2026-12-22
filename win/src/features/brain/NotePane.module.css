@@ -14,5 +14,6 @@
 .warn { margin: 0; padding: 4px var(--space-m); border-radius: var(--radius-nav); background: var(--surface-hi); color: var(--busy); font-size: 12px; }
 .banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-s); padding: var(--space-s) var(--space-m); border-radius: var(--radius-nav); background: var(--surface-hi); font-size: 12px; }
 .banner small { flex-basis: 100%; color: var(--text-tertiary); }
-.scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--space-s); overflow-y: auto; }
+.body { display: flex; flex: 1; min-height: 0; gap: var(--space-s); }
+.scroll { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: var(--space-s); overflow-y: auto; }
 .message { margin: auto; color: var(--text-secondary); }

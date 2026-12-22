@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
-import { MoreIcon, StarFilledIcon, StarIcon } from "../../shell/icons";
+import { MoreIcon, SidebarIcon, StarFilledIcon, StarIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
-import { Backlinks } from "./Backlinks";
 import { Editor } from "./Editor";
-import { Insights } from "./Insights";
+import { Insights, type SidePanelKind } from "./Insights";
 import { Properties } from "./Properties";
 import { Reader, type Focus } from "./Reader";
 import type { TreeAction } from "./Tree";
@@ -22,6 +21,9 @@ type Props = {
   tags: Record<string, number>;
   version: string;
   bookmarked: boolean;
+  /** The side panel shown beside the note (null = closed); owned by the tab so it stays across notes, like the Mac's model. */
+  sidePanel: SidePanelKind | null;
+  onSidePanel: (panel: SidePanelKind | null) => void;
   onEditing: (value: boolean) => void;
   onLink: (name: string, heading: string, from: string, newTab: boolean) => void;
   onTag: (tag: string) => void;
@@ -34,6 +36,8 @@ type Props = {
   onAsk: (text: string) => void;
   onExternal: (url: string) => void;
   onOpenFile: (name: string, from: string) => void;
+  onReveal: (path: string) => void;
+  onNotice: (message: string) => void;
   onCreate: (action: TreeAction) => void;
   /** Tells the tab strip whether this note has edits not on disk yet. */
   onDirty: (dirty: boolean) => void;
@@ -44,7 +48,7 @@ export const hasFrontmatter = (text: string): boolean => FRONTMATTER.test(text);
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
 export function NotePane(props: Props) {
-  const { api, path, focus, editing, notes, tags, version, bookmarked, onEditing, onLink, onTag, onOpenDrawing, onOpenAt, onGone } = props;
+  const { api, path, focus, editing, notes, tags, version, bookmarked, sidePanel, onSidePanel, onEditing, onLink, onTag, onOpenDrawing, onOpenAt, onGone } = props;
   const doc = useNoteDoc(api, path, onGone);
   const [menu, setMenu] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -152,6 +156,16 @@ export function NotePane(props: Props) {
           >
             {bookmarked ? <StarFilledIcon size={16} /> : <StarIcon size={16} />}
           </button>
+          <button
+            type="button"
+            className={styles.star}
+            aria-label="Backlinks, links, tópicos e tags"
+            aria-pressed={sidePanel !== null}
+            title="Backlinks, links, tópicos e tags"
+            onClick={() => onSidePanel(sidePanel === null ? "backlinks" : null)}
+          >
+            <SidebarIcon size={16} />
+          </button>
           <span className={styles.menuHost}>
             <button type="button" aria-label="Mais ações" aria-expanded={menu} onClick={() => setMenu(!menu)}>
               <MoreIcon size={16} />
@@ -250,6 +264,7 @@ export function NotePane(props: Props) {
           </button>
         </div>
       )}
+      <div className={styles.body}>
       <div className={styles.scroll}>
         {reading && (
           <Properties
@@ -272,22 +287,29 @@ export function NotePane(props: Props) {
             onOpenDrawing={onOpenDrawing}
             onExternal={props.onExternal}
             onOpenFile={props.onOpenFile}
+            onReveal={props.onReveal}
+            onNotice={props.onNotice}
             onToggle={readOnly ? undefined : (line) => void toggleTask(line)}
           />
         ) : (
           <Editor text={doc.text} readOnly={readOnly} notes={notes} tags={tags} focusLine={(jump ?? focus)?.line} insertion={insertion} onChange={doc.edit} />
         )}
-        <Backlinks api={api} path={path} version={version} onOpen={onOpenAt} />
+      </div>
+      {sidePanel && (
         <Insights
           api={api}
           path={path}
           text={doc.text}
           tags={tags}
           version={version}
+          panel={sidePanel}
+          onPanel={onSidePanel}
           onLink={onLink}
+          onOpenAt={onOpenAt}
           onLine={(line) => setJump({ line })}
           onTag={onTag}
         />
+      )}
       </div>
     </div>
   );

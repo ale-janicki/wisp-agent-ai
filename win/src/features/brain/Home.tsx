@@ -18,6 +18,9 @@ export function noteAge(modifiedSeconds: number, nowMs = Date.now()): string {
 
 export const countLabel = (n: number): string => (n === 1 ? "1 nota" : `${n} notas`);
 
+/** The Mac's caption under the graph skeleton: the number of notes being read once it is known. */
+export const scanningCaption = (count: number): string => (count > 0 ? `Lendo notas… ${count}` : "Lendo notas…");
+
 type Props = {
   api: BrainApi;
   graph: boolean;
@@ -28,13 +31,15 @@ type Props = {
   active?: string | null;
   /** A click on a link-without-note node. */
   onGhost?: (name: string) => void;
+  /** How many notes the brain has, shown while the graph is being read. */
+  noteCount?: number;
 };
 
 const GHOSTS_KEY = "wisp.brain.graph.ghosts";
 
 const SEARCH_DEBOUNCE_MS = 250;
 
-export function Home({ api, graph, query, version, onOpen, active = null, onGhost }: Props) {
+export function Home({ api, graph, query, version, onOpen, active = null, onGhost, noteCount = 0 }: Props) {
   const [data, setData] = useState<GraphData | null>(null);
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -93,7 +98,13 @@ export function Home({ api, graph, query, version, onOpen, active = null, onGhos
 
   if (failed) return <p className={styles.message}>{failed}</p>;
   if (graph) {
-    if (!data) return <SkeletonLines count={6} />;
+    if (!data)
+      return (
+        <div className={styles.scanning}>
+          <SkeletonLines count={6} />
+          <span className={styles.scanningCaption}>{scanningCaption(noteCount)}</span>
+        </div>
+      );
     if (data.nodes.length === 0) return <p className={styles.message}>Nenhuma nota</p>;
     return (
       <GraphView

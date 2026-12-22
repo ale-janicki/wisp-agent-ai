@@ -15,6 +15,43 @@ export function parseHref(href: string | undefined): Href | null {
   return /^(https?:|mailto:)/i.test(href) ? { kind: "web", value: href } : null;
 }
 
+/**
+ * `file:///C:/a%20b.txt` as `C:\a b.txt`; null for anything that is not a plain local drive path: UNC or other hosts, no drive,
+ * bad escapes, a fragment or query, `..` or `~` segments, control characters, a second `:` (alternate data streams) or a
+ * doubled separator. The Rust reveal applies the same rules; this keeps the page from ever offering such a path.
+ */
+export function fileUrlPath(href: string): string | null {
+  try {
+    const url = new URL(href);
+    if (url.protocol !== "file:" || (url.hostname !== "" && url.hostname.toLowerCase() !== "localhost")) return null;
+    if (url.hash || url.search) return null;
+    const path = decodeURIComponent(url.pathname).replace(/^\/(?=[A-Za-z]:\/)/, "").replace(/\//g, "\\");
+    if (!/^[A-Za-z]:\\/.test(path)) return null;
+    const rest = path.slice(2);
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f]/.test(path) || rest.includes(":") || rest.includes("\\\\")) return null;
+    if (rest.split("\\").some((part) => part === ".." || part === "." || part.includes("~"))) return null;
+    return path;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What the Mac's link policy does with a link that is neither a note link nor a web one: a `file:` link is revealed (never opened),
+ * anything else is refused with a warning naming its scheme.
+ */
+export type OutsideLink = { kind: "reveal"; path: string } | { kind: "refuse"; scheme: string };
+export function outsideLink(href: string): OutsideLink {
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1]?.toLowerCase() ?? "";
+  if (scheme === "file") {
+    const path = fileUrlPath(href);
+    if (path) return { kind: "reveal", path };
+  }
+  return { kind: "refuse", scheme };
+}
+export const refusedLinkMessage = (scheme: string): string => `Não abro links ${scheme || "sem esquema"}: por segurança.`;
+
 const CALLOUT_ICON: Record<string, string> = {
   note: "✎", info: "ℹ", todo: "☐", tip: "★", hint: "★", important: "★", success: "✓", check: "✓", done: "✓", question: "?", help: "?", faq: "?",
   warning: "⚠", caution: "⚠", attention: "⚠", failure: "✕", fail: "✕", missing: "✕", danger: "⚡", error: "⚡", bug: "✱", example: "☰", quote: "❝", cite: "❝",
