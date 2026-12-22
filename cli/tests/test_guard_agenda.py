@@ -13,7 +13,7 @@ ENV = {"WISP_BIN": "/venv/bin/wisp"}
 
 
 def _kind(command, tool="Bash"):
-    decision = hook_guard_agenda({"tool_name": tool, "tool_input": {"command": command}}, env=ENV, home=HOME)
+    decision = hook_guard_agenda({"tool_name": tool, "tool_input": {"command": command}}, env=ENV, home=HOME, system="Darwin")
     return decision["hookSpecificOutput"]["permissionDecision"] if decision else None
 
 
@@ -102,7 +102,14 @@ def test_only_the_shell_tool_is_judged():
     assert hook_guard_agenda({"tool_name": "Bash", "tool_input": "x"}) is None
 
 
+def test_off_the_mac_the_guard_stays_out_of_the_way():
+    payload = {"tool_name": "Bash", "tool_input": {"command": '"$WISP_BIN" agenda apagar-evento abc'}}
+    for system in ("Windows", "Linux"):
+        assert hook_guard_agenda(payload, env=ENV, home=HOME, system=system) is None
+
+
 def test_cli_prints_the_decision_and_exits_0(monkeypatch, capsys):
+    monkeypatch.setattr("wisp.guard_agenda.platform.system", lambda: "Darwin")
     payload = {"tool_name": "Bash", "tool_input": {"command": '"$WISP_BIN" agenda apagar-evento abc'}}
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
     assert main(["hook", "guard-agenda"]) == 0

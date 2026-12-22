@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 import re
 import shlex
 from collections.abc import Mapping
@@ -65,7 +66,13 @@ def _suspicious(command: str) -> bool:
     return any(UNSAFE_WORD.search(m.group("next")) for m in WISP_REFERENCE.finditer(command))
 
 
-def hook_guard_agenda(payload: dict, env: Mapping[str, str] | None = None, home: Path | None = None) -> dict | None:
+def hook_guard_agenda(
+    payload: dict, env: Mapping[str, str] | None = None, home: Path | None = None, system: str | None = None
+) -> dict | None:
+    # The agenda helper only runs on macOS (agenda.run_helper refuses elsewhere), so off the Mac no
+    # command can change Calendar or Reminders, and asking would only block unrelated commands.
+    if (system or platform.system()) != "Darwin":
+        return None
     tool_input = payload.get("tool_input")
     if payload.get("tool_name") != "Bash" or not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
         return None
