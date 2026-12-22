@@ -196,6 +196,14 @@ describe("Agenda: event detail and RSVP", () => {
     expect(within(panel).getByText(/responda pelo Google Agenda/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["microsoft", /responda pelo Outlook/],
+    ["icloud", /responda pelo Calendário do iCloud/],
+  ])("names the app of the event's own service (%s) when the account cannot answer", async (provider, text) => {
+    const { panel } = await open({ events: [event({ can_respond: false, provider })] });
+    expect(within(panel).getByText(text)).toBeInTheDocument();
+  });
+
   it("asks before deleting and warns when guests will be told", async () => {
     const { panel, seen } = await open();
     await userEvent.click(within(panel).getByRole("button", { name: "Apagar" }));
@@ -264,5 +272,56 @@ describe("Agenda: side panel", () => {
     expect(within(side).getByText("Nada para hoje")).toBeInTheDocument();
     await userEvent.click(within(side).getByRole("button", { name: "Desconectar eu@exemplo.com" }));
     await waitFor(() => expect(seen.some((c) => c.path === "/api/agenda/signout")).toBe(true));
+  });
+});
+
+describe("Agenda: reminders refused", () => {
+  it("gives each connected service its own remedy, not the Google one for all", async () => {
+    mount({
+      status: status({
+        accounts: [
+          { id: "a@outlook.com", email: "a@outlook.com", provider: "microsoft", state: "ok", message: null },
+          { id: "eu@icloud.com", email: "eu@icloud.com", provider: "icloud", state: "ok", message: null },
+        ],
+      }),
+      extra: (c) => (c.method === "GET" && c.path === "/api/agenda/reminders" ? { access: "denied", items: [] } : undefined),
+    });
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    await userEvent.click(screen.getByRole("button", { name: "Calendários, lembretes e fusos" }));
+    const side = screen.getByRole("complementary", { name: "Calendários, lembretes e fusos" });
+    expect(await within(side).findByText(/Tasks\.ReadWrite/)).toBeInTheDocument();
+    expect(within(side).getByText(/senha de app de novo/)).toBeInTheDocument();
+    expect(within(side).queryByText(/Google Tasks/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Agenda: iCloud and Microsoft accounts", () => {
+  const providers = (microsoftClient: boolean): Status["providers"] => [
+    { kind: "google", storage: true, has_client: true, connected: false, email: null, connecting: false, error: null },
+    { kind: "icloud", storage: true, connected: false, email: null, error: null },
+    { kind: "microsoft", storage: true, has_client: microsoftClient, connected: false, email: null, connecting: false, error: null },
+  ];
+
+  it("sends the Apple ID and the app password to the sidecar, never keeping them in the page", async () => {
+    const { seen } = mount({ status: status({ connected: false, email: null, providers: providers(false) }) });
+    await screen.findByLabelText("Apple ID");
+    await userEvent.type(screen.getByLabelText("Apple ID"), "eu@icloud.com");
+    await userEvent.type(screen.getByLabelText("Senha de app do iCloud"), "abcd-efgh-ijkl-mnop");
+    await userEvent.click(screen.getByRole("button", { name: "Conectar iCloud" }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "POST", path: "/api/agenda/icloud/connect", query: "", body: { apple_id: "eu@icloud.com", password: "abcd-efgh-ijkl-mnop" } }));
+    expect(screen.getByLabelText("Senha de app do iCloud")).toHaveValue("");
+  });
+
+  it("saves the Azure app id, then starts the Microsoft browser login", async () => {
+    const { seen } = mount({ status: status({ connected: false, email: null, providers: providers(false) }) });
+    await userEvent.type(await screen.findByLabelText("ID do aplicativo do Azure"), "11111111-2222-3333-4444-555555555555");
+    await userEvent.click(screen.getByRole("button", { name: "Salvar ID" }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "PUT", path: "/api/agenda/microsoft/client", query: "", body: { client_id: "11111111-2222-3333-4444-555555555555" } }));
+  });
+
+  it("connects Microsoft naming the provider", async () => {
+    const connecting = mount({ status: status({ connected: false, email: null, providers: providers(true) }) });
+    await userEvent.click(await screen.findByRole("button", { name: /^Conectar Microsoft 365/ }));
+    await waitFor(() => expect(connecting.seen).toContainEqual({ method: "POST", path: "/api/agenda/connect", query: "", body: { provider: "microsoft" } }));
   });
 });

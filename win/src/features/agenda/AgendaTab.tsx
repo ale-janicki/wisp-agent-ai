@@ -3,7 +3,7 @@ import { ChevronLeftIcon, ChevronRightIcon, MoreIcon, PlusIcon, SearchIcon, Side
 import { useFeatureEvents } from "../../shell/context";
 import { useRichApi } from "../home/richApi";
 import { agendaKey, isTyping, step, titleFor, weekStart } from "./calendar";
-import { ConnectGoogle } from "./ConnectGoogle";
+import { ConnectAccounts } from "./ConnectAccounts";
 import { DeleteDialog, ScopeDialog } from "./Dialogs";
 import { EventDetail } from "./EventDetail";
 import { MonthView } from "./MonthView";
@@ -111,7 +111,7 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
   if (!connected) {
     return (
       <div className={styles.tab}>
-        <ConnectGoogle status={status} reload={loadStatus} />
+        <ConnectAccounts status={status} reload={loadStatus} />
       </div>
     );
   }

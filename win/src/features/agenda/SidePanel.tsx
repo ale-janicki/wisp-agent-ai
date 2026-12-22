@@ -2,6 +2,8 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { CheckIcon, CloseIcon, LockIcon } from "../../shell/icons";
 import { useRichApi } from "../home/richApi";
 import { startOfDay } from "./calendar";
+import { ConnectAccounts } from "./ConnectAccounts";
+import { connectingProvider, reminderRemedies } from "./providers";
 import type { Agenda } from "./useAgenda";
 import type { Account, CalendarInfo, Reminder, Status } from "./types";
 import { searchZones, zoneLabel } from "./zones";
@@ -23,23 +25,25 @@ function dueText(r: Reminder, now: Date): { text: string; overdue: boolean } {
 export function SidePanel({ agenda, status, now, reloadStatus }: Props) {
   const api = useRichApi("agenda");
   const [query, setQuery] = useState("");
+  const [adding, setAdding] = useState(false);
   const { loadReminders } = agenda;
   useEffect(() => void loadReminders(), [loadReminders]);
 
   const byAccount = new Map<string, CalendarInfo[]>();
-  for (const c of agenda.calendars) byAccount.set(c.account, [...(byAccount.get(c.account) ?? []), c]);
+  for (const c of agenda.calendars) byAccount.set(`${c.provider}|${c.account}`, [...(byAccount.get(`${c.provider}|${c.account}`) ?? []), c]);
   const accounts: Account[] = status.accounts ?? (status.email ? [{ id: status.email, email: status.email, provider: "google", state: "ok", message: null }] : []);
   const zones = agenda.prefs.secondary_zones;
   const setZones = (next: string[]) => agenda.savePrefs({ secondary_zones: next });
-  const signOut = (account: Account) => void api.post("/signout", { account: account.email }).then(() => Promise.all([reloadStatus(), agenda.loadCalendars()]));
-  const connectAnother = () => void api.post("/connect").then(reloadStatus);
+  const signOut = (account: Account) => void api.post("/signout", { account: account.email, provider: account.provider }).then(() => Promise.all([reloadStatus(), agenda.loadCalendars()]));
+  // Google and Microsoft sign in again through the browser; iCloud needs its app password typed again.
+  const reconnect = (account: Account) => (account.provider === "icloud" ? setAdding(true) : void api.post("/connect", { provider: account.provider }).then(reloadStatus));
 
   return (
     <aside className={styles.side} aria-label="Calendários, lembretes e fusos">
       <section className={styles.sideSection}>
         <div className={styles.caption}>Calendários</div>
         {accounts.map((account) => {
-          const list = byAccount.get(account.email) ?? [];
+          const list = byAccount.get(`${account.provider}|${account.email}`) ?? [];
           const allOn = list.length > 0 && list.every((c) => c.visible);
           return (
             <div key={account.id} className={styles.accountBox}>
@@ -54,7 +58,7 @@ export function SidePanel({ agenda, status, now, reloadStatus }: Props) {
               {account.state === "reconnect" && (
                 <div className={styles.caption} role="status">
                   {account.message}{" "}
-                  <button type="button" className={styles.linkButton} onClick={connectAnother}>
+                  <button type="button" className={styles.linkButton} onClick={() => reconnect(account)}>
                     Reconectar
                   </button>
                 </div>
@@ -74,15 +78,16 @@ export function SidePanel({ agenda, status, now, reloadStatus }: Props) {
         {status.connecting ? (
           <div className={styles.caption} role="status">
             Termine o login no navegador.{" "}
-            <button type="button" className={styles.linkButton} onClick={() => void api.post("/cancel").then(reloadStatus)}>
+            <button type="button" className={styles.linkButton} onClick={() => void api.post("/cancel", { provider: connectingProvider(status) }).then(reloadStatus)}>
               Cancelar
             </button>
           </div>
         ) : (
-          <button type="button" className={styles.pill} onClick={connectAnother}>
-            Conectar outra conta
+          <button type="button" className={styles.pill} aria-expanded={adding} onClick={() => setAdding((open) => !open)}>
+            {adding ? "Fechar" : "Conectar outra conta"}
           </button>
         )}
+        {adding && <ConnectAccounts status={status} reload={reloadStatus} />}
       </section>
       <section className={styles.sideSection}>
         <div className={styles.caption}>Lembretes de hoje</div>
@@ -104,7 +109,16 @@ export function SidePanel({ agenda, status, now, reloadStatus }: Props) {
           </>
         ) : (
           <div className={styles.caption}>
-            {agenda.reminders.access === "denied" ? "Sem acesso às Tarefas do Google. Reconecte a conta e ligue a API Google Tasks no seu projeto." : "Não consegui ler os lembretes agora."}
+            {agenda.reminders.access === "denied" ? (
+              <>
+                Sem acesso aos lembretes.
+                {reminderRemedies(accounts).map((line) => (
+                  <div key={line}>{line}</div>
+                ))}
+              </>
+            ) : (
+              "Não consegui ler os lembretes agora."
+            )}
           </div>
         )}
       </section>

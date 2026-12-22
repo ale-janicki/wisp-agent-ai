@@ -56,6 +56,35 @@ def test_loopback_delivers_the_code_and_answers_the_browser():
     assert status == 200 and "Spotify conectado" in page and callback == ("code", "XYZ")
 
 
+def test_a_localhost_redirect_is_answered_on_both_loopback_addresses_at_the_same_port():
+    async def scenario():
+        loopback = oauth.Loopback(0, "/callback", "st", "Microsoft", "localhost")
+        port = await loopback.start()
+        ipv6 = loopback._also is not None
+        waiting = asyncio.create_task(loopback.result(5))
+        reached = [await hit(port, "/favicon.ico")]
+        if ipv6:
+            reached.append(await asyncio.to_thread(lambda: _get(f"http://[::1]:{port}/callback?code=XYZ&state=st")))
+        else:
+            await hit(port, "/callback?code=XYZ&state=st")
+        return ipv6, reached, await waiting
+
+    ipv6, reached, callback = asyncio.run(scenario())
+    assert reached[0][0] == 404 and callback == ("code", "XYZ")
+    assert not ipv6 or reached[1][0] == 200
+
+
+def test_the_plain_loopback_stays_on_ipv4_only():
+    async def scenario():
+        loopback = oauth.Loopback(0, "/callback", "st", "Google")
+        await loopback.start()
+        also = loopback._also
+        await loopback.close()
+        return also
+
+    assert asyncio.run(scenario()) is None
+
+
 def test_a_wrong_state_aborts_the_login():
     async def scenario():
         loopback = oauth.Loopback(0, "/callback", "st", "Google")

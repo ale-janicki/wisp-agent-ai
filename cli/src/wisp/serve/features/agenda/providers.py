@@ -1,6 +1,6 @@
 """The seam between the Agenda and where its events live.
 
-Every calendar service (Google today; iCloud over CalDAV and Microsoft 365 over Graph later) is one `EventSource`.
+Every calendar service (Google, iCloud over CalDAV, Microsoft 365 over Graph) is one `EventSource`.
 A source only talks in its own raw ids. `Hub` is the one that qualifies them, so the HTTP routes and the UI never
 know which service an event came from:
 
@@ -138,11 +138,19 @@ class Hub:
         return found
 
     def status(self) -> dict:
+        """One entry per provider (`providers`), one per signed-in account (`accounts`), and the flags the Agenda tab reads
+        merged across all of them: connected / connecting when any provider is, storage only when every one can keep its secrets."""
         per = [{"kind": s.kind, "label": s.label, **s.status()} for s in self.sources.values()]
-        first = per[0] if per else {}
         accounts = [a for s in self.sources.values() for a in s.accounts()]
-        return {**{k: v for k, v in first.items() if k not in ("kind", "label")}, "providers": per, "accounts": accounts,
-                "connected": any(p.get("connected") for p in per)}
+        withhold = [p for p in per if "storage" in p]
+        first_account = next((p.get("email") for p in per if p.get("connected") and p.get("email")), None)
+        return {"storage": bool(withhold) and all(p["storage"] for p in withhold),
+                "has_client": any(p.get("has_client") for p in per),
+                "connected": any(p.get("connected") for p in per),
+                "email": first_account,
+                "connecting": any(p.get("connecting") for p in per),
+                "error": next((p["error"] for p in per if p.get("error")), None),
+                "providers": per, "accounts": accounts}
 
     async def calendars(self) -> list[dict]:
         found: list[dict] = []
@@ -195,13 +203,23 @@ class Hub:
         return qualify_event(ref.kind, await self.source(ref.kind).respond(ref, choice))
 
     async def reminders(self) -> dict:
+        """Every provider's due reminders. A provider with no account says nothing; one that fails does not hide the others."""
         items: list[dict] = []
         states: list[str] = []
+        failure: SourceError | None = None
         for source in self.sources.values():
-            got = await source.reminders()
+            if not source.accounts():
+                continue
+            try:
+                got = await source.reminders()
+            except SourceError as error:
+                failure = failure or error
+                continue
             states.append(got.get("access", "granted"))
             items += [{**r, "id": SEPARATOR.join((source.kind, r["account"], r["id"]))} for r in got.get("items", [])]
-        access = "granted" if "granted" in states else (states[0] if states else "unavailable")
+        if failure is not None and "granted" not in states:
+            raise failure
+        access = "granted" if "granted" in states or not states else ("denied" if "denied" in states else states[0])
         return {"access": access, "items": items}
 
     async def complete_reminder(self, reminder_id: str) -> None:

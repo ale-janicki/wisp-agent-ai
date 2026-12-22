@@ -5,6 +5,7 @@ import { useRichApi } from "../home/richApi";
 import { isTyping, isWritable, whenLabel, type CalEvent } from "./calendar";
 import { ALARMS, FREQUENCIES, editBody, editRec, formFromDraft, formFromEvent, instants, isEmpty, setAllDay, setStart, type Form } from "./form";
 import { COMMON_ZONES, localZone, offsetLabel, zoneLabel } from "./zones";
+import { CALENDAR_APPS } from "./providers";
 import { appendingLink, fileName, markdown, wikilinks } from "./meetingNote";
 import type { Agenda, Detail } from "./useAgenda";
 import type { Choice, Frequency } from "./types";
@@ -149,7 +150,7 @@ export function EventDetail({ agenda, detail }: { agenda: Agenda; detail: Detail
           </div>
         </div>
       )}
-      {event && invitee && !event.can_respond && <div className={styles.caption}>Não consigo responder a este convite pelo Wisp com esta conta; responda pelo Google Agenda.</div>}
+      {event && invitee && !event.can_respond && <div className={styles.caption}>Não consigo responder a este convite pelo Wisp com esta conta; responda {CALENDAR_APPS[event.provider ?? "google"] ?? "no app do calendário"}.</div>}
       {rsvpError && (
         <div className={styles.error} role="alert">
           {rsvpError}
