@@ -221,8 +221,20 @@ def first_comment(text: str) -> str | None:
     return None
 
 
+def _has_shebang(path: Path) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(2) == b"#!"
+    except OSError:
+        return False
+
+
 def _executable(path: Path) -> bool:
-    return path.suffix.lower() in COMMAND_SUFFIXES if WINDOWS else os.access(path, os.X_OK)
+    """The Mac's exec bit has no Windows twin: a known suffix runs, and so does a script with no extension that starts with `#!`."""
+    if not WINDOWS:
+        return os.access(path, os.X_OK)
+    suffix = path.suffix.lower()
+    return suffix in COMMAND_SUFFIXES or (not suffix and _has_shebang(path))
 
 
 def commands() -> dict:

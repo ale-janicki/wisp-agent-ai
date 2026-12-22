@@ -85,7 +85,9 @@ export function AboutPane({ state }: { state: SettingsState }) {
           <span>GPL-3.0</span>
         </Row>
         <Divider />
-        <Row title="Avisos de terceiros" detail="Os componentes de terceiros e as licenças deles estão listados no README do projeto." />
+        <Row title="Avisos de terceiros" detail="Os componentes de terceiros e as licenças deles estão listados no README do projeto.">
+          <Button onClick={() => open(`${REPO_URL}/blob/main/README.md#third-party-software`)}>Abrir avisos</Button>
+        </Row>
       </Group>
     </>
   );

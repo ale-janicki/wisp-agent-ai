@@ -42,6 +42,7 @@ export function GeneralPane({ state, reload, openSetup, loginItem = tauriLoginIt
           ))}
         </details>
         <Divider />
+        <MeetingsMoveRow pending={state.pending_meetings ?? 0} reload={reload} />
         <ShimRow />
         <Divider />
         <Row title="Setup" detail="Abre de novo a tela que reconhece o PC e confere o motor, o cérebro e as ferramentas. Começar só refaz o que faltar ou o que você mudar.">
@@ -77,6 +78,32 @@ function LoginItemRow({ api }: { api: LoginItemApi }) {
       enabled={api.available}
       onChange={(next) => void set(next)}
     />
+  );
+}
+
+/** The Mac's "Mover reuniões": takes the recordings left in the old `~/Wisp/reunioes` to the current folder. It never overwrites, what fails stays where it was, and it refuses while a recording runs. */
+function MeetingsMoveRow({ pending, reload }: { pending: number; reload: () => Promise<void> }) {
+  const api = useSettingsApi();
+  const action = useAction();
+  const [message, setMessage] = useState<string | null>(null);
+  const move = async () => {
+    setMessage(null);
+    const answer = await action.run("meetings", () => api.post<{ ok: boolean; summary: string }>("/meetings/move"), "Não consegui rodar o wisp.");
+    if (answer?.ok) setMessage(answer.summary);
+    else if (answer) action.fail("meetings", `${answer.summary}. Dá para tentar de novo: o que já foi movido fica.`);
+    await reload();
+  };
+  if (pending === 0 && !message && !action.error) return null;
+  const moving = action.busy === "meetings";
+  const waiting = `${pending} ${pending === 1 ? "reunião ficou" : "reuniões ficaram"} em ~/Wisp/reunioes. Mover leva as gravações para a pasta nova.`;
+  return (
+    <div>
+      <Row title="Mover reuniões" detail={moving ? "Movendo…" : message ?? waiting}>
+        <Button disabled={pending === 0 || moving} onClick={() => void move()}>Mover reuniões</Button>
+      </Row>
+      {action.error && <InlineError text={action.error.text} />}
+      <Divider />
+    </div>
   );
 }
 

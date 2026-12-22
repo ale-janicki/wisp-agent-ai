@@ -21,6 +21,8 @@ export type SettingsState = {
   notices: Record<NoticeKey, boolean>;
   blocks: { routines: boolean; hooks: boolean; commands: boolean };
   setup_finished: boolean;
+  /** Items still in the old `~/Wisp/reunioes` that "Mover reuniões" would take to the current folder. */
+  pending_meetings?: number;
   /** The Mac's `theme` / `custom` keys of settings.json. */
   theme?: { theme: string; custom: { accent: string; background: string; surface: string } | null };
   /** A sentence about the settings file itself (it was corrupt and was set aside), shown at the foot of Ajustes. */

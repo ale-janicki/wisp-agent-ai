@@ -1,7 +1,9 @@
 import json
+import os
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
 from serve_tab_helpers import host_of
@@ -716,3 +718,54 @@ def test_a_session_that_asked_for_auto_marks_the_host_when_the_cli_answers_anoth
     other = SimpleNamespace(_session_mode="default", host=SimpleNamespace(auto_unavailable=True), _publish=lambda *a, **k: said.append(k))
     ClaudeSession._reported_mode(other, "default")
     assert other.host.auto_unavailable is True
+
+
+def _old_meeting(home, name="2026-01-01 daily", text="audio"):
+    folder = home / "Wisp" / "reunioes" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / "notas.md"
+    file.write_text(text)
+    old = time.time() - 3600
+    for path in (file, folder):
+        os.utime(path, (old, old))
+    return folder
+
+
+def test_state_counts_the_meetings_left_in_the_old_folder(client, env):
+    home, config, _ = env
+    (config / "wisp.json").write_text(json.dumps({"wisp_dir": str(home / "Novo")}))
+    assert get(client, "/state").json()["pending_meetings"] == 0
+    _old_meeting(home)
+    assert get(client, "/state").json()["pending_meetings"] == 1
+    (config / "wisp.json").write_text(json.dumps({"wisp_dir": str(home / "Wisp")}))
+    assert get(client, "/state").json()["pending_meetings"] == 0
+
+
+def test_meetings_move_runs_the_cli_step_and_answers_with_what_is_left(client, env):
+    home, config, use = env
+    (config / "wisp.json").write_text(json.dumps({"wisp_dir": str(home / "Novo")}))
+    _old_meeting(home)
+    use({(*WISP, "folder", "migrate", "--reunioes", "--json"): ok(out=report("folder-migrate", summary="1 itens movidos"))})
+    assert post(client, "/meetings/move").json() == {"ok": True, "summary": "1 itens movidos", "pending": 1}
+
+
+def test_meetings_move_failure_is_a_sentence_not_a_crash(client, env):
+    _, _, use = env
+    use({(*WISP, "folder", "migrate", "--reunioes", "--json"): ok(out=report("folder-migrate", status="failed", summary="há uma reunião sendo gravada; espere terminar e tente de novo"))})
+    answer = post(client, "/meetings/move").json()
+    assert answer["ok"] is False and answer["summary"].startswith("Há uma reunião sendo gravada")
+
+
+def test_meetings_move_for_real_moves_without_overwriting(client, env):
+    home, config, _ = env
+    (config / "wisp.json").write_text(json.dumps({"wisp_dir": str(home / "Novo")}))
+    _old_meeting(home, "um", "velho")
+    _old_meeting(home, "dois", "fica")
+    taken = home / "Novo" / "reunioes" / "dois"
+    taken.mkdir(parents=True)
+    (taken / "notas.md").write_text("do destino")
+    answer = post(client, "/meetings/move").json()
+    assert answer["ok"] is True, answer
+    assert (home / "Novo" / "reunioes" / "um" / "notas.md").read_text() == "velho"
+    assert (taken / "notas.md").read_text() == "do destino"
+    assert (home / "Wisp" / "reunioes" / "dois" / "notas.md").read_text() == "fica"

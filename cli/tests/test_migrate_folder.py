@@ -1,6 +1,7 @@
 import errno
 import json
 import os
+import sys
 import time
 
 import pytest
@@ -149,9 +150,34 @@ def test_a_source_that_cannot_be_removed_is_reported_not_hidden(fake_home, monke
 def test_a_move_never_renames_onto_a_path_that_may_exist(fake_home, monkeypatch):
     _put(_app_anexos(fake_home) / "dia/a.txt", "a")
     _put(_app_anexos(fake_home) / "b.txt", "b")
-    monkeypatch.setattr(os, "rename", lambda *a, **k: (_ for _ in ()).throw(AssertionError("os.rename")))
+    real = os.rename
+
+    def rename(src, dst, *a, **k):
+        # Windows never renames over something that exists, so its directory branch may use a bare rename.
+        if sys.platform == "win32" and os.path.isdir(src):
+            return real(src, dst, *a, **k)
+        raise AssertionError("os.rename")
+
+    monkeypatch.setattr(os, "rename", rename)
     report = migrate_folder(_paths(fake_home), WispConfig())
     assert report.data["moved"] == "2"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the bare directory rename is the Windows branch")
+def test_windows_moves_a_directory_and_never_onto_an_existing_one(fake_home):
+    _put(_app_anexos(fake_home) / "livre/a.txt", "a")
+    _put(_app_anexos(fake_home) / "vazio/b.txt", "b")
+    _put(_app_anexos(fake_home) / "cheio/c.txt", "velho")
+    (fake_home / "Wisp/anexos/vazio").mkdir(parents=True)
+    _put(fake_home / "Wisp/anexos/cheio/c.txt", "novo")
+    report = migrate_folder(_paths(fake_home), WispConfig())
+    assert report.data["moved"] == "1" and report.data["conflicts"] == "2"
+    assert (fake_home / "Wisp/anexos/livre/a.txt").read_text() == "a"
+    assert not (_app_anexos(fake_home) / "livre").exists()
+    assert (_app_anexos(fake_home) / "vazio/b.txt").read_text() == "b"
+    assert list((fake_home / "Wisp/anexos/vazio").iterdir()) == []
+    assert (_app_anexos(fake_home) / "cheio/c.txt").read_text() == "velho"
+    assert (fake_home / "Wisp/anexos/cheio/c.txt").read_text() == "novo"
 
 
 def test_each_item_is_logged_as_it_moves(fake_home, monkeypatch):

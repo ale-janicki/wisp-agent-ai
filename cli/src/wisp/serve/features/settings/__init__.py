@@ -14,6 +14,7 @@ from starlette.routing import Route
 
 from wisp import __version__, aprendizados
 from wisp.engines import read_active
+from wisp.migrate_folder import meetings_pending
 from wisp.paths import WispPaths, full_path_hint, is_full_path
 
 from . import automations, store, updates, wisp_cli
@@ -74,6 +75,14 @@ def lessons_payload(brain: str | None) -> dict:
             "pending": parse(aprendizados.read_lines(aprendizados.pending_path(root)))}
 
 
+def pending_meetings(cfg) -> int:
+    """How many items of the old `~/Wisp/reunioes` still wait for "Mover reuniões" (0 when that folder is the current one)."""
+    try:
+        return meetings_pending(WispPaths.current(), cfg)
+    except OSError:
+        return 0
+
+
 def state_payload() -> dict:
     cfg = store.config()
     profile = store.read_profile() or {}
@@ -92,6 +101,7 @@ def state_payload() -> dict:
         "permission": store.permission(),
         "paths": {"wisp_dir": cfg.wisp_dir, "has_wisp_dir": isinstance(raw.get("wisp_dir"), str),
                   "brain": brain, "brain_default": default_brain, "brain_missing": missing, "brain_learn": cfg.brain_learn},
+        "pending_meetings": pending_meetings(cfg),
         "profile": {"name": persona.get("name") or "Wisp", "user": persona.get("user") or "", "avatar": persona.get("avatar")},
         "notices": store.notices(),
         "blocks": {name: bool(store.blocks().get(name)) for name in ("routines", "hooks", "commands")},
@@ -231,6 +241,16 @@ async def post_path(request: Request) -> Response:
     if key == "brain" and report["status"] != "failed":
         report = await off_loop(follow_brain_in_profile, report)
     return JSONResponse(report)
+
+
+def move_meetings() -> dict:
+    """`wisp folder migrate --reunioes`: it never overwrites, leaves what failed where it was and refuses while a recording is running."""
+    report = run_report(["folder", "migrate", "--reunioes", "--json"], step="folder-migrate", timeout=1800)
+    return {"ok": report["status"] != "failed", "summary": first_upper(report["summary"]), "pending": pending_meetings(store.config())}
+
+
+async def post_meetings_move(request: Request) -> Response:
+    return JSONResponse(await off_loop(move_meetings))
 
 
 def follow_brain_in_profile(report: dict) -> dict:
@@ -499,6 +519,7 @@ routes = [
     Route("/engine", post_engine, methods=["POST"]),
     Route("/path", post_path, methods=["POST"]),
     Route("/folder", get_folder, methods=["GET"]),
+    Route("/meetings/move", post_meetings_move, methods=["POST"]),
     Route("/topic-order", get_topic_order, methods=["GET"]),
     Route("/theme", get_theme, methods=["GET"]),
     Route("/theme", post_theme, methods=["POST"]),

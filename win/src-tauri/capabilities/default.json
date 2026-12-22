@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Event listening for the single Wisp window and the folder picker; the app commands are its own.",
+  "description": "Event listening for the single Wisp window, the folder picker and the system toasts; the app commands are its own.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", "notification:allow-is-permission-granted", "notification:allow-request-permission", "notification:allow-notify"]
 }

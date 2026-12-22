@@ -17,6 +17,7 @@ import {
   type NoticeTarget,
   type Tone,
 } from "../notices";
+import { showToast } from "./systemToast";
 
 type State = { queue: NoticeQueue; unseen: Tone | null; arrivals: number };
 
@@ -51,11 +52,15 @@ export function useNoticeCenter({ noticeSettings, visible }: Options) {
       const settings = (await options.current.noticeSettings()) ?? allOn;
       settingsRef.current = settings;
       let queued = false;
+      let arrived = false;
       apply((s) => {
         const { queue, outcome } = offer(s.queue, notice, settings, options.current.visible(), Date.now());
         queued = outcome !== "suppressed";
+        arrived = outcome === "shown" || outcome === "queued";
         return queued ? { ...s, queue, unseen: louder(s.unseen, notice.tone) } : s;
       });
+      // The Ajustes > Avisos switches and Não perturbe already decided in `offer`; a repeat of a card on screen is not a new toast.
+      if (arrived) void showToast(notice);
       return queued;
     },
     [apply],
