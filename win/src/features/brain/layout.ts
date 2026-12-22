@@ -9,6 +9,10 @@ const LINK_DISTANCE = 44;
 const REPULSION = 900;
 const CELL = 90;
 const DECAY = 0.6;
+/** A node never moves more than this in one step: a hub pulled by hundreds of links at once would otherwise fly off and turn NaN. */
+const MAX_SPEED = 60;
+/** Repulsion is computed as if two nodes were never closer than this, so two nodes almost on top of each other do not fire apart. */
+const MIN_D2 = 4;
 
 export function initLayout(ids: string[], degrees: Record<string, number>, seeds: Record<string, { x: number; y: number }> = {}): LNode[] {
   return ids.map((id, i) => {
@@ -52,7 +56,7 @@ export function step(nodes: LNode[], edges: [number, number][], alpha: number, f
             vy = 0.01;
             d2 = vx * vx + vy * vy;
           }
-          const force = (repulsion * alpha) / d2;
+          const force = (repulsion * alpha) / Math.max(d2, MIN_D2);
           const d = Math.sqrt(d2);
           a.vx += (vx / d) * force;
           a.vy += (vy / d) * force;
@@ -68,10 +72,14 @@ export function step(nodes: LNode[], edges: [number, number][], alpha: number, f
     const d = Math.hypot(vx, vy) || 0.01;
     const strength = 1 / Math.max(1, Math.min(a.degree, b.degree));
     const pull = ((d - distance) / d) * strength * 0.3 * forces.link * alpha;
-    a.vx += vx * pull;
-    a.vy += vy * pull;
-    b.vx -= vx * pull;
-    b.vy -= vy * pull;
+    // As in d3's link force: the pull is shared by degree, so a hub barely moves and its leaves do the travelling.
+    const da = Math.max(1, a.degree);
+    const db = Math.max(1, b.degree);
+    const bias = da / (da + db);
+    a.vx += vx * pull * (1 - bias);
+    a.vy += vy * pull * (1 - bias);
+    b.vx -= vx * pull * bias;
+    b.vy -= vy * pull * bias;
   }
   for (const n of nodes) {
     if (n.fixed) {
@@ -80,6 +88,11 @@ export function step(nodes: LNode[], edges: [number, number][], alpha: number, f
     }
     n.vx -= n.x * gravity * alpha;
     n.vy -= n.y * gravity * alpha;
+    const speed = Math.hypot(n.vx, n.vy);
+    if (speed > MAX_SPEED) {
+      n.vx *= MAX_SPEED / speed;
+      n.vy *= MAX_SPEED / speed;
+    }
     n.x += n.vx;
     n.y += n.vy;
     n.vx *= DECAY;
