@@ -30,6 +30,8 @@ export type Engine = {
   selection?(): string;
   /** How many rows of history the terminal keeps. */
   setScrollback?(rows: number): void;
+  /** The shell's folder, which a relative path in the output is resolved against when it is clicked. */
+  setDirectory?(path: string): void;
   find?: {
     next(query: string): boolean;
     previous(query: string): boolean;
@@ -92,6 +94,11 @@ export class TerminalSession {
   onHistoryFile: ((path: string) => void) | null = null;
   /** The shell process ended on its own (`exit`, a crash): the workspace closes the pane. */
   onExit: (() => void) | null = null;
+  /** The pane shows this text for a moment (a link that did not open). */
+  onNotice: ((text: string) => void) | null = null;
+  notify(text: string): void {
+    this.onNotice?.(text);
+  }
 
   private readonly opts: SessionOptions;
   private readonly allowlist: ReadonlySet<string>;
@@ -120,6 +127,9 @@ export class TerminalSession {
   private queued: string[] = [];
   private startupStalled = false;
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The buffer row the current prompt began on, and what the shell drew there once the prompt ended. */
+  private promptRow: number | null = null;
+  private promptLines: StyledLine[] = [];
 
   constructor(options: SessionOptions) {
     this.opts = options;
@@ -130,6 +140,7 @@ export class TerminalSession {
     this.allowlist = options.allowlist ?? DEFAULT_ALLOWLIST;
     this.now = options.now ?? Date.now;
     this.engine = options.createEngine(this.size);
+    this.engine.setDirectory?.(this.directory);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -170,6 +181,7 @@ export class TerminalSession {
     this.unhook();
     this.engine.dispose();
     this.engine = this.opts.createEngine(this.size);
+    this.engine.setDirectory?.(this.directory);
     this.blocks.replace([]);
     this.selectedBlockId = null;
     this.picked.clear();
@@ -231,6 +243,8 @@ export class TerminalSession {
     this.queued = [];
     this.startupStalled = false;
     this.awaitingExit = null;
+    this.promptRow = null;
+    this.promptLines = [];
     this.stopStartupTimer();
     this.refreshMode();
     const term = this.engine.term;
@@ -415,14 +429,18 @@ export class TerminalSession {
         this.sawPrompt = true;
         if (runningBefore !== null) this.finishOutput(runningBefore);
         this.leaveGrid();
+        this.promptLines = [];
+        this.promptRow = this.cursorRow();
         break;
       case "promptEnd":
         this.atPrompt = this.blocks.running === undefined;
+        this.readPrompt();
         break;
       case "commandStart": {
         this.atPrompt = false;
         const running = this.blocks.running;
         if (running) {
+          this.blocks.setPrompt(running.id, this.promptLines);
           this.runningCommand = running.command;
           this.refreshMode();
         }
@@ -441,6 +459,19 @@ export class TerminalSession {
       default:
         break;
     }
+  }
+
+  private cursorRow(): number {
+    const buffer = this.engine.term.buffer.normal;
+    return buffer.baseY + buffer.cursorY;
+  }
+
+  /** The prompt the shell just drew: the rows from where it began to the cursor, which the end mark sits right after. */
+  private readPrompt(): void {
+    if (this.promptRow === null) return;
+    const lines = captureLines(this.engine.term.buffer.normal, this.promptRow, this.cursorRow() + 1);
+    while (lines.length > 0 && lines[lines.length - 1]!.text === "") lines.pop();
+    this.promptLines = lines;
   }
 
   /** The whole screen buffer as lines, from its first row. Beyond MAX_OUTPUT_LINES the oldest are dropped and counted. */
@@ -494,6 +525,7 @@ export class TerminalSession {
     const path = this.blocks.directory;
     if (!path || path === this.directory) return;
     this.directory = path;
+    this.engine.setDirectory?.(path);
     this.onDirectory?.(path);
   }
 
@@ -625,6 +657,7 @@ export class TerminalSession {
     const path = directoryFromReport(report);
     if (path && path !== this.directory) {
       this.directory = path;
+      this.engine.setDirectory?.(path);
       this.onDirectory?.(path);
       this.changed();
     }

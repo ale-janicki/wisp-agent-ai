@@ -12,6 +12,8 @@ export type TerminalBlock = {
   finishedAt: number | null;
   status: BlockStatus;
   output: StyledLine[] | null;
+  /** The prompt line(s) the shell drew before the command, as the Mac app keeps them; empty when none was read. */
+  prompt: StyledLine[];
   /** Lines the 100 000 cap cut off the top of the output. */
   dropped: number;
   interrupted: boolean;
@@ -91,6 +93,7 @@ export class BlockTracker {
           finishedAt: null,
           status: { kind: "running" },
           output: null,
+          prompt: [],
           dropped: 0,
           interrupted: false,
           rev: 0,
@@ -131,6 +134,14 @@ export class BlockTracker {
       block.dropped = dropped;
       block.rev += 1;
       this.enforceBudget(id);
+    }
+  }
+
+  setPrompt(id: number, prompt: StyledLine[]): void {
+    const block = this.blocks.find((b) => b.id === id);
+    if (block) {
+      block.prompt = prompt;
+      block.rev += 1;
     }
   }
 

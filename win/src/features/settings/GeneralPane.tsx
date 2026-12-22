@@ -3,7 +3,7 @@ import { Button, Detail, Divider, Group, InlineError, Row, TextInput, ToggleRow,
 import { useAction, useLoad, useSettingsApi } from "./hooks";
 import { revealPath } from "../../shell/bridge";
 import { useRichApi } from "../home/richApi";
-import { setTerminalHooks, terminalHooksOn } from "./terminalHooks";
+import { setTerminalHooks, setTerminalInteractiveCommands, terminalHooksOn, terminalInteractiveCommands } from "./terminalHooks";
 import { pickFolder } from "./pickFolder";
 import { loginSentence, tauriLoginItem, type LoginItemApi } from "./loginItem";
 import type { Lesson, LoginStatus, Report, SettingsState } from "./types";
@@ -33,6 +33,8 @@ export function GeneralPane({ state, reload, openSetup, loginItem = tauriLoginIt
         <ClipboardRow />
         <Divider />
         <TerminalBlocksRow />
+        <Divider />
+        <TerminalInteractiveRow />
         <Divider />
         <PathRow title="Pasta do Wisp" keyName="wisp_dir" value={state.paths.wisp_dir} isDefault={!state.paths.has_wisp_dir && state.paths.wisp_dir === "~/Wisp"} reload={reload} reveal={reveal} />
         <details>
@@ -174,6 +176,20 @@ function TerminalBlocksRow() {
         setOn(next);
       }}
     />
+  );
+}
+
+function TerminalInteractiveRow() {
+  const [text, setText] = useState(() => terminalInteractiveCommands().join(", "));
+  const save = () => {
+    const names = [...new Set(text.split(/[\s,]+/).filter(Boolean))];
+    setTerminalInteractiveCommands(names);
+    setText(names.join(", "));
+  };
+  return (
+    <Row title="Programas em tela cheia" detail="Comandos que o terminal mostra na tela inteira, além dos de sempre (vim, ssh, htop…). Separe por vírgula. Vale para as próximas sessões.">
+      <TextInput aria-label="Programas em tela cheia" value={text} placeholder="meuapp, outro" onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === "Enter" && save()} />
+    </Row>
   );
 }
 

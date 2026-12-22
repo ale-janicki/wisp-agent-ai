@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createFeatureApi } from "../../api/feature";
+import { openTarget } from "../../shell/bridge";
+import { ShellContext } from "../../shell/context";
+import { openLocalLink, type PathDeps } from "./openPath";
 import { PaneArea } from "./PaneArea";
 import { blockText } from "./BlockRow";
 import { isTabShortcut, shortcutFor, type Shortcut } from "./shortcuts";
@@ -60,9 +64,40 @@ function jumpBlock(store: TerminalStore, offset: 1 | -1, extend: boolean): boole
   return true;
 }
 
+const BRAIN_OPEN_KEY = "wisp.brain.open";
+
+/** A clicked path opens through the app: a note of the vault in the Brain tab, anything else in the system's app. Needs the panel around it. */
+function usePathLinks(store: TerminalStore): void {
+  const shell = useContext(ShellContext);
+  useEffect(() => {
+    if (!shell) return;
+    const brain = createFeatureApi(shell.info, "brain", shell.fetchImpl);
+    const settings = createFeatureApi(shell.info, "settings", shell.fetchImpl);
+    store.links.open = (link, directory, notify) => {
+      const deps: PathDeps = {
+        brainRoot: async () => (await settings.get<{ paths: { brain: string | null } }>("/state")).paths.brain,
+        noteExists: async (relative) => {
+          await brain.get("/note", { path: relative });
+          return true;
+        },
+        openNote: (relative, line) => {
+          localStorage.setItem(BRAIN_OPEN_KEY, JSON.stringify(line === null ? { path: relative } : { path: relative, line }));
+          shell.navigate("brain");
+        },
+        openFile: openTarget,
+      };
+      void openLocalLink(link, directory, deps).then((problem) => problem && notify(problem));
+    };
+    return () => {
+      store.links.open = null;
+    };
+  }, [shell, store]);
+}
+
 export function TerminalView({ store }: { store: TerminalStore }) {
   const { workspace } = store;
   useWorkspace(workspace);
+  usePathLinks(store);
   const [collapsed, setCollapsed] = useState(preferences.tabsCollapsed());
   const [finding, setFinding] = useState<string | null>(null);
   const [, redraw] = useState(0);
@@ -77,7 +112,8 @@ export function TerminalView({ store }: { store: TerminalStore }) {
   const toggleFind = useCallback(() => setFinding((was) => (was === null ? (workspace.selectedId ?? null) : null)), [workspace]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const shortcut = shortcutFor(event.nativeEvent, { fullScreen: workspace.selected !== undefined && (workspace.selected.mode.kind === "grid" || workspace.selected.isCommandRunning) });
+    const grid = workspace.selected?.mode.kind === "grid";
+    const shortcut = shortcutFor(event.nativeEvent, { fullScreen: workspace.selected !== undefined && (grid || workspace.selected.isCommandRunning), grid });
     if (!shortcut) return;
     if (runShortcut(store, shortcut, { toggleTabs, toggleFind })) {
       event.preventDefault();

@@ -12,9 +12,11 @@ type Props = {
   marks: ReadonlyMap<number, BlockMarks>;
   /** Where the current match is, so the list can bring it into view. */
   reveal: { blockId: number; field: "command" | "output"; line: number; key: number } | null;
+  /** Where the typing goes back to once the list lets go of the keyboard. */
+  onFocusEditor?: () => void;
 };
 
-export function BlockList({ session, onNotice, marks, reveal }: Props) {
+export function BlockList({ session, onNotice, marks, reveal, onFocusEditor }: Props) {
   const version = useSession(session);
   const scroller = useRef<HTMLDivElement>(null);
   const follows = useRef(true);
@@ -68,7 +70,15 @@ export function BlockList({ session, onNotice, marks, reveal }: Props) {
   const { blocks, live } = session;
   const selectedIds = session.selectedIds;
   return (
-    <div className={styles.blocks} ref={scroller} onScroll={onScroll} data-testid="blocks" onMouseDown={(event) => {
+    <div className={styles.blocks} ref={scroller} onScroll={onScroll} data-testid="blocks" tabIndex={-1} style={{ outline: "none" }}
+      onKeyDown={(event) => {
+        // As on the Mac: Escape in the list drops the block selection and hands the keyboard back to the editor.
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        session.selectBlock(null);
+        onFocusEditor?.();
+      }}
+      onMouseDown={(event) => {
       // A click on the empty part of the list drops the block selection.
       if (event.target === event.currentTarget) session.selectBlock(null);
     }}>

@@ -4,7 +4,7 @@ import { blockDuration, copyText, type CopyKind, type TerminalBlock } from "./bl
 import { plainText } from "./capture";
 import type { BlockMarks, Mark } from "./blockSearch";
 import type { StyledLine } from "./styled";
-import { StyledLines } from "./StyledLines";
+import { cssFor, StyledLines } from "./StyledLines";
 import styles from "./Pane.module.css";
 
 export type BlockActions = {
@@ -109,6 +109,18 @@ export const BlockRow = memo(function BlockRow({ block, selected, live, actions,
         if (multi) event.preventDefault();
         actions.select(block.id, event.shiftKey ? "range" : event.ctrlKey ? "toggle" : "replace");
       }}>
+      {block.prompt.length > 0 && (
+        // The prompt the shell drew before the command, dimmed above it as on the Mac.
+        <div data-prompt style={{ opacity: 0.75, margin: "0 0 2px 22px", fontFamily: "var(--font-mono)", fontSize: 11, lineHeight: 1.4, userSelect: "text" }}>
+          {block.prompt.map((line, i) => (
+            <div key={i} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", minHeight: "1.4em" }}>
+              {line.runs.length === 0 ? line.text : line.runs.map((run, r) => (
+                <span key={r} style={cssFor(run.style)}>{line.text.slice(run.start, run.end)}</span>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
       <header className={styles.blockHead}>
         <span className={`${styles.glyph} ${g.className}`} title={g.label} aria-label={g.label}>
           {g.icon}

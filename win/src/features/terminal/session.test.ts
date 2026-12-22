@@ -432,6 +432,39 @@ describe("TerminalSession (long output)", () => {
   });
 });
 
+describe("TerminalSession (the prompt of a block)", () => {
+  it("keeps the prompt line the shell drew before each command", async () => {
+    const { backend, session } = await started();
+    backend.output(prompt(backend));
+    backend.output(runs(backend, "dir", "a\r\n") + backend.mark("D;0") + prompt(backend, "file:///C:/work/sub"));
+    backend.output(runs(backend, "ls", "b\r\n"));
+    await session.whenIdle();
+    const [first, second] = session.blocks.blocks;
+    expect(first!.prompt.map((l) => l.text)).toEqual(["PS C:\\work>"]);
+    expect(second!.prompt.map((l) => l.text)).toEqual(["PS C:\\work>"]);
+  });
+
+  it("a prompt of two lines is kept as two", async () => {
+    const { backend, session } = await started();
+    backend.output(backend.mark("A") + "C:\\work main\r\n$ " + backend.mark("B"));
+    backend.output(runs(backend, "dir", ""));
+    await session.whenIdle();
+    expect(session.blocks.blocks[0]!.prompt.map((l) => l.text)).toEqual(["C:\\work main", "$"]);
+  });
+});
+
+describe("TerminalSession (the folder of the engine)", () => {
+  it("tells the engine where the shell is, so a relative path in the output can be resolved", async () => {
+    const seen: string[] = [];
+    const session = new TerminalSession({
+      shell: "pwsh", directory: "C:\\work", home: "C:\\Users\\dev", backend: new ScriptedBackend(), history: new CommandHistory(),
+      createEngine: (size) => ({ ...engine({ cols: size.cols, rows: 8 }), setDirectory: (path: string) => void seen.push(path) }),
+    });
+    session.setDirectoryFromReport("file:///C:/work/sub");
+    expect(seen).toEqual(["C:\\work", "C:\\work\\sub"]);
+  });
+});
+
 describe("TerminalSession (history size)", () => {
   const withEngine = async (integrationEnabled: boolean) => {
     const set: number[] = [];
