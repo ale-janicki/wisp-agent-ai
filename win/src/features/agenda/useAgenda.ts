@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFeatureEvents } from "../../shell/context";
 import { useOpenExternal, copyText } from "../home/external";
 import type { useRichApi } from "../home/richApi";
-import { DEFAULT_COLOR, addDays, isWritable, matches, parseEvent, rangeFor, startOfDay, weekStart, SCHEDULE_DAYS, type CalEvent } from "./calendar";
+import { DEFAULT_COLOR, addDays, monthWindow, isWritable, matches, parseEvent, rangeFor, startOfDay, weekStart, SCHEDULE_DAYS, type CalEvent } from "./calendar";
 import { availabilityText, busyIntervals, freeSlots, merged, type Interval } from "./availability";
 import { createBody, editBody, isEmpty, type Draft, type Form } from "./form";
 import { UndoStack } from "./undo";
@@ -69,7 +69,15 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   const [prefs, setPrefs] = useState<Prefs>(() => ({ ...DEFAULT_PREFS, mode: savedMode() }));
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   // In week mode the anchor is the first visible day (the grid scrolls through days); it starts on the week's first day.
-  const [anchor, setAnchor] = useState(() => (savedMode() === "week" ? weekStart(now()) : startOfDay(now())));
+  const [anchor, setAnchorRaw] = useState(() => (savedMode() === "week" ? weekStart(now()) : startOfDay(now())));
+  // Month mode scrolls through weeks: the first week in view once the scroll settled (null: the week of the anchor), and a counter that sends the view back to the anchor.
+  const [monthTop, setMonthTop] = useState<Date | null>(null);
+  const [jump, setJump] = useState(0);
+  /** Navigation (arrows, Hoje, a typed date): the view goes to the new anchor, so what the scroll last reported no longer holds. */
+  const setAnchor = useCallback((next: Date | ((d: Date) => Date)) => {
+    setMonthTop(null);
+    setAnchorRaw(next);
+  }, []);
   const [events, setEvents] = useState<CalEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -179,8 +187,9 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   const range = useMemo(() => {
     if (mode === "schedule") return { start: addDays(startOfDay(anchor), -scheduleBefore), end: addDays(startOfDay(anchor), scheduleAfter) };
     if (mode === "week") return { start: startOfDay(anchor), end: addDays(startOfDay(anchor), 7) };
+    if (mode === "month") return monthWindow(monthTop ?? weekStart(anchor));
     return rangeFor(mode, anchor);
-  }, [mode, anchor, scheduleBefore, scheduleAfter]);
+  }, [mode, anchor, monthTop, scheduleBefore, scheduleAfter]);
   const rangeKey = `${range.start.getTime()}-${range.end.getTime()}`;
 
   useEffect(() => {
@@ -251,16 +260,23 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   useEffect(() => {
     if (lastMode.current === mode) return;
     lastMode.current = mode;
+    setMonthTop(null);
     if (mode === "week") setAnchor((d) => weekStart(d));
-  }, [mode]);
+  }, [mode, setAnchor]);
+  /** The month list scrolled and settled on `top`: load around it, and let the title follow `month`. */
+  const scrolledMonth = useCallback((top: Date, month: Date) => {
+    setMonthTop((t) => (t && t.getTime() === top.getTime() ? t : top));
+    setAnchorRaw((d) => (d.getTime() === month.getTime() ? d : month));
+  }, []);
   const focus = useCallback(
     (day: Date, nextMode: ViewMode = mode) => {
       setAnchor(nextMode === "week" ? weekStart(day) : startOfDay(day));
+      setJump((n) => n + 1);
       setScheduleBefore(0);
       setScheduleAfter(SCHEDULE_DAYS);
       if (nextMode !== mode) switchMode(nextMode, false);
     },
-    [mode, switchMode],
+    [mode, setAnchor, switchMode],
   );
   const goToday = useCallback(() => focus(now()), [focus, now]);
 
@@ -645,7 +661,7 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
 
   return {
     prefs, savePrefs, calendars, writableCalendars, colorOf, calendarOf, setCalendarVisible, defaultCalendar, loadCalendars,
-    mode, setMode, anchor, setAnchor, focus, goToday, range, events, loading, problem, setProblem,
+    mode, setMode, anchor, setAnchor, jump, scrolledMonth, focus, goToday, range, events, loading, problem, setProblem,
     detail, setDetail, select, closeDetail, reveal, revealById, toast, say, reload, tick,
     newDraft, newAllDayDraft, commitDraft, commitQuick, quickOpen, setQuickOpen,
     edit, saveForm, moveEvent, moveAllDay, resizeEvent, deleteEvent, requestDelete, confirmDelete, deleteSelected,

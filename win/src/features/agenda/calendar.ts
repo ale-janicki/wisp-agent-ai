@@ -101,6 +101,27 @@ export function monthWeeks(anchor: Date): Date[][] {
   return weeks;
 }
 
+const WEEK_MS = 7 * DAY_MS;
+/** A Sunday: the month list numbers its week rows from it, so a row is a fixed place in a long list painted only around the viewport. */
+export const EPOCH = new Date(2000, 0, 2);
+export const TOTAL_WEEKS = 5400;
+/** The month list loads in blocks of this many weeks, from BEFORE_WEEKS ahead of the block to AFTER_WEEKS past its start. */
+export const BLOCK_WEEKS = 4;
+export const BEFORE_WEEKS = 4;
+export const AFTER_WEEKS = 18;
+
+export const clampWeek = (index: number) => Math.min(TOTAL_WEEKS - 1, Math.max(0, index));
+/** The row of the week holding `d`; dates outside the list land on its first or last row. */
+export const weekIndex = (d: Date) => clampWeek(Math.round((weekStart(d).getTime() - EPOCH.getTime()) / WEEK_MS));
+export const weekDate = (index: number) => addDays(EPOCH, index * 7);
+export const blockOf = (index: number) => Math.floor(index / BLOCK_WEEKS);
+
+/** The span of days to load while the top row is `top`: moves in blocks of four weeks, so scrolling asks the sidecar once per block, not per row. */
+export function monthWindow(top: Date): { start: Date; end: Date } {
+  const block = blockOf(weekIndex(top)) * BLOCK_WEEKS;
+  return { start: weekDate(block - BEFORE_WEEKS), end: weekDate(block + AFTER_WEEKS) };
+}
+
 /** How far the list mode reads ahead of its first day before the user scrolls for more. */
 export const SCHEDULE_DAYS = 45;
 

@@ -393,15 +393,27 @@
   text-transform: capitalize;
 }
 .monthBody {
-  display: grid;
   flex: 1;
   min-height: 0;
 }
+.monthScroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.monthSpace {
+  position: relative;
+}
 .monthWeek {
+  position: absolute;
+  left: 0;
+  right: 0;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   min-height: 0;
   border-bottom: 1px solid var(--stroke);
+  box-sizing: border-box;
 }
 .monthDay {
   display: flex;
@@ -411,9 +423,6 @@
   padding: 2px;
   border-left: 1px solid var(--stroke);
   overflow: hidden;
-}
-.outside {
-  opacity: 0.45;
 }
 .monthNumber {
   align-self: flex-start;

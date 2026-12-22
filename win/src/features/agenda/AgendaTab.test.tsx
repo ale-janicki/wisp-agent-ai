@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { failure, mountInShell, recordingFetch, type Seen } from "../home/testShell";
 import { AgendaTab } from "./AgendaTab";
+import { TOTAL_WEEKS, monthWindow, weekIndex } from "./calendar";
 import type { ApiEvent, Quick, Status } from "./types";
 
 const NOW = new Date(2026, 11, 3, 10, 0);
@@ -36,7 +37,7 @@ const CALENDARS = [
   { id: "google|eu@exemplo.com|feriados", title: "Feriados", account: "eu@exemplo.com", provider: "google", color: "#0b8043", writable: false, primary: false, visible: true },
 ];
 
-type Setup = { status?: Status; events?: ApiEvent[]; extra?: (c: Seen) => unknown };
+type Setup = { now?: Date; status?: Status; events?: ApiEvent[]; extra?: (c: Seen) => unknown };
 
 function mount(setup: Setup = {}) {
   const state = { status: setup.status ?? status(), events: setup.events ?? [event()] };
@@ -53,7 +54,7 @@ function mount(setup: Setup = {}) {
     if (c.method === "POST" || c.method === "PUT" || c.method === "DELETE" || c.method === "PATCH") return { ok: true };
     return undefined;
   });
-  const view = mountInShell(<AgendaTab now={() => NOW} />, { fetchImpl: impl });
+  const view = mountInShell(<AgendaTab now={() => setup.now ?? NOW} />, { fetchImpl: impl });
   const fetched = () => seen.filter((c) => c.path === "/api/agenda/events" && c.method === "GET").map((c) => {
     const q = new URLSearchParams(c.query);
     return [new Date(q.get("start")!), new Date(q.get("end")!)] as const;
@@ -134,7 +135,10 @@ describe("Agenda: views", () => {
     expect(await screen.findByText("Dezembro de 2026")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Próximo" }));
     expect(screen.getByText("Janeiro de 2027")).toBeInTheDocument();
-    await waitFor(() => expect(fetched().at(-1)).toEqual([new Date(2026, 11, 27), new Date(2027, 1, 7)]));
+    const window = monthWindow(new Date(2026, 11, 27));
+    await waitFor(() => expect(fetched().at(-1)).toEqual([window.start, window.end]));
+    expect(window.start.getTime()).toBeLessThanOrEqual(new Date(2026, 11, 27).getTime());
+    expect(window.end.getTime()).toBeGreaterThan(new Date(2027, 1, 7).getTime());
   });
 
   it("shows all-day events above the grid and truncates a crowded month day with +N mais", async () => {
@@ -145,6 +149,123 @@ describe("Agenda: views", () => {
     expect(await screen.findByRole("button", { name: /Retiro/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "Mês" }));
     expect(await screen.findByText("+3 mais")).toBeInTheDocument();
+  });
+
+  describe("month view scrolls continuously", () => {
+    const ROW = 100; // jsdom has no layout: the view measures 500 px, so a row is 100 px
+    const MONTH_SPAN = 22 * 7 * 86_400_000;
+    const todayRow = weekIndex(NOW);
+    const monthRanges = (ranges: readonly (readonly [Date, Date])[]) => ranges.filter(([s, e]) => e.getTime() - s.getTime() === MONTH_SPAN);
+
+    async function openMonth() {
+      const view = mount();
+      await screen.findByRole("button", { name: /Alinhamento/ });
+      await userEvent.click(screen.getByRole("tab", { name: "Mês" }));
+      await screen.findByText("Dezembro de 2026");
+      return { ...view, scroller: screen.getByTestId("month-scroll") };
+    }
+    const scrollRows = (scroller: HTMLElement, rows: number) => fireEvent.scroll(scroller, { target: { scrollTop: (todayRow + rows) * ROW } });
+    const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 400)));
+
+    it("paints only the weeks around the viewport", async () => {
+      await openMonth();
+      const painted = screen.getAllByTestId("month-day").length;
+      expect(painted).toBeGreaterThan(0);
+      expect(painted).toBeLessThan(15 * 7);
+    });
+
+    it("loads the next range once when the scroll settles, not on every scroll tick", async () => {
+      const { scroller, fetched } = await openMonth();
+      await waitFor(() => expect(monthRanges(fetched()).length).toBeGreaterThan(0));
+      const before = monthRanges(fetched()).length;
+      scrollRows(scroller, 3);
+      scrollRows(scroller, 5);
+      scrollRows(scroller, 7);
+      await settle();
+      const added = monthRanges(fetched()).slice(before);
+      // Ticks inside one throttle window collapse: at most the first block change and the settled one, never one per tick.
+      expect(added.length).toBeGreaterThanOrEqual(1);
+      expect(added.length).toBeLessThanOrEqual(2);
+      const wanted = monthWindow(new Date(2027, 0, 17));
+      expect(added.at(-1)).toEqual([wanted.start, wanted.end]);
+      fireEvent.scroll(scroller, { target: { scrollTop: (todayRow + 7) * ROW + 30 } }); // same row: no new range
+      await settle();
+      expect(monthRanges(fetched()).length).toBe(before + added.length);
+    });
+
+    it("a long fling asks for the block it reached before the scroll settles", async () => {
+      const { scroller, fetched } = await openMonth();
+      await waitFor(() => expect(monthRanges(fetched()).length).toBeGreaterThan(0));
+      const before = monthRanges(fetched()).length;
+      await act(() => new Promise<void>((done) => setTimeout(done, 250))); // past the throttle of the opening report
+      scrollRows(scroller, 30);
+      await act(() => new Promise<void>((done) => setTimeout(done, 60))); // under the 150 ms settle
+      const wanted = monthWindow(new Date(2027, 5, 27));
+      expect(monthRanges(fetched()).slice(before)).toContainEqual([wanted.start, wanted.end]);
+    });
+
+    it("opens on the month that fills the five rows, not the month of the day, and stays there", async () => {
+      mount({ now: new Date(2026, 11, 22, 10, 0), events: [event({ start: new Date(2026, 11, 22, 10, 0).toISOString(), end: new Date(2026, 11, 22, 11, 0).toISOString() })] });
+      await screen.findByRole("button", { name: /Alinhamento/ });
+      await userEvent.click(screen.getByRole("tab", { name: "Mês" }));
+      const list = screen.getByTestId("month-scroll");
+      expect(await screen.findByText("Janeiro de 2027")).toBeInTheDocument();
+      expect(list.scrollTop).toBe(weekIndex(new Date(2026, 11, 22)) * ROW);
+      await settle();
+      expect(screen.getByText("Janeiro de 2027")).toBeInTheDocument();
+      expect(list.scrollTop).toBe(weekIndex(new Date(2026, 11, 22)) * ROW);
+    });
+
+    it("clamps dates outside the list to its first and last week", () => {
+      expect(weekIndex(new Date(1990, 5, 1))).toBe(0);
+      expect(weekIndex(new Date(2300, 5, 1))).toBe(TOTAL_WEEKS - 1);
+    });
+
+    it("the title follows the month most in view", async () => {
+      const { scroller } = await openMonth();
+      scrollRows(scroller, 6);
+      expect(await screen.findByText("Janeiro de 2027")).toBeInTheDocument();
+      scrollRows(scroller, 15);
+      expect(await screen.findByText("Março de 2027")).toBeInTheDocument();
+    });
+
+    it("Hoje and the arrows bring the list back to the right month", async () => {
+      const { scroller } = await openMonth();
+      scrollRows(scroller, 15);
+      await screen.findByText("Março de 2027");
+      await userEvent.click(screen.getByRole("button", { name: "Hoje" }));
+      expect(screen.getByText("Dezembro de 2026")).toBeInTheDocument();
+      expect(scroller.scrollTop).toBe(todayRow * ROW);
+      await userEvent.click(screen.getByRole("button", { name: "Próximo" }));
+      expect(screen.getByText("Janeiro de 2027")).toBeInTheDocument();
+      expect(scroller.scrollTop).toBe(weekIndex(new Date(2027, 0, 1)) * ROW);
+      await userEvent.click(screen.getByRole("button", { name: "Anterior" }));
+      expect(scroller.scrollTop).toBe(weekIndex(new Date(2026, 11, 1)) * ROW);
+    });
+
+    it("Hoje scrolls back even when the title month never changed", async () => {
+      const { scroller } = await openMonth();
+      scrollRows(scroller, 1);
+      await settle();
+      expect(scroller.scrollTop).toBe((todayRow + 1) * ROW);
+      await userEvent.click(screen.getByRole("button", { name: "Hoje" }));
+      expect(scroller.scrollTop).toBe(todayRow * ROW);
+    });
+
+    it("clicking a day number still opens that day", async () => {
+      await openMonth();
+      const cell = screen.getByRole("button", { name: /Alinhamento/ }).closest("[data-testid=month-day]") as HTMLElement;
+      await userEvent.click(within(cell).getByRole("button", { name: "3" }));
+      expect(await screen.findByText("Quinta-feira, 3 de dezembro")).toBeInTheDocument();
+      expect(screen.getAllByRole("columnheader")).toHaveLength(1);
+    });
+
+    it("double-clicking a day's background still starts an all-day event", async () => {
+      await openMonth();
+      const cell = screen.getByRole("button", { name: /Alinhamento/ }).closest("[data-testid=month-day]") as HTMLElement;
+      await userEvent.dblClick(cell);
+      expect(await screen.findByRole("complementary", { name: "Novo evento" })).toBeInTheDocument();
+    });
   });
 
   it("explains an empty failure with the sidecar's own words", async () => {
