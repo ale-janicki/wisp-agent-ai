@@ -73,6 +73,7 @@ async def audio(request: Request) -> Response:
 routes = [
     Route("/state", _guard(lambda s, r, b: s.state()), methods=["GET"]),
     Route("/meetings", _guard(lambda s, r, b: s.list_meetings()), methods=["GET"]),
+    Route("/meetings/by-event/{event_id:path}", _guard(lambda s, r, b: s.meeting_for_event(r.path_params["event_id"])), methods=["GET"]),
     Route("/meetings/{id}", _guard(lambda s, r, b: s.meeting(r.path_params["id"])), methods=["GET"]),
     Route("/meetings/{id}/audio", audio, methods=["GET"]),
     Route("/meetings/{id}/note", _guard(lambda s, r, b: s.generate_note(r.path_params["id"])), methods=["POST"]),

@@ -9,6 +9,17 @@ type Props = { store: TerminalStore; tab: Tab; findFor: string | null; onCloseFi
 
 const pct = (value: number): string => `${value * 100}%`;
 
+const MODAL = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+
+/** Hovering may take the focus unless it sits in a dialog, in a pane's find bar, or in a text field outside the panes (the tab search, a rename). */
+export function mayMoveFocus(area: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || active === document.body) return true;
+  if (active.closest(MODAL) || active.closest('[role="search"]')) return false;
+  if (area?.contains(active)) return true;
+  return !(active.isContentEditable || active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement);
+}
+
 export function PaneArea({ store, tab, findFor, onCloseFind }: Props) {
   const { workspace } = store;
   useWorkspace(workspace);
@@ -71,7 +82,17 @@ export function PaneArea({ store, tab, findFor, onCloseFind }: Props) {
           const rect = frames[id]!;
           if (!session) return null;
           return (
-            <div key={id} className={styles.frame} data-moving={moving?.session === id} style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.w), height: pct(rect.h) }}>
+            <div
+              key={id}
+              className={styles.frame}
+              data-moving={moving?.session === id}
+              style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.w), height: pct(rect.h) }}
+              onMouseEnter={(event) => {
+                // Focus follows the mouse between panes, as on the Mac: not while a button is held, a pane is dragged or a tab renamed, nor out of a field being typed in.
+                if (id === tab.focused || moving || event.buttons !== 0 || workspace.renamingTabId !== null || !mayMoveFocus(area.current)) return;
+                workspace.select(id);
+              }}
+            >
               {split && (
                 <span className={styles.grip} role="button" aria-label="Arrastar painel" title="Arrastar painel" onPointerDown={(event) => grab(id, event)}>
                   ⋮⋮

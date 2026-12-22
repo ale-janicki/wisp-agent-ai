@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, MoreIcon, PlusIcon, SearchIcon, SidebarIcon, VideoIcon } from "../../shell/icons";
 import { useFeatureEvents } from "../../shell/context";
 import { useRichApi } from "../home/richApi";
-import { agendaKey, isTyping, step, titleFor, weekStart } from "./calendar";
+import { addDays, agendaKey, isTyping, step, titleFor } from "./calendar";
 import { ConnectAccounts } from "./ConnectAccounts";
 import { DeleteDialog, ScopeDialog } from "./Dialogs";
 import { EventDetail } from "./EventDetail";
@@ -116,7 +116,7 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
     );
   }
 
-  const days = mode === "day" ? [agenda.anchor] : weekDays(weekStart(agenda.anchor));
+  const days = mode === "day" ? [agenda.anchor] : weekDays(agenda.anchor);
   const sideOpen = prefs.show_sidebar;
   const writableNames = agenda.writableCalendars.map((c) => c.title);
   const search = agenda.searchOpen;
@@ -144,6 +144,7 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
     if (mode === "schedule") {
       return (
         <ScheduleView
+          anchor={agenda.anchor}
           from={agenda.range.start}
           to={agenda.range.end}
           events={agenda.events}
@@ -178,6 +179,7 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
         onMove={agenda.moveEvent}
         onResize={agenda.resizeEvent}
         onMoveAllDay={agenda.moveAllDay}
+        onShift={(n) => agenda.setAnchor((d) => addDays(d, n))}
       />
     );
   };
@@ -205,7 +207,7 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
             </button>
           </>
         ) : (
-          <h2 className={styles.title}>{titleFor(mode, agenda.anchor)}</h2>
+          <h2 className={styles.title}>{titleFor(mode, mode === "week" ? addDays(agenda.anchor, 3) : agenda.anchor)}</h2>
         )}
         <span className={styles.spacer} />
         {agenda.upcoming && (

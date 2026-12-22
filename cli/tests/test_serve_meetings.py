@@ -571,6 +571,17 @@ def test_a_recording_started_from_an_agenda_event_keeps_its_title_and_participan
     world.client.post("/api/meetings/record/stop")
 
 
+def test_a_recording_is_found_again_from_the_agenda_event_it_was_started_for(world):
+    event = {"id": "ev-123", "title": "Alinhamento", "start": "2026-12-15T10:00:00-03:00"}
+    started = world.client.post("/api/meetings/record/start", json={"event": event})
+    meeting_id = started.json()["meeting"]
+    world.client.post("/api/meetings/record/stop")
+    found = world.client.get("/api/meetings/meetings/by-event/ev-123")
+    assert found.status_code == 200 and found.json() == {"meeting": meeting_id}
+    assert world.client.get("/api/meetings/meetings/by-event/outro").json() == {"meeting": None}
+    assert world.client.get("/api/meetings/meetings/by-event/ev-123", headers={"Authorization": "Bearer nope"}).status_code in (401, 403)
+
+
 def service_of(world):
     world.client.get("/api/meetings/state")
     return world.client.app.app.app.state.meetings

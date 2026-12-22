@@ -1,5 +1,6 @@
 /** The Agenda's state and actions (the Mac's CalendarModel): what is loaded, what is selected, and every write with its undo. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFeatureEvents } from "../../shell/context";
 import { useOpenExternal, copyText } from "../home/external";
 import type { useRichApi } from "../home/richApi";
 import { DEFAULT_COLOR, addDays, isWritable, matches, parseEvent, rangeFor, startOfDay, weekStart, SCHEDULE_DAYS, type CalEvent } from "./calendar";
@@ -67,7 +68,8 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   const openExternal = useOpenExternal();
   const [prefs, setPrefs] = useState<Prefs>(() => ({ ...DEFAULT_PREFS, mode: savedMode() }));
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
-  const [anchor, setAnchor] = useState(() => startOfDay(now()));
+  // In week mode the anchor is the first visible day (the grid scrolls through days); it starts on the week's first day.
+  const [anchor, setAnchor] = useState(() => (savedMode() === "week" ? weekStart(now()) : startOfDay(now())));
   const [events, setEvents] = useState<CalEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -88,6 +90,8 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   const [scheduleAfter, setScheduleAfter] = useState(SCHEDULE_DAYS);
   const [tick, setTick] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
+  // The recording folder linked to each event the sidecar was asked about (null: none); the sidecar keeps the link, this is only a cache.
+  const [recordings, setRecordings] = useState<Record<string, string | null>>({});
 
   const mode = prefs.mode;
   const hiddenKey = prefs.hidden_calendars.join("\n");
@@ -174,6 +178,7 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   // --- reading events ----------------------------------------------------------------------------------------------------
   const range = useMemo(() => {
     if (mode === "schedule") return { start: addDays(startOfDay(anchor), -scheduleBefore), end: addDays(startOfDay(anchor), scheduleAfter) };
+    if (mode === "week") return { start: startOfDay(anchor), end: addDays(startOfDay(anchor), 7) };
     return rangeFor(mode, anchor);
   }, [mode, anchor, scheduleBefore, scheduleAfter]);
   const rangeKey = `${range.start.getTime()}-${range.end.getTime()}`;
@@ -224,15 +229,38 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   }, [events, upcoming, now, openExternal, refreshUpcoming, say]);
 
   // --- navigation --------------------------------------------------------------------------------------------------------
-  const setMode = useCallback((next: ViewMode) => savePrefs({ mode: next }), [savePrefs]);
+  const switchMode = useCallback(
+    (next: ViewMode, adjust: boolean) => {
+      // A plain switch: coming to Semana starts on the week's first day; leaving it lands on today when it is on screen, else the middle of the week (the Mac's anchor).
+      // focus() picks its own day, so it switches without adjusting.
+      if (adjust) {
+        setAnchor((d) => {
+          if (next === "week") return weekStart(d);
+          if (mode !== "week") return d;
+          const today = startOfDay(now());
+          return today >= d && today < addDays(d, 7) ? today : addDays(d, 3);
+        });
+      }
+      savePrefs({ mode: next });
+    },
+    [mode, now, savePrefs],
+  );
+  const setMode = useCallback((next: ViewMode) => switchMode(next, true), [switchMode]);
+  // A mode that arrives from the sidecar's preferences also starts the week on its first day.
+  const lastMode = useRef(mode);
+  useEffect(() => {
+    if (lastMode.current === mode) return;
+    lastMode.current = mode;
+    if (mode === "week") setAnchor((d) => weekStart(d));
+  }, [mode]);
   const focus = useCallback(
     (day: Date, nextMode: ViewMode = mode) => {
-      setAnchor(startOfDay(day));
+      setAnchor(nextMode === "week" ? weekStart(day) : startOfDay(day));
       setScheduleBefore(0);
       setScheduleAfter(SCHEDULE_DAYS);
-      if (nextMode !== mode) setMode(nextMode);
+      if (nextMode !== mode) switchMode(nextMode, false);
     },
-    [mode, setMode],
+    [mode, switchMode],
   );
   const goToday = useCallback(() => focus(now()), [focus, now]);
 
@@ -281,11 +309,12 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
     (made: ApiEvent) => {
       const event = parseEvent(made);
       reload();
-      setAnchor(startOfDay(event.start));
+      // To the event's day, as the Mac does (focus, then select).
+      focus(event.start);
       setDetail({ kind: "event", event });
       return event;
     },
-    [reload],
+    [focus, reload],
   );
 
   const commitDraft = useCallback(
@@ -486,6 +515,7 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
       const me = (a: CalEvent["attendees"][number]) => a.me;
       const organizer = event.attendees.find((a) => a.organizer);
       const body = {
+        id: event.id,
         title: event.title || "Sem título",
         calendar: calendarOf(event)?.title,
         start: event.start.toISOString(),
@@ -495,7 +525,9 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
         attendees: event.attendees.filter((a) => !me(a)).map((a) => ({ name: a.name, email: a.email })),
       };
       try {
-        await meetings.post("/record/start", { event: body });
+        const started = await meetings.post<{ meeting?: string | null }>("/record/start", { event: body });
+        const folder = started?.meeting;
+        if (typeof folder === "string" && folder) setRecordings((m) => ({ ...m, [event.id]: folder }));
       } catch (error) {
         return say(message(error, "A gravação não está disponível agora."));
       }
@@ -503,6 +535,46 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
       say(`Gravando: ${event.title}`);
     },
     [calendarOf, meetings, openExternal, say],
+  );
+
+  // The selected event asks the sidecar which recording belongs to it (meta.event.id), wherever that recording was started.
+  // "No recording" is remembered too, so selecting the event again does not ask again; the meetings feature starting or stopping a recording forgets it.
+  const selectedEventId = detail?.kind === "event" ? detail.event.id : null;
+  const known = useRef(recordings);
+  known.current = recordings;
+  const [forgot, setForgot] = useState(0);
+  useFeatureEvents("meetings", (e) => {
+    if (e.type !== "state" && e.type !== "meetings") return;
+    if (Object.values(known.current).some((folder) => folder === null)) {
+      setRecordings((m) => Object.fromEntries(Object.entries(m).filter(([, folder]) => folder !== null)));
+      setForgot((n) => n + 1);
+    }
+  });
+  useEffect(() => {
+    if (!connected || !selectedEventId || selectedEventId in known.current) return;
+    let alive = true;
+    meetings
+      .get<{ meeting: string | null }>(`/meetings/by-event/${enc(selectedEventId)}`)
+      .then((r) => alive && setRecordings((m) => ({ ...m, [selectedEventId]: r.meeting })))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [connected, meetings, selectedEventId, forgot]);
+
+  /** The recording folder of the meeting linked to this event, if there is one. */
+  const recordingFolder = useCallback((event: CalEvent): string | null => recordings[event.id] ?? null, [recordings]);
+  const openRecordingFolder = useCallback(
+    async (event: CalEvent) => {
+      const folder = recordings[event.id];
+      if (!folder) return;
+      try {
+        await meetings.post(`/meetings/${enc(folder)}/open-folder`);
+      } catch {
+        say("Não consegui abrir a pasta da gravação.");
+      }
+    },
+    [meetings, recordings, say],
   );
 
   // --- search ------------------------------------------------------------------------------------------------------------
@@ -531,7 +603,7 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   // --- availability ------------------------------------------------------------------------------------------------------
   const hours = useMemo(() => ({ days: prefs.working_days, startMinute: prefs.work_start, endMinute: prefs.work_end }), [prefs.working_days, prefs.work_start, prefs.work_end]);
   const generateAvailability = useCallback(() => {
-    const first = mode === "day" ? startOfDay(anchor) : weekStart(anchor);
+    const first = startOfDay(anchor);
     const days = mode === "day" ? 1 : 7;
     const seen = new Set<string>();
     const mine = events.filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)));
@@ -578,7 +650,7 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
     newDraft, newAllDayDraft, commitDraft, commitQuick, quickOpen, setQuickOpen,
     edit, saveForm, moveEvent, moveAllDay, resizeEvent, deleteEvent, requestDelete, confirmDelete, deleteSelected,
     pendingScope, pendingDelete, setPendingDelete, resolveScope, cancelScope, undoLast, canUndo,
-    respond, recordAndTranscribe, upcoming, joinEvent, joinNext,
+    respond, recordAndTranscribe, recordingFolder, openRecordingFolder, upcoming, joinEvent, joinNext,
     searchOpen, openSearch, closeSearch, searchQuery, setSearchQuery, searchResults,
     availabilityOn, setAvailabilityOn, slots, setSlots, generateAvailability, addSlot, removeSlot, availabilityText: text, copyAvailability,
     reminders, remindersBusy, loadReminders, completeReminder, moreLater, moreEarlier,

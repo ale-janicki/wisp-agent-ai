@@ -83,6 +83,7 @@ describe("eventBody", () => {
       }),
     );
     expect(body).toEqual({
+      id: "e1",
       title: "Alinhamento",
       start: iso(NOW - 60_000),
       notes: "pauta",
