@@ -1,6 +1,7 @@
 """Google + iCloud + Microsoft together: the merged status, the routes that pick a provider, and events/reminders from all of them."""
 
 import json
+import sys
 import threading
 import time
 import types
@@ -101,6 +102,71 @@ def test_without_dpapi_the_top_level_storage_flag_is_false(tmp_path, monkeypatch
     monkeypatch.setattr(agenda, "_service", agenda.Services(Hub([google_source, ICloudSource(http, XorProtector(), tmp_path)]), google_source,
                                                             Prefs(tmp_path)))
     assert client().get("/api/agenda/status").json()["storage"] is False
+
+
+def test_a_revoked_account_is_skipped_and_marked_reconnect_while_the_others_keep_showing(world, monkeypatch):
+    original = google_handler
+
+    def by_token(request):
+        if request.url.path == "/token":
+            return json_response({"error": "invalid_grant", "error_description": "revoked"})
+        if request.headers.get("authorization") == "Bearer old":
+            return json_response({"error": {}}, 401)
+        return original(request)
+
+    monkeypatch.setattr(sys.modules[__name__], "google_handler", by_token)
+    world.google.save_client(google.GoogleClient.parse(GOOGLE))
+    world.google._store(google.GoogleToken("acc", "ref", 9e9, "eu@gmail.com"))
+    world.google._store(google.GoogleToken("old", "ref-bad", 0.0, "ruim@gmail.com"))  # expired, and Google refuses the refresh token
+    assert client().post("/api/agenda/icloud/connect", json={"apple_id": "eu@icloud.com", "password": world.icloud.password}).status_code == 200
+    c = client()
+    got = c.get("/api/agenda/events", params=RANGE)
+    assert got.status_code == 200
+    assert sorted(e["title"] for e in got.json()["items"] if e["provider"] == "google") == ["Do Google"]
+    assert {e["provider"] for e in got.json()["items"]} >= {"google", "icloud"}
+    accounts = c.get("/api/agenda/status").json()["accounts"]
+    states = {(a["provider"], a["email"]): (a["state"], a["message"] is not None) for a in accounts}
+    assert states == {("google", "eu@gmail.com"): ("ok", False), ("google", "ruim@gmail.com"): ("reconnect", True),
+                      ("icloud", "eu@icloud.com"): ("ok", False)}
+    assert c.get("/api/agenda/reminders").status_code == 200
+    # reconnecting clears it at once: no events fetch, and it does not matter that every calendar of the account is hidden
+    c.put("/api/agenda/prefs", json={"hidden_calendars": ["google|eu@gmail.com|eu@gmail.com"]})
+    world.google._store(google.GoogleToken("fresh", "ref-new", 9e9, "ruim@gmail.com"))
+    states = {(a["provider"], a["email"]): a["state"] for a in c.get("/api/agenda/status").json()["accounts"]}
+    assert states == {("google", "eu@gmail.com"): "ok", ("google", "ruim@gmail.com"): "ok", ("icloud", "eu@icloud.com"): "ok"}
+    world.google.revoke("ruim@gmail.com")
+    after = c.post("/api/agenda/signout", json={"provider": "google", "account": "ruim@gmail.com"}).json()
+    assert sorted((a["provider"], a["email"]) for a in after["accounts"]) == [("google", "eu@gmail.com"), ("icloud", "eu@icloud.com")]
+
+
+def test_the_hub_skips_an_unauthorized_calendar_for_events_and_tells_its_source():
+    class Failing:
+        kind, label = "x", "X"
+        bad = False
+
+        def revoke(self, account):
+            self.bad = True
+
+        def accounts(self):
+            return [{"id": "a@x", "email": "a@x", "provider": "x", "state": "reconnect" if self.bad else "ok", "message": None}]
+
+        def status(self):
+            return {}
+
+        async def calendars(self):
+            return [{"account": "a@x", "id": "c1"}, {"account": "b@x", "id": "c2"}]
+
+        async def list_events(self, account, calendar, start, end):
+            if account == "a@x":
+                raise google.GoogleError("unauthorized")
+            return [{"id": "e", "account": account, "calendar_id": calendar["id"]}]
+
+    hub = Hub([Failing()])
+    from datetime import datetime
+    import asyncio
+    items = asyncio.run(hub.list_events(datetime(2026, 12, 1), datetime(2026, 12, 2)))
+    assert [i["id"] for i in items] == ["x|b@x|c2|e"]
+    assert [(a["email"], a["state"]) for a in hub.status()["accounts"]] == [("a@x", "reconnect")]
 
 
 def test_each_account_reports_its_own_state_and_signs_out_alone(world):

@@ -127,7 +127,7 @@ def authorization_url(client_id: str, redirect: str, state: str, code_challenge:
     return AUTHORIZE + "?" + oauth.query([
         ("client_id", client_id), ("response_type", "code"), ("redirect_uri", redirect), ("state", state),
         ("scope", " ".join(SCOPES)), ("code_challenge_method", "S256"), ("code_challenge", code_challenge),
-        ("access_type", "offline"), ("prompt", "consent"),
+        ("access_type", "offline"), ("prompt", "select_account consent"),  # the chooser lets a second account sign in instead of the browser's current one
     ])
 
 

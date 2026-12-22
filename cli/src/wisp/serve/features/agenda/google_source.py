@@ -52,6 +52,7 @@ class GoogleSource:
         self._calendars: list[dict] | None = None
         self._calendars_at = 0.0
         self._partial: set[str] = set()
+        self._revoked: dict[str, str] = {}
 
     # accounts ------------------------------------------------------------------------------------------------------------
 
@@ -95,10 +96,17 @@ class GoogleSource:
         self.error = None
 
     def accounts(self) -> list[dict]:
-        return [{"id": email, "email": email, "provider": self.kind,
-                 "state": "reconnect" if email in self._partial else "ok",
-                 "message": google.GoogleError.MESSAGES["needsReconnect"] if email in self._partial else None}
-                for email in self.accounts_by_email()]
+        listed = list(self.accounts_by_email())
+        accounts = [{"id": email, "email": email, "provider": self.kind,
+                     "state": "reconnect" if email in self._partial or email in self._revoked else "ok",
+                     "message": self._revoked.get(email) or (google.GoogleError.MESSAGES["needsReconnect"] if email in self._partial else None)}
+                    for email in listed]
+        # A refused refresh token is deleted, so the account would vanish; it stays listed until the user reconnects or signs it out.
+        return accounts + [{"id": email, "email": email, "provider": self.kind, "state": "reconnect", "message": message}
+                           for email, message in self._revoked.items() if email not in listed]
+
+    def revoke(self, account: str) -> None:
+        self._revoked[account.lower()] = google.GoogleError.MESSAGES["unauthorized"]
 
     def status(self) -> dict:
         emails = list(self.accounts_by_email())
@@ -145,6 +153,7 @@ class GoogleSource:
                 f"google-token-{hashlib.sha1(token.email.encode()).hexdigest()[:8]}.bin"
         self._account_for(target).save_token(token)
         self._partial.discard(token.email)
+        self._revoked.pop(token.email, None)
 
     def cancel(self) -> None:
         self.runner.cancel()
@@ -153,6 +162,8 @@ class GoogleSource:
         self.runner.cancel()
         self.error = None
         self._calendars = None
+        for email in [e for e in self._revoked if account is None or e == account.lower()]:
+            del self._revoked[email]
         for email, found in self.accounts_by_email().items():
             if account is None or email == account.lower():
                 await found.sign_out()
@@ -166,7 +177,13 @@ class GoogleSource:
             return self._calendars
         found: list[dict] = []
         for email, account in self.accounts_by_email().items():
-            cals, full = await account.calendars()
+            try:
+                cals, full = await account.calendars()
+            except google.GoogleError as error:
+                if error.code != "unauthorized":
+                    raise
+                self.revoke(email)  # one revoked account must not hide the others' calendars
+                continue
             found += cals
             (self._partial.discard if full else self._partial.add)(email)
         self._calendars, self._calendars_at = found, now
@@ -200,12 +217,14 @@ class GoogleSource:
         items: list[dict] = []
         access = "granted"
         accounts = self.accounts_by_email()
-        for account in accounts.values():
+        for email, account in accounts.items():
             try:
                 items += (await account.reminders())["items"]
             except google.GoogleError as error:
-                if error.code not in ("needsReconnect", "forbidden"):
+                if error.code not in ("needsReconnect", "forbidden", "unauthorized"):
                     raise
+                if error.code == "unauthorized":
+                    self.revoke(email)
                 access = "denied"
         return {"access": access if not items else "granted", "items": items}
 

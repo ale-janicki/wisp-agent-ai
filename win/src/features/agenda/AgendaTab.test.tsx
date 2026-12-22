@@ -298,6 +298,41 @@ describe("Agenda: reminders refused", () => {
   });
 });
 
+describe("Agenda: more than one Google account", () => {
+  const two = status({
+    accounts: [
+      { id: "eu@exemplo.com", email: "eu@exemplo.com", provider: "google", state: "ok", message: null },
+      { id: "outra@exemplo.com", email: "outra@exemplo.com", provider: "google", state: "ok", message: null },
+    ],
+  });
+
+  it("offers to connect another Google account once one is connected, and starts the same login", async () => {
+    const { seen } = mount({ status: two });
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    await userEvent.click(screen.getByRole("button", { name: "Calendários, lembretes e fusos" }));
+    const side = screen.getByRole("complementary", { name: "Calendários, lembretes e fusos" });
+    await userEvent.click(within(side).getByRole("button", { name: "Conectar outra conta" }));
+    await userEvent.click(await within(side).findByRole("button", { name: /^Conectar outra conta Google/ }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "POST", path: "/api/agenda/connect", query: "", body: {} }));
+  });
+
+  it("signs out one account by its email and provider, leaving the other listed", async () => {
+    const { seen } = mount({ status: two });
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    await userEvent.click(screen.getByRole("button", { name: "Calendários, lembretes e fusos" }));
+    const side = screen.getByRole("complementary", { name: "Calendários, lembretes e fusos" });
+    expect(within(side).getByRole("button", { name: "Desconectar outra@exemplo.com" })).toBeInTheDocument();
+    await userEvent.click(within(side).getByRole("button", { name: "Desconectar eu@exemplo.com" }));
+    await waitFor(() => expect(seen).toContainEqual({ method: "POST", path: "/api/agenda/signout", query: "", body: { account: "eu@exemplo.com", provider: "google" } }));
+  });
+
+  it("still calls the first connection plain Conectar Google", async () => {
+    mount({ status: status({ connected: false, email: null }) });
+    expect(await screen.findByRole("button", { name: /^Conectar Google/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /outra conta Google/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("Agenda: iCloud and Microsoft accounts", () => {
   const providers = (microsoftClient: boolean): Status["providers"] => [
     { kind: "google", storage: true, has_client: true, connected: false, email: null, connecting: false, error: null },
