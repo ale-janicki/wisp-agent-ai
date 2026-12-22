@@ -74,17 +74,15 @@
   overflow: hidden;
   background: var(--surface);
 }
-.pane[data-split="true"][data-focused="false"] {
-  opacity: 0.85;
-}
+/* The focused pane of a split is marked by a triangle in its top left corner; the others keep full opacity. */
 .activeMark {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  top: 0;
+  left: 0;
+  width: 10px;
+  height: 10px;
   background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
   pointer-events: none;
   z-index: 4;
 }
@@ -261,12 +259,12 @@
   border-top: 1px solid var(--stroke);
 }
 .hidden {
-  margin: var(--space-xs) 0 0 22px;
+  margin: var(--space-xs) 0 0;
   color: var(--text-tertiary);
   font-size: 11px;
 }
 .output {
-  margin: var(--space-xs) 0 0 22px;
+  margin: var(--space-xs) 0 0;
 }
 
 .footer {

@@ -46,6 +46,9 @@ export class ScriptedBackend implements TerminalBackend {
   output(text: string) {
     this.emitter!({ event: "output", text });
   }
+  emit(event: PtyEvent) {
+    this.emitter!(event);
+  }
   exit(code: number | null) {
     this.emitter!({ event: "exit", code });
   }

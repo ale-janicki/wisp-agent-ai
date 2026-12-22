@@ -4,7 +4,8 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal, type ILink } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { openTarget } from "../../shell/bridge";
-import { ANSI16, TERMINAL_ACCENT, TERMINAL_BACKGROUND, TERMINAL_FOREGROUND } from "./palette";
+import { isNetworkPath } from "./directory";
+import { ANSI16, terminalColors } from "./palette";
 import type { Engine, TermLike } from "./session";
 import { shortcutFor } from "./shortcuts";
 
@@ -43,7 +44,8 @@ export function findPathLinks(text: string): { start: number; end: number; text:
 /** The absolute Windows path a clicked path means, or null when it has no folder to be read against. */
 export function resolveLocalPath(link: string, directory: string): string | null {
   const path = link.replace(/(:\d+){1,2}$/, "");
-  if (path === "" || path.includes("://")) return null;
+  // Never a network or device path, whether the link is one or the folder it is read against: opening it would reach that host.
+  if (path === "" || path.includes("://") || isNetworkPath(path) || (!/^[A-Za-z]:[\\/]/.test(path) && isNetworkPath(directory))) return null;
   const absolute = /^[A-Za-z]:[\\/]/.test(path);
   if (!absolute && !/^[A-Za-z]:[\\/]/.test(directory)) return null;
   const full = absolute ? path : `${directory}\\${path}`;
@@ -79,6 +81,16 @@ export function clipboardWrite(data: string): boolean {
 /** What happens when a path in the output is clicked: the path as written and the shell's folder. False: not taken, the engine opens it itself. */
 export type PathOpener = (link: string, directory: string) => boolean;
 
+const ansiTheme = {
+  black: ANSI16[0], red: ANSI16[1], green: ANSI16[2], yellow: ANSI16[3],
+  blue: ANSI16[4], magenta: ANSI16[5], cyan: ANSI16[6], white: ANSI16[7],
+  brightBlack: ANSI16[8], brightRed: ANSI16[9], brightGreen: ANSI16[10], brightYellow: ANSI16[11],
+  brightBlue: ANSI16[12], brightMagenta: ANSI16[13], brightCyan: ANSI16[14], brightWhite: ANSI16[15],
+};
+
+/** The grid's xterm theme: the Mac's fixed 16 colours, and background, text, caret and selection from the app theme. */
+export const xtermTheme = () => ({ ...terminalColors(), ...ansiTheme });
+
 export function createXtermEngine(size: { cols: number; rows: number }, openPath?: PathOpener): Engine {
   const term = new Terminal({
     cols: size.cols,
@@ -88,16 +100,7 @@ export function createXtermEngine(size: { cols: number; rows: number }, openPath
     cursorBlink: true,
     fontFamily: FONT,
     fontSize: 13,
-    theme: {
-      background: TERMINAL_BACKGROUND,
-      foreground: TERMINAL_FOREGROUND,
-      cursor: TERMINAL_ACCENT,
-      selectionBackground: "rgba(163, 214, 92, 0.35)",
-      black: ANSI16[0], red: ANSI16[1], green: ANSI16[2], yellow: ANSI16[3],
-      blue: ANSI16[4], magenta: ANSI16[5], cyan: ANSI16[6], white: ANSI16[7],
-      brightBlack: ANSI16[8], brightRed: ANSI16[9], brightGreen: ANSI16[10], brightYellow: ANSI16[11],
-      brightBlue: ANSI16[12], brightMagenta: ANSI16[13], brightCyan: ANSI16[14], brightWhite: ANSI16[15],
-    },
+    theme: xtermTheme(),
   });
   const fit = new FitAddon();
   const search = new SearchAddon();
@@ -105,6 +108,17 @@ export function createXtermEngine(size: { cols: number; rows: number }, openPath
   term.loadAddon(search);
   term.loadAddon(new WebLinksAddon((_event, uri) => open(uri)));
   term.parser.registerOscHandler(52, clipboardWrite);
+  // The folder a shell reports without our marks: OSC 7 (`file://host/C:/dir`) and OSC 9;9 (Windows Terminal's `9;9;"C:\dir"`).
+  let onReport: ((report: string) => void) | null = null;
+  term.parser.registerOscHandler(7, (data) => {
+    onReport?.(data);
+    return true;
+  });
+  term.parser.registerOscHandler(9, (data) => {
+    if (!data.startsWith("9;")) return false;
+    onReport?.(data.slice(2).replace(/^"(.*)"$/, "$1"));
+    return true;
+  });
   let directory = "";
   term.registerLinkProvider({
     provideLinks(line, callback) {
@@ -121,6 +135,17 @@ export function createXtermEngine(size: { cols: number; rows: number }, openPath
       callback(links.length > 0 ? links : undefined);
     },
   });
+  // A theme change sets the variables on the page's root; the grid takes the new colours then.
+  let themed = JSON.stringify(xtermTheme());
+  const retheme = () => {
+    const next = xtermTheme();
+    const key = JSON.stringify(next);
+    if (key === themed) return;
+    themed = key;
+    term.options.theme = next;
+  };
+  const themeWatcher = typeof MutationObserver === "undefined" ? null : new MutationObserver(retheme);
+  themeWatcher?.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
   let opened = false;
   let onResults: ((index: number, count: number) => void) | null = null;
   search.onDidChangeResults((e) => onResults?.(e.resultIndex, e.resultCount));
@@ -149,7 +174,7 @@ export function createXtermEngine(size: { cols: number; rows: number }, openPath
       return false;
     }
     // A key that reaches xterm was not taken by the tab shortcuts (see TerminalView), so the program owns it.
-    return shortcutFor(event, { fullScreen: true, grid: true }) === null;
+    return shortcutFor(event, { fullScreen: true, grid: true, programScreen: true }) === null;
   });
 
   return {
@@ -176,6 +201,9 @@ export function createXtermEngine(size: { cols: number; rows: number }, openPath
     setDirectory: (path) => {
       directory = path;
     },
+    onDirectoryReport: (listener) => {
+      onReport = listener;
+    },
     focus: () => term.focus(),
     selection: () => (term.hasSelection() ? term.getSelection() : ""),
     find: {
@@ -188,6 +216,7 @@ export function createXtermEngine(size: { cols: number; rows: number }, openPath
     },
     dispose: () => {
       window.removeEventListener("mouseup", release);
+      themeWatcher?.disconnect();
       term.dispose();
     },
   };

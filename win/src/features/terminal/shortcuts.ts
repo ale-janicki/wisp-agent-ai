@@ -1,3 +1,4 @@
+import type { CopyKind } from "./blocks";
 import type { Axis, Direction } from "./layout";
 
 export type KeyLike = { key: string; code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean };
@@ -20,7 +21,7 @@ export type Shortcut =
   | { type: "find" }
   | { type: "toggleGrid" }
   | { type: "jumpBlock"; offset: 1 | -1; extend: boolean }
-  | { type: "copy"; what: "command" | "output" };
+  | { type: "copy"; what: CopyKind };
 
 const ARROWS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
 
@@ -37,6 +38,8 @@ export type ShortcutContext = {
   fullScreen?: boolean;
   /** The pane shows the program's own screen (not the block list): no block selection to move, so the arrows are the program's. */
   grid?: boolean;
+  /** A full-screen program (alternate screen, mouse tracking, an interactive command) owns the screen: it keeps Ctrl+T. */
+  programScreen?: boolean;
 };
 
 export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut | null {
@@ -52,10 +55,12 @@ export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut
   if (!shift && !alt) {
     if (e.key === "Tab") return { type: "adjacentTab", offset: 1 };
     if (/^[1-9]$/.test(e.key)) return e.key === "9" ? { type: "lastTab" } : { type: "selectTab", index: Number(e.key) - 1 };
+    // A new tab is the app's with the prompt idle or a normal command running; a program that owns the screen (vim, tmux, less)
+    // keeps Ctrl+T (Ctrl+Alt+T always opens one). Windows sends Ctrl+T to programs, unlike the Mac's Command+T.
+    if (letter === "t") return context.programScreen ? null : { type: "newTab" };
     if (context.fullScreen) return null;
     if (e.key === "ArrowUp") return { type: "jumpBlock", offset: -1, extend: false };
     if (e.key === "ArrowDown") return { type: "jumpBlock", offset: 1, extend: false };
-    if (letter === "t") return { type: "newTab" };
     if (letter === "f") return { type: "find" };
     return null;
   }
@@ -75,6 +80,7 @@ export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut
       case "b": return { type: "toggleTabs" };
       case "f": return { type: "find" };
       case "g": return { type: "toggleGrid" };
+      // The Mac's Command+Shift+C: the command only (Command+C, command and output, is Ctrl+C in the block list).
       case "c": return { type: "copy", what: "command" };
       default: return null;
     }

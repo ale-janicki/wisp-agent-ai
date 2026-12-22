@@ -5,6 +5,7 @@ import { BUILTINS, commonPrefix, complete, type Completion } from "./completion"
 import type { CompletionSource } from "./completionSource";
 import { HistoryNavigator, type CommandHistory } from "./history";
 import { blockText } from "./BlockRow";
+import { caretOffsetX } from "./caret";
 import { sanitize } from "./blocks";
 import { controlEdit } from "./lineEdit";
 import type { TerminalSession } from "./session";
@@ -72,17 +73,26 @@ type Props = {
   onCompletionLoad: (listener: () => void) => () => void;
   focusKey: number;
   active: boolean;
+  /** The pane's height: the line grows with its text but never past 40% of it, as on the Mac. */
+  paneHeight?: number;
 };
 
-export function InputEditor({ session, history, completion, onCompletionLoad, focusKey, active }: Props) {
+export const EDITOR_MAX_FRACTION = 0.4;
+/** The tallest the input may be in a pane of this height (never under one row's worth). */
+export const editorMaxHeight = (paneHeight: number): number => Math.max(24, Math.floor(paneHeight * EDITOR_MAX_FRACTION));
+
+export function InputEditor({ session, history, completion, onCompletionLoad, focusKey, active, paneHeight }: Props) {
   const [text, setText] = useState("");
   const [items, setItems] = useState<Completion[]>([]);
   const [selection, setSelection] = useState(0);
   const [moved, setMoved] = useState(false);
   const [search, setSearch] = useState<Search | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
   const navigator = useRef(new HistoryNavigator());
   const cursor = useRef<number | null>(null);
+  const nativeEdit = useRef(false);
+  const [anchor, setAnchor] = useState<number | null>(null);
 
   const ended = session.phase.kind === "ended" || session.phase.kind === "failed";
   const running = session.isCommandRunning;
@@ -127,10 +137,31 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
     setMoved(false);
   }, []);
 
+  /**
+   * A change the code makes (a completion, a history entry, a paste) goes through the browser's own editing command, so
+   * Ctrl+Z still undoes it and what came before it (the Mac keeps the undo stack across them). False where the browser
+   * has no such command or the field is not the one being typed in; the caller then sets the text itself.
+   */
+  const editNatively = (start: number, end: number, insert: string): boolean => {
+    const el = area.current;
+    if (!el || window.document.activeElement !== el || typeof window.document.execCommand !== "function") return false;
+    if (start === end && insert === "") return true;
+    el.setSelectionRange(start, end);
+    nativeEdit.current = true;
+    try {
+      return insert === "" ? window.document.execCommand("delete") : window.document.execCommand("insertText", false, insert);
+    } catch {
+      return false;
+    } finally {
+      nativeEdit.current = false;
+    }
+  };
+
   const replaceText = (range: [number, number], insert: string) => {
-    const next = text.slice(0, range[0]) + insert + text.slice(Math.min(range[1], text.length));
+    const end = Math.min(range[1], text.length);
     cursor.current = range[0] + insert.length;
-    setText(next);
+    if (editNatively(range[0], end, insert)) return;
+    setText(text.slice(0, range[0]) + insert + text.slice(end));
   };
 
   useEffect(
@@ -175,7 +206,7 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
 
   const replaceAll = (value: string) => {
     cursor.current = value.length;
-    setText(value);
+    if (!editNatively(0, text.length, value)) setText(value);
   };
 
   const openSearch = () => {
@@ -316,6 +347,8 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
 
   const onChange = (value: string, position: number) => {
     setText(value);
+    // The code's own edit (see editNatively) already settled the menu and the history position.
+    if (nativeEdit.current) return;
     navigator.current.reset();
     if (items.length === 0) return;
     const typed = value[position - 1] ?? "";
@@ -339,9 +372,16 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, items, selection]);
 
+  // The completion menu opens under the word being completed; a history search has no word, so its menu stays at the left.
+  const anchorIndex = !search && items.length > 0 ? items[0]!.replaceRange[0] : null;
+  useLayoutEffect(() => {
+    const next = anchorIndex === null || !mirror.current || !editor.current ? null : caretOffsetX(mirror.current, editor.current, anchorIndex);
+    setAnchor((was) => (was === next ? was : next));
+  }, [anchorIndex, text, items.length]);
+
   return (
-    <div className={styles.editor}>
-      {menu && <CompletionMenu items={menu.items} selected={menu.selected} header={menu.header} onPick={menu.pick} />}
+    <div className={styles.editor} ref={editor}>
+      {menu && <CompletionMenu items={menu.items} selected={menu.selected} header={menu.header} anchor={search ? null : anchor} onPick={menu.pick} />}
       <div className={styles.inputBox}>
         <div className={styles.highlight} ref={mirror} aria-hidden data-testid="syntax">
           {!running && <Highlighted text={text} lookup={lookup} />}
@@ -352,6 +392,7 @@ export function InputEditor({ session, history, completion, onCompletionLoad, fo
         aria-label="Linha de comando"
         value={text}
         rows={rows}
+        style={paneHeight ? { maxHeight: editorMaxHeight(paneHeight) } : undefined}
         placeholder={placeholder}
         disabled={disabled}
         spellCheck={false}

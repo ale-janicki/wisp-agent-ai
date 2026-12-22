@@ -5,6 +5,7 @@ import { ShellContext } from "../../shell/context";
 import { openLocalLink, type PathDeps } from "./openPath";
 import { PaneArea } from "./PaneArea";
 import { blockText } from "./BlockRow";
+import type { CopyKind } from "./blocks";
 import { isTabShortcut, shortcutFor, type Shortcut } from "./shortcuts";
 import { preferences, type TerminalStore } from "./store";
 import { TabsColumn } from "./TabsColumn";
@@ -36,7 +37,7 @@ export function runShortcut(store: TerminalStore, shortcut: Shortcut, ui: { togg
 }
 
 /** The selected blocks first, as on the Mac app; with none selected, whatever text is highlighted. */
-function copySelection(store: TerminalStore, what: "command" | "output"): boolean {
+function copySelection(store: TerminalStore, what: CopyKind): boolean {
   const session = store.workspace.selected;
   if (!session) return false;
   const chosen = session.blocks.blocks.filter((b) => session.selectedIds.has(b.id));
@@ -113,9 +114,13 @@ export function TerminalView({ store }: { store: TerminalStore }) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const grid = workspace.selected?.mode.kind === "grid";
-    const shortcut = shortcutFor(event.nativeEvent, { fullScreen: workspace.selected !== undefined && (grid || workspace.selected.isCommandRunning), grid });
+    const mode = workspace.selected?.mode;
+    const programScreen = mode?.kind === "grid" && (mode.reason === "alternateScreen" || mode.reason === "mouseTracking" || mode.reason === "allowlisted");
+    const shortcut = shortcutFor(event.nativeEvent, { fullScreen: workspace.selected !== undefined && (grid || workspace.selected.isCommandRunning), grid, programScreen });
     if (!shortcut) return;
-    if (runShortcut(store, shortcut, { toggleTabs, toggleFind })) {
+    const handled = runShortcut(store, shortcut, { toggleTabs, toggleFind });
+    // Ctrl+Shift+W inside the terminal is the terminal's (close this session) and never the app's (open the window), handled or not.
+    if (handled || shortcut.type === "closePane") {
       event.preventDefault();
       event.stopPropagation();
     }
