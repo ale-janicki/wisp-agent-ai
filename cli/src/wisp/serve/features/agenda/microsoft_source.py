@@ -99,6 +99,9 @@ class MicrosoftSource:
                  "message": msgraph.MicrosoftError.MESSAGES["unauthorized"] if email in self._partial else None}
                 for email in self.accounts_by_email()]
 
+    def revoke(self, account: str) -> None:
+        self._partial.add(account.lower())
+
     def status(self) -> dict:
         emails = list(self.accounts_by_email())
         return {"storage": self.storage_available, "has_client": self.client() is not None, "connected": bool(emails),

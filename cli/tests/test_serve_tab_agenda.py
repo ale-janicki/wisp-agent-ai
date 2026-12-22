@@ -62,7 +62,7 @@ def test_authorization_url_carries_pkce_offline_access_and_the_scopes():
     query = parse_qs(urlsplit(url).query)
     assert urlsplit(url).netloc == "accounts.google.com"
     assert query["code_challenge_method"] == ["S256"] and query["code_challenge"] == ["chal"]
-    assert query["access_type"] == ["offline"] and query["prompt"] == ["consent"] and query["state"] == ["st"]
+    assert query["access_type"] == ["offline"] and query["prompt"] == ["select_account consent"] and query["state"] == ["st"]
     assert query["scope"][0].split() == google.SCOPES and query["redirect_uri"] == ["http://127.0.0.1:50000/callback"]
 
 
@@ -490,3 +490,82 @@ def test_connect_runs_the_whole_pkce_login_and_announces_the_result(served):
     assert handler.exchanged["code"] == ["THE-CODE"] and handler.exchanged["client_secret"] == ["sek"]
     assert oauth.challenge(handler.exchanged["code_verifier"][0]) == result["query"]["code_challenge"][0]
     assert queue.get_nowait() == {"feature": "agenda", "type": "auth", "state": "connected", "message": None}
+
+
+TWO = {"tok-um": "um@exemplo.com", "tok-dois": "dois@exemplo.com"}
+
+
+def two_account_handler(seen):
+    """A Google that answers by the bearer token: each account has its own primary calendar, event and task."""
+    def handler(request):
+        if request.url.path == "/revoke":
+            return json_response({})
+        who = TWO[request.headers["authorization"].split()[1]]
+        seen.append((request.method, request.url.path, who))
+        path = request.url.path
+        if path.endswith("/calendarList"):
+            return json_response({"items": [{"id": who, "summary": who, "primary": True, "accessRole": "owner"}]})
+        if request.method == "GET" and path.endswith("/events"):
+            return json_response({"items": [day_event("same", f"Evento de {who}")]})
+        if path.endswith("/users/@me/lists"):
+            return json_response({"items": [{"id": "L1", "title": "Minhas"}]})
+        if request.method == "GET" and path.endswith("/lists/L1/tasks"):
+            return json_response({"items": [{"id": "t1", "title": f"Tarefa de {who}", "due": "2026-12-01T00:00:00.000Z"}]})
+        return json_response({})
+
+    return handler
+
+
+def sign_in_two(source):
+    source._store(google.GoogleToken("tok-um", "ref1", 9e9, "um@exemplo.com"))
+    source._store(google.GoogleToken("tok-dois", "ref2", 9e9, "dois@exemplo.com"))
+
+
+def test_the_token_of_the_single_account_era_keeps_working_and_a_second_account_does_not_touch_it(served, tmp_path):
+    source, _ = served(two_account_handler([]))
+    old = google.GoogleAccount(mock_http(lambda r: json_response({})), SecretFile("c.bin", source.protector, tmp_path),
+                               SecretFile("google-token.bin", source.protector, tmp_path))
+    old.save_token(google.GoogleToken("tok-um", "ref1", 9e9, "um@exemplo.com"))  # what an older Wisp wrote
+    before = (tmp_path / "google-token.bin").read_bytes()
+    assert list(source.accounts_by_email()) == ["um@exemplo.com"]
+    source._store(google.GoogleToken("tok-dois", "ref2", 9e9, "dois@exemplo.com"))
+    assert (tmp_path / "google-token.bin").read_bytes() == before
+    assert list(source.accounts_by_email()) == ["um@exemplo.com", "dois@exemplo.com"]
+    assert [a["email"] for a in client().get("/api/agenda/status").json()["accounts"]] == ["um@exemplo.com", "dois@exemplo.com"]
+
+
+def test_events_and_calendars_of_two_accounts_are_merged_with_ids_qualified_per_account(served):
+    source, _ = served(two_account_handler([]))
+    sign_in_two(source)
+    c = client()
+    calendars = c.get("/api/agenda/calendars").json()["items"]
+    assert [x["id"] for x in calendars] == ["google|um@exemplo.com|um@exemplo.com", "google|dois@exemplo.com|dois@exemplo.com"]
+    got = c.get("/api/agenda/events", params={"start": "2026-12-01T00:00:00Z", "end": "2026-12-08T00:00:00Z"}).json()["items"]
+    assert sorted((e["title"], e["id"], e["account"]) for e in got) == [
+        ("Evento de dois@exemplo.com", "google|dois@exemplo.com|dois@exemplo.com|same", "dois@exemplo.com"),
+        ("Evento de um@exemplo.com", "google|um@exemplo.com|um@exemplo.com|same", "um@exemplo.com")]
+
+
+def test_reminders_of_both_accounts_are_merged_and_completing_one_uses_that_accounts_token(served):
+    seen = []
+    source, _ = served(two_account_handler(seen))
+    sign_in_two(source)
+    c = client()
+    items = c.get("/api/agenda/reminders").json()["items"]
+    assert sorted((r["title"], r["id"]) for r in items) == [("Tarefa de dois@exemplo.com", "google|dois@exemplo.com|L1~t1"),
+                                                            ("Tarefa de um@exemplo.com", "google|um@exemplo.com|L1~t1")]
+    assert c.post("/api/agenda/reminders/complete", json={"id": "google|dois@exemplo.com|L1~t1"}).status_code == 200
+    assert seen[-1] == ("PATCH", "/tasks/v1/lists/L1/tasks/t1", "dois@exemplo.com")
+
+
+def test_signing_out_one_account_keeps_the_other_with_its_calendars_and_events(served, tmp_path):
+    source, _ = served(two_account_handler([]))
+    sign_in_two(source)
+    c = client()
+    assert len(c.get("/api/agenda/calendars").json()["items"]) == 2
+    status = c.post("/api/agenda/signout", json={"provider": "google", "account": "um@exemplo.com"}).json()
+    assert [a["email"] for a in status["accounts"]] == ["dois@exemplo.com"] and status["connected"] is True
+    assert len(list(tmp_path.glob("google-token*.bin"))) == 1
+    got = c.get("/api/agenda/events", params={"start": "2026-12-01T00:00:00Z", "end": "2026-12-08T00:00:00Z"}).json()["items"]
+    assert [e["account"] for e in got] == ["dois@exemplo.com"]
+    assert [x["account"] for x in c.get("/api/agenda/calendars").json()["items"]] == ["dois@exemplo.com"]

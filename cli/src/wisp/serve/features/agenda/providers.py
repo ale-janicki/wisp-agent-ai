@@ -110,6 +110,8 @@ class EventSource(Protocol):
     def connect(self, publish: Callable[..., None]) -> None: ...
     def cancel(self) -> None: ...
     async def sign_out(self, account: str | None) -> None: ...
+    def revoke(self, account: str) -> None:
+        """The service refused this account's credentials: list it as `reconnect` until it signs in again or signs out."""
 
 
 def qualify_calendar(kind: str, raw: dict) -> dict:
@@ -155,7 +157,11 @@ class Hub:
     async def calendars(self) -> list[dict]:
         found: list[dict] = []
         for source in self.sources.values():
-            found += [qualify_calendar(source.kind, c) for c in await source.calendars()]
+            try:
+                found += [qualify_calendar(source.kind, c) for c in await source.calendars()]
+            except SourceError as error:
+                if error.code != "unauthorized":
+                    raise
         return found
 
     async def list_events(self, start: datetime, end: datetime, calendars: list[dict] | None = None) -> list[dict]:
@@ -168,7 +174,10 @@ class Hub:
 
         results = await asyncio.gather(*(one(c) for c in wanted), return_exceptions=True)
         items: list[dict] = []
-        for result in results:
+        for cal, result in zip(wanted, results):
+            if isinstance(result, SourceError) and result.code == "unauthorized":
+                self.source(cal["provider"]).revoke(cal["account"])  # the source shows it as "reconnect"; the others keep showing
+                continue
             if isinstance(result, SourceError) and result.code in SKIPPABLE:
                 continue  # a calendar that vanished or lost its access must not hide the others
             if isinstance(result, BaseException):
@@ -213,7 +222,8 @@ class Hub:
             try:
                 got = await source.reminders()
             except SourceError as error:
-                failure = failure or error
+                if error.code != "unauthorized":
+                    failure = failure or error
                 continue
             states.append(got.get("access", "granted"))
             items += [{**r, "id": SEPARATOR.join((source.kind, r["account"], r["id"]))} for r in got.get("items", [])]

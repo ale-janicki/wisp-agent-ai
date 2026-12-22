@@ -13,6 +13,7 @@ export function ConnectGoogle({ status, reload }: { status: Status; reload: () =
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const google = providerStatus(status, "google");
+  const another = google.connected === true;
   const [connecting, setConnecting] = useState(google.connecting === true);
   useEffect(() => setConnecting(google.connecting === true), [google.connecting]);
 
@@ -86,9 +87,13 @@ export function ConnectGoogle({ status, reload }: { status: Status; reload: () =
     <div className={styles.connect}>
       <div className={styles.connectRow}>
         <button type="button" className={styles.connectButton} disabled={connecting} onClick={() => void connect()}>
-          <span className={styles.connectName}>{connecting ? "Conectando ao Google…" : "Conectar Google"}</span>
+          <span className={styles.connectName}>{connecting ? "Conectando ao Google…" : another ? "Conectar outra conta Google" : "Conectar Google"}</span>
           <span className={styles.caption}>
-            {connecting ? "Termine o login no navegador; o Wisp espera até 5 minutos." : "Seus eventos, convites e respostas, direto do Google Agenda."}
+            {connecting
+              ? "Termine o login no navegador; o Wisp espera até 5 minutos."
+              : another
+                ? "Escolha no navegador a outra conta; os eventos de todas aparecem juntos."
+                : "Seus eventos, convites e respostas, direto do Google Agenda."}
           </span>
         </button>
         {connecting && (
