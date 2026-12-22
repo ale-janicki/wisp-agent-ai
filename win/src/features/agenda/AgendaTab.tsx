@@ -129,11 +129,13 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
       return (
         <MonthView
           anchor={agenda.anchor}
+          jump={agenda.jump}
           events={agenda.events}
           now={current}
           selectedId={selectedId}
           colorOf={agenda.colorOf}
           loading={agenda.loading}
+          onVisible={agenda.scrolledMonth}
           onSelect={agenda.select}
           onOpenDay={(d) => agenda.focus(d, "day")}
           onBackground={agenda.closeDetail}
