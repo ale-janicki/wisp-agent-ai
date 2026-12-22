@@ -47,6 +47,7 @@ export function ConnectGoogle({ status, reload }: { status: Status; reload: () =
               Abrir Google Cloud
             </button>
           </li>
+          <li>Em Tela de consentimento OAuth, escolha Externo e adicione o seu e-mail como usuário de teste.</li>
           <li>Crie um cliente OAuth do tipo App para computador e baixe o credentials.json.</li>
           <li>Cole o conteúdo do arquivo aqui e salve; ele fica protegido para a sua conta do Windows.</li>
         </ol>
