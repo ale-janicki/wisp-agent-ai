@@ -299,75 +299,119 @@ def test_a_half_done_rename_apply_rolls_back_and_says_so(root, monkeypatch):
     assert (root / "r1.md").read_text(encoding="utf-8") == "[[Sem]]\n" and (root / "r2.md").read_text(encoding="utf-8") == "[[Sem]]\n"
 
 
-def test_size_is_read_with_stat_and_the_watcher_survives_idleness(root, monkeypatch):
+def test_size_is_read_with_stat(root):
+    assert Vault(root).size("Inicio.md") == (root / "Inicio.md").stat().st_size
+
+
+class WatchHost:
+    def __init__(self):
+        self.events = []
+
+    def publish_feature(self, *a, **k):
+        self.events.append(k)
+
+    def paths(self):
+        return {p for k in self.events for p in k.get("paths", [])}
+
+
+async def until(predicate, seconds=5.0):
+    import asyncio
+
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not predicate():
+        assert asyncio.get_running_loop().time() < deadline, "the watcher did not report in time"
+        await asyncio.sleep(0.02)
+
+
+def test_the_watcher_reports_changes_from_the_os_without_polling_and_stays_quiet_when_idle(root, monkeypatch):
     import asyncio
 
     from wisp.serve.features import brain
 
-    assert Vault(root).size("Inicio.md") == (root / "Inicio.md").stat().st_size
-
-    class Host:
-        def __init__(self):
-            self.events = []
-
-        def publish_feature(self, *a, **k):
-            self.events.append((a, k))
-
-    monkeypatch.setattr(brain, "POLL_SECONDS", 0.01)
-    monkeypatch.setattr(brain, "WATCH_IDLE_POLL_SECONDS", 0.02)
-    monkeypatch.setattr(brain, "WATCH_IDLE_SECONDS", 0.05)
+    # no timer can explain a report: reconcile is a day away, so only the OS notification can wake the loop
+    monkeypatch.setattr(brain, "WATCH_RECONCILE_SECONDS", 86400.0)
+    monkeypatch.setattr(brain, "WATCH_DEBOUNCE_SECONDS", 0.05)
+    scans = []
+    real = watch.snapshot
+    monkeypatch.setattr(watch, "snapshot", lambda vault: scans.append(1) or real(vault))
 
     async def scenario():
-        host = Host()
+        host = WatchHost()
         rt = brain.Runtime(host)
         rt.vault = Vault(root)
-        rt.touch()
         task = asyncio.get_running_loop().create_task(brain.watch_loop(rt, rt.vault))
-        await asyncio.sleep(0.2)
-        assert not task.done()
+        await asyncio.sleep(0.3)
+        started = len(scans)
+        await asyncio.sleep(0.5)
+        assert len(scans) == started and not task.done() and host.events == []
         (root / "externa.md").write_text("oi", encoding="utf-8")
-        await asyncio.sleep(0.2)
-        assert any("externa.md" in k.get("paths", []) for _, k in host.events)
-        task.cancel()
-        # a loop that restarts reports what changed while nobody was watching
-        (root / "outra.md").write_text("oi", encoding="utf-8")
+        await until(lambda: "externa.md" in host.paths())
+        assert rt.dirty is True
         host.events.clear()
-        task = asyncio.get_running_loop().create_task(brain.watch_loop(rt, rt.vault))
-        await asyncio.sleep(0.1)
-        assert any("outra.md" in k.get("paths", []) for _, k in host.events)
+        (root / ".git").mkdir(exist_ok=True)
+        (root / ".git" / "index").write_text("x", encoding="utf-8")
+        await asyncio.sleep(0.4)
+        assert host.events == []
         task.cancel()
 
     asyncio.run(scenario())
 
 
-def test_watcher_stops_after_a_long_silence_and_the_next_request_catches_up(root, monkeypatch):
+def test_a_restarted_watcher_rescans_instead_of_trusting_the_old_snapshot(root, monkeypatch):
     import asyncio
 
     from wisp.serve.features import brain
 
-    class Host:
-        def __init__(self):
-            self.events = []
-
-        def publish_feature(self, *a, **k):
-            self.events.append(k)
-
-    monkeypatch.setattr(brain, "POLL_SECONDS", 0.01)
-    monkeypatch.setattr(brain, "WATCH_IDLE_POLL_SECONDS", 0.02)
-    monkeypatch.setattr(brain, "WATCH_IDLE_SECONDS", 0.03)
-    monkeypatch.setattr(brain, "WATCH_STOP_SECONDS", 0.1)
+    monkeypatch.setattr(brain, "WATCH_RECONCILE_SECONDS", 86400.0)
+    monkeypatch.setattr(brain, "WATCH_DEBOUNCE_SECONDS", 0.05)
 
     async def scenario():
-        host = Host()
+        host = WatchHost()
         rt = brain.Runtime(host)
         rt.vault = Vault(root)
-        rt.touch()
         task = asyncio.get_running_loop().create_task(brain.watch_loop(rt, rt.vault))
-        await asyncio.wait_for(task, 2)
+        await asyncio.sleep(0.3)
+        stale = rt.snapshot
+        assert stale is not None
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         (root / "enquanto-dormia.md").write_text("oi", encoding="utf-8")
+        (root / "Inicio.md").unlink()
+        host.events.clear()
+        brain.ensure_watch(rt, rt.vault)
+        await until(lambda: {"enquanto-dormia.md", "Inicio.md"} <= host.paths())
+        assert rt.snapshot is not stale and "enquanto-dormia.md" in rt.snapshot and "Inicio.md" not in rt.snapshot
+        rt.task.cancel()
+
+    asyncio.run(scenario())
+
+
+def test_without_an_os_watch_the_loop_falls_back_to_slow_polling_and_a_new_vault_replaces_the_old_watch(root, tmp_path, monkeypatch):
+    import asyncio
+
+    from wisp.serve.features import brain
+
+    def refuse(*a, **k):
+        raise OSError("volume without change notifications")
+
+    monkeypatch.setattr(watch, "VaultWatcher", refuse)
+    monkeypatch.setattr(brain, "WATCH_FALLBACK_POLL_SECONDS", 0.05)
+
+    async def scenario():
+        host = WatchHost()
+        rt = brain.Runtime(host)
+        rt.vault = Vault(root)
+        brain.ensure_watch(rt, rt.vault)
+        await asyncio.sleep(0.2)
+        (root / "sem-aviso.md").write_text("oi", encoding="utf-8")
+        await until(lambda: "sem-aviso.md" in host.paths())
+        first = rt.task
+        other = tmp_path / "outro"
+        other.mkdir()
+        rt.vault = Vault(other)
         brain.ensure_watch(rt, rt.vault)
         await asyncio.sleep(0.1)
-        assert any("enquanto-dormia.md" in k.get("paths", []) for k in host.events)
+        assert first.cancelled() and rt.task is not first and not rt.task.done()
         rt.task.cancel()
 
     asyncio.run(scenario())

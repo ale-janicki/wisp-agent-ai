@@ -135,6 +135,28 @@ def test_saving_a_drawing_turns_a_pasted_image_into_a_vault_file(client, vault_r
     assert reopened["files"]["img1"]["dataURL"].startswith("data:image/png;base64,")
 
 
+def test_pasted_images_use_the_macs_name_and_collision_suffix_next_to_the_drawing(client, vault_root, monkeypatch):
+    import datetime as dt
+
+    class Frozen(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 22, 9, 30, 15, 123456)
+
+    monkeypatch.setattr(brain, "datetime", Frozen)
+    folder = vault_root / "desenhos"
+    folder.mkdir()
+    path = client.post("/api/brain/drawing/new", headers=AUTH, json={"kind": "excalidraw", "folder": "desenhos"}).json()["path"]
+    url = "data:image/png;base64,iVBORw0KGgo="
+    for _ in range(2):
+        opened = client.get("/api/brain/drawing", params={"path": path}, headers=AUTH).json()
+        scene = json.loads(opened["scene"])
+        scene["elements"] = [{"id": "e1", "type": "image", "fileId": f"img{_}", "isDeleted": False}]
+        scene["files"] = {f"img{_}": {"id": f"img{_}", "mimeType": "image/png", "dataURL": url}}
+        assert client.put("/api/brain/drawing", headers=AUTH, json={"path": path, "scene": json.dumps(scene), "hash": opened["hash"]}).status_code == 200
+    assert sorted(p.name for p in folder.iterdir() if p.name.startswith("Pasted")) == ["Pasted Image 20261222093015_123.png", "Pasted Image 20261222093015_123_0.png"]
+
+
 def test_a_failed_drawing_save_removes_the_images_it_just_wrote(client, vault_root, monkeypatch):
     from wisp.serve.features.brain.vault import Vault
 

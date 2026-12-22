@@ -26,10 +26,9 @@ from . import checkbox, daily, document, drawing, merge, refactor, watch
 from .refactor import FileResolver
 from .vault import Busy, Exists, InvalidName, Missing, Outside, ReadOnly, Vault, VaultError, strict_text
 
-POLL_SECONDS = float(os.environ.get("WISP_BRAIN_POLL", "1.0"))
-WATCH_IDLE_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_IDLE", "300"))
-WATCH_IDLE_POLL_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_IDLE_POLL", "20.0"))
-WATCH_STOP_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_STOP", "1800"))
+WATCH_DEBOUNCE_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_DEBOUNCE", "0.4"))
+WATCH_RECONCILE_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_RECONCILE", "300"))
+WATCH_FALLBACK_POLL_SECONDS = float(os.environ.get("WISP_BRAIN_WATCH_FALLBACK_POLL", "20"))
 CATALOG_MAX_AGE = 3.0
 MAX_ATTACHMENT = 25 * 1024 * 1024
 EXCALIDRAW_CSP = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -76,6 +75,7 @@ class Runtime:
         self.dirty = True
         self.index: BrainIndex | None = None
         self.task: asyncio.Task | None = None
+        self.task_vault: Vault | None = None
         self.lock = threading.Lock()
         self.last_seen = time.monotonic()
         self.snapshot: watch.Snapshot | None = None
@@ -194,29 +194,54 @@ async def poll_once(rt: Runtime, vault: Vault, before: watch.Snapshot) -> watch.
 
 
 async def watch_loop(rt: Runtime, vault: Vault) -> None:
-    """Measured on a 3.7k-entry vault: one snapshot is ~55 ms, so 1 s polling would cost ~5% of a core. Polls every POLL_SECONDS while the Brain
-    is being used, every WATCH_IDLE_POLL_SECONDS (~0.3%) after WATCH_IDLE_SECONDS without a request, and stops after WATCH_STOP_SECONDS. The last
-    snapshot stays on the runtime, so the loop that `ensure_watch` starts on the next request reports everything that changed meanwhile."""
-    before = rt.snapshot if rt.snapshot is not None and rt.vault is vault else None
-    if before is None:
-        before = await asyncio.to_thread(watch.snapshot, vault)
-    else:
-        before = await poll_once(rt, vault, before)
-    rt.snapshot = before
-    while rt.vault is vault:
-        quiet = time.monotonic() - rt.last_seen
-        if quiet >= WATCH_STOP_SECONDS:
-            return
-        await asyncio.sleep(max(POLL_SECONDS, WATCH_IDLE_POLL_SECONDS) if quiet >= WATCH_IDLE_SECONDS else POLL_SECONDS)
-        if rt.vault is not vault:
-            break
-        before = await poll_once(rt, vault, before)
+    """Runs for as long as the vault is the configured one, like the Mac's FSEvents stream: the OS reports changes (`watch.VaultWatcher`), so
+    nothing is scanned while the vault is quiet. Each burst is debounced and answered with one snapshot diff (~55 ms on a 3.7k-entry vault), which
+    is what gets published. Every WATCH_RECONCILE_SECONDS a rescan also runs, to catch what the OS dropped (event buffer overflow, sleep/resume);
+    if the OS watch cannot start (unsupported volume) that rescan is the fallback poll, every WATCH_FALLBACK_POLL_SECONDS. The last snapshot stays
+    on the runtime and the loop always rescans when it starts, so one that restarts reports everything that changed meanwhile."""
+    loop = asyncio.get_running_loop()
+    woke = asyncio.Event()
+
+    def wake() -> None:
+        try:
+            loop.call_soon_threadsafe(woke.set)
+        except RuntimeError:
+            pass
+
+    try:
+        watcher = watch.VaultWatcher(vault.root, wake)
+    except (OSError, RuntimeError):
+        watcher = None
+    try:
+        before = rt.snapshot if rt.snapshot is not None and rt.vault is vault else None
+        if before is None:
+            before = await asyncio.to_thread(watch.snapshot, vault)
+        else:
+            before = await poll_once(rt, vault, before)
         rt.snapshot = before
+        interval = WATCH_RECONCILE_SECONDS if watcher else WATCH_FALLBACK_POLL_SECONDS
+        while rt.vault is vault:
+            try:
+                await asyncio.wait_for(woke.wait(), interval)
+                await asyncio.sleep(WATCH_DEBOUNCE_SECONDS)
+            except TimeoutError:
+                pass
+            woke.clear()
+            if rt.vault is not vault:
+                break
+            before = await poll_once(rt, vault, before)
+            rt.snapshot = before
+    finally:
+        if watcher:
+            watcher.stop()
 
 
 def ensure_watch(rt: Runtime, vault: Vault) -> None:
     rt.touch()
-    if rt.task is None or rt.task.done() or rt.vault is not vault:
+    if rt.task is None or rt.task.done() or rt.vault is not vault or rt.task_vault is not vault:
+        if rt.task is not None and not rt.task.done():
+            rt.task.cancel()
+        rt.task_vault = vault
         rt.task = asyncio.get_running_loop().create_task(watch_loop(rt, vault))
 
 
@@ -581,9 +606,9 @@ async def put_drawing(request: Request, rt: Runtime, vault: Vault) -> Response:
         folder = PurePosixPath(rel).parent.as_posix()
         stem = f"Pasted Image {datetime.now():%Y%m%d%H%M%S_%f}"[:-3]
         suffix = drawing.IMAGE_EXTENSION.get(mime, "png")
-        name, n = f"{stem}.{suffix}", 2
+        name, n = f"{stem}.{suffix}", 0
         while vault.exists(name if folder == "." else f"{folder}/{name}"):
-            name, n = f"{stem} {n}.{suffix}", n + 1
+            name, n = f"{stem}_{n}.{suffix}", n + 1
         target = name if folder == "." else f"{folder}/{name}"
         vault.write_bytes_atomic(vault.path(target, write=True), data)
         created.append(target)
