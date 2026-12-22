@@ -27,11 +27,11 @@ from wisp.harness_merge import (
     remove_claude_md_block,
     render,
 )
-from wisp.paths import WispPaths, exe, resources_root, venv_bin
+from wisp.paths import WispPaths, exe, launcher, resources_root, venv_bin
 from wisp.report import Detail, StepReport
 from wisp.runner import Runner
 from wisp.serve.claude_session import ClaudeNotFound, resolve_launch
-from wisp.serve.guards import GuardsUnavailable, quote_command, wisp_binary
+from wisp.serve.guards import GuardsUnavailable, hook_program, wisp_binary
 from wisp.setup.folder import seed_folder, wisp_root
 from wisp.soul_config import effective_source, load_soul
 
@@ -144,10 +144,12 @@ def _is_ours(output: str, wisp_bin: str, server: str = "email") -> bool:
     lines = [line.strip() for line in output.splitlines()]
     command = next((line.split(":", 1)[1].strip() for line in lines if line.startswith("Command:")), None)
     args = next((line.split(":", 1)[1].split() for line in lines if line.startswith("Args:")), None)
+    program, *prefix = launcher(wisp_bin)
     if command is not None:
-        return command == wisp_bin and (args is None or args == ["mcp", server])
+        return (command == wisp_bin and (args is None or args == ["mcp", server])) or (command == program and args == [*prefix, "mcp", server])
     tokens = [t for t in output.split() if t not in ("Command:", "Args:")]
-    return any(t == wisp_bin and tokens[i + 1 : i + 3] == ["mcp", server] for i, t in enumerate(tokens))
+    wanted = ([wisp_bin, "mcp", server], [program, *prefix, "mcp", server])
+    return any(tokens[i : i + len(w)] == list(w) for i in range(len(tokens)) for w in wanted)
 
 
 def runtime_wisp(paths: WispPaths) -> str:
@@ -165,7 +167,7 @@ def _register(runner: Runner, paths: WispPaths, cfg: WispConfig, name: str, serv
         if _is_ours(current.stdout, wisp_bin, server):
             return "present", None
         return "foreign", foreign
-    added = runner.run([*claude, "mcp", "add", "--scope", "user", name, "--", wisp_bin, "mcp", server])
+    added = runner.run([*claude, "mcp", "add", "--scope", "user", name, "--", *launcher(wisp_bin), "mcp", server])
     if added.exit != 0:
         return "failed", failure
     return "added", None
@@ -203,7 +205,7 @@ def _windows_hooks(ours: dict) -> None:
     binary = wisp_binary()
     if binary is None:
         raise GuardsUnavailable(NO_WISP_BIN)
-    program = quote_command(binary, "win32")
+    program = hook_program(binary, "win32")
     for groups in ours.get("hooks", {}).values():
         for group in groups:
             for hook in group.get("hooks", []):

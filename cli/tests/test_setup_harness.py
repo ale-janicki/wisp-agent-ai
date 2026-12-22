@@ -6,7 +6,7 @@ import pytest
 from wisp.cli import main
 from wisp.config import WispConfig, save_config
 from wisp.harness_merge import render_agente
-from wisp.paths import WispPaths, resources_root
+from wisp.paths import WispPaths, launcher, resources_root
 from wisp.runner import FakeRunner
 from wisp.setup.harness import BRAIN_MCP_ALLOW, MAC_ALLOW, MCP_ALLOW, setup_harness
 
@@ -598,7 +598,7 @@ def test_windows_hooks_use_quoted_wisp_binary(fake_home, monkeypatch):
     _windows(monkeypatch, "C:\\wisp\\runtime\\venv\\Scripts\\wisp.exe")
     _run(fake_home)
     commands = _hook_commands(fake_home)
-    program = '"C:/wisp/runtime/venv/Scripts/wisp.exe"'
+    program = '"C:/wisp/runtime/venv/Scripts/python.exe" -m wisp'
     assert len(commands) == 12 and all(c.startswith(program + " hook ") for c in commands)
     assert not any(".local/bin/wisp hook" in c for c in commands)
     settings = json.loads((fake_home / ".claude/settings.json").read_text())["hooks"]
@@ -634,8 +634,9 @@ def test_windows_mcp_registers_real_exe(fake_home, monkeypatch):
     runner = FakeRunner()
     setup_harness(runner, _paths(fake_home), _cfg(fake_home), dry_run=False)
     adds = [c for c in runner.calls if c[1:3] == ["mcp", "add"]]
-    expected = str(_paths(fake_home).runtime / "venv/Scripts/wisp.exe")
-    assert adds and all(c[7] == expected for c in adds)
+    expected = launcher(str(_paths(fake_home).runtime / "venv/Scripts/wisp.exe"))
+    assert expected[1:] == ["-m", "wisp"] and expected[0].endswith("python.exe")
+    assert adds and all(c[7:10] == expected for c in adds) and all(c[10] == "mcp" for c in adds)
 
 
 def test_is_ours_recognises_mac_form_on_mac(fake_home):
@@ -663,7 +664,7 @@ def test_windows_allow_rules_use_quoted_program(fake_home, monkeypatch):
     _windows(monkeypatch, "C:\\wisp\\wisp.exe")
     _run(fake_home)
     allow = _settings(fake_home)["permissions"]["allow"]
-    assert 'Bash("C:/wisp/wisp.exe" topic:*)' in allow and 'Bash("C:/wisp/wisp.exe" aprender listar:*)' in allow
+    assert 'Bash("C:/wisp/python.exe" -m wisp topic:*)' in allow and 'Bash("C:/wisp/python.exe" -m wisp aprender listar:*)' in allow
     assert not any("~/.local/bin/wisp" in rule for rule in allow)
 
 
@@ -680,11 +681,11 @@ def test_windows_path_change_leaves_one_set(fake_home, monkeypatch):
     after = _settings(fake_home)
     commands = _hook_commands(fake_home)
     assert len(commands) == 13 and "echo mine" in commands
-    assert sum(c.startswith('"D:/new/wisp.exe" hook ') for c in commands) == 12
+    assert sum(c.startswith('"D:/new/python.exe" -m wisp hook ') for c in commands) == 12
     assert not any("old" in c for c in commands)
     assert after["hooks"]["Stop"][0] == {"hooks": [mine]}
     allow = after["permissions"]["allow"]
-    assert 'Bash("D:/new/wisp.exe" topic:*)' in allow and "Bash(echo:*)" in allow
+    assert 'Bash("D:/new/python.exe" -m wisp topic:*)' in allow and "Bash(echo:*)" in allow
     assert not any("C:/old" in rule for rule in allow)
 
 

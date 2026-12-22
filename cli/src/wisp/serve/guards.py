@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wisp.paths import WispPaths, exe, venv_bin
+from wisp.paths import WispPaths, exe, launcher, venv_bin
 
 MATCHER = "Bash|Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Glob"
 HOOKS = ("guard-secrets", "guard-telegram", "guard-destructive", "guard-lessons", "guard-agenda", "guard-outbound")
@@ -66,8 +66,13 @@ def quote_command(path: str, platform: str | None = None) -> str:
     return "'" + path.replace("'", "'\\''") + "'"
 
 
+def hook_program(wisp_binary: str, platform: str | None = None) -> str:
+    program, *arguments = launcher(wisp_binary, platform)
+    return " ".join([quote_command(program, platform), *arguments])
+
+
 def guard_settings(wisp_binary: str, platform: str | None = None) -> dict:
-    quoted = quote_command(wisp_binary, platform)
+    quoted = hook_program(wisp_binary, platform)
     deny = DENY_RULES + (WINDOWS_DENY_RULES if (platform or sys.platform) == "win32" else [])
     hooks = [{"type": "command", "command": f"{quoted} hook {name}"} for name in HOOKS]
     recall = [{"type": "command", "command": f"{quoted} hook recall", "timeout": RECALL_TIMEOUT}]

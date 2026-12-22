@@ -8,7 +8,9 @@ import sys
 
 import uvicorn
 
+from wisp.paths import WispPaths
 from wisp.serve.app import create_app
+from wisp.setup.launcher_migration import migrate_launchers
 
 
 def take_token() -> str:
@@ -23,6 +25,13 @@ def main(argv: list[str] | None = None) -> int:
     if not token:
         print("wisp-serve: WISP_SERVE_TOKEN is required", file=sys.stderr)
         return 2
+    try:
+        moved = migrate_launchers(WispPaths.current())
+    except Exception as error:
+        print(f"wisp-serve: launcher migration failed ({type(error).__name__})", file=sys.stderr)
+    else:
+        if moved:
+            print(f"wisp-serve: launcher moved to python -m wisp in {', '.join(moved)}", file=sys.stderr)
     config = uvicorn.Config(create_app(token), host="127.0.0.1", port=args.port, log_level="warning",
                             access_log=False, timeout_graceful_shutdown=3)
     server = uvicorn.Server(config)

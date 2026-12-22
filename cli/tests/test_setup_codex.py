@@ -475,7 +475,7 @@ def test_windows_codex_config_uses_real_exe(fake_home, monkeypatch):
     monkeypatch.setattr("wisp.paths.sys.platform", "win32")
     sync_codex(_paths(fake_home), _cfg(fake_home), dry_run=False)
     table = tomllib.loads((_codex(fake_home) / "config.toml").read_text())["mcp_servers"]["wisp-email"]
-    assert table["command"] == str(_paths(fake_home).runtime / "venv/Scripts/wisp.exe")
+    assert table["command"] == str(_paths(fake_home).runtime / "venv/Scripts/python.exe") and table["args"] == ["-m", "wisp", "mcp", "email"]
 
 
 def test_mac_codex_config_keeps_venv_bin(fake_home):

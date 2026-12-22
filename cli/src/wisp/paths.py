@@ -43,6 +43,15 @@ def exe(name: str) -> str:
     return f"{name}.exe" if sys.platform == "win32" else name
 
 
+def launcher(binary: str, platform: str | None = None) -> list[str]:
+    """Command that starts the Wisp CLI. On Windows uv replaces Scripts\\wisp.exe on every update and cannot while it runs,
+    so long-lived callers (MCP servers, hooks) start the venv interpreter with the module instead."""
+    name = binary.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if (platform or sys.platform) != "win32" or name != "wisp.exe":
+        return [binary]
+    return [str(PureWindowsPath(binary).with_name("python.exe")), "-m", "wisp"]
+
+
 def resources_root() -> Path:
     env = os.environ.get("WISP_RESOURCES")
     return Path(env) if env else Path(__file__).resolve().parents[3]

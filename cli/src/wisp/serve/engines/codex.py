@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from wisp.paths import launcher
 from wisp.serve.claude_session import ClaudeNotFound, Event, _run_shell, _usable, resolve_launch
 from wisp.serve.engines import DISPLAY
 from wisp.serve.engines.process import run_command
@@ -157,7 +158,8 @@ def mcp_overrides(wisp_binary: str, owned: set[str] | frozenset[str] = frozenset
     platform = platform or sys.platform
 
     def fields(server: str, env: str, timeout: str = "660", tools: str | None = None) -> list[tuple[str, str]]:
-        return [("command", toml_string(wisp_binary)), ("args", f'["mcp", "{server}"]'), ("env_vars", env),
+        program, *prefix = launcher(wisp_binary, platform)
+        return [("command", toml_string(program)), ("args", json.dumps([*prefix, "mcp", server])), ("env_vars", env),
                 ("default_tools_approval_mode", '"approve"'), ("startup_timeout_sec", "30"),
                 ("tool_timeout_sec", timeout)] + ([("enabled_tools", tools)] if tools else []) + [("enabled", "true")]
 
