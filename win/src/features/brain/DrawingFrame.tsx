@@ -10,6 +10,24 @@ import styles from "./Drawing.module.css";
 export const SAVE_DELAY_MS = 600;
 export const READY_TIMEOUT_MS = 8000;
 export const MISSING_BUILD = "O Excalidraw não está dentro do app. Rode scripts/build-excalidraw.sh e gere o app de novo.";
+/** Like the Mac's close: ask the page for a last save and wait at most this long for it to answer. */
+export const CLOSE_WAIT_MS = 3000;
+const CLOSE_POLL_MS = 25;
+
+/** What a mounted (non-inline) drawing offers its tab: is something still unsaved, and settle it before the frame goes away. */
+type Closer = { busy: () => boolean; settle: () => Promise<string | null> };
+const closers = new Map<string, Closer>();
+
+/** True while the open drawing at `path` has edits that are not on disk yet. */
+export const drawingBusy = (path: string): boolean => closers.get(path)?.busy() ?? false;
+
+/** Waits for the drawing's pending save before it is closed; resolves to a warning to show when edits could not be saved, else null. */
+export const settleDrawing = (path: string): Promise<string | null> => closers.get(path)?.settle() ?? Promise.resolve(null);
+
+async function waitUntil(done: () => boolean, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!done() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, CLOSE_POLL_MS));
+}
 
 type Bridge = { type: string; scene?: string; link?: string; message?: string; format?: string; data?: string };
 export type ExportRequest = { format: "png" | "svg"; key: number } | null;
@@ -45,9 +63,15 @@ export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNo
   const pendingScene = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [external, setExternal] = useState(false);
+  const [external, setExternalState] = useState(false);
+  const externalRef = useRef(false);
+  const readyRef = useRef(false);
   const [note, setNote] = useState<string | null>(null);
   editingRef.current = editing;
+  const setExternal = useCallback((value: boolean) => {
+    externalRef.current = value;
+    setExternalState(value);
+  }, []);
 
   const send = useCallback(
     (message: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ wisp: JSON.stringify(message) }, origin),
@@ -67,7 +91,7 @@ export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNo
     } catch (e) {
       setFailure(`Não consegui desenhar ${path}${e instanceof ApiError ? ` (erro ${e.status})` : ""}`);
     }
-  }, [api, path, send, onReadOnly]);
+  }, [api, path, send, onReadOnly, setExternal]);
 
   const write = useCallback(
     async (scene: string, force = false, keepAfter = false) => {
@@ -90,8 +114,44 @@ export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNo
         }
       }
     },
-    [api, path],
+    [api, path, setExternal],
   );
+
+  const settle = useCallback(async (): Promise<string | null> => {
+    clearTimeout(timer.current);
+    if (readOnly.current) return null;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    if (dirty.current && readyRef.current) {
+      send({ type: "requestSave" });
+      await waitUntil(() => !dirty.current || externalRef.current, CLOSE_WAIT_MS);
+    }
+    const lost = dirty.current && !pendingScene.current && !externalRef.current;
+    const scene = pendingScene.current;
+    if (scene) {
+      try {
+        await write(scene, false, true);
+      } catch {
+        return `Não consegui salvar nem guardar uma cópia das últimas edições de ${name}.`;
+      }
+      // Still pending after the write: the disk refused it and a copy went to brain-recuperado instead.
+      if (pendingScene.current === scene) {
+        pendingScene.current = null;
+        return externalRef.current
+          ? `${name} mudou fora do Wisp. Suas edições foram guardadas em brain-recuperado.`
+          : `Não consegui salvar ${name}. Suas edições foram guardadas em brain-recuperado.`;
+      }
+    }
+    return lost ? `Não consegui salvar as últimas edições de ${name}: a página não respondeu a tempo.` : null;
+  }, [path, send, write]);
+
+  useEffect(() => {
+    if (inline) return;
+    const closer: Closer = { busy: () => dirty.current || pendingScene.current !== null, settle };
+    closers.set(path, closer);
+    return () => {
+      if (closers.get(path) === closer) closers.delete(path);
+    };
+  }, [inline, path, settle]);
 
   useEffect(
     () =>
@@ -115,6 +175,7 @@ export function DrawingFrame({ api, info, path, editing, exportRequest, onOpenNo
       }
       switch (message.type) {
         case "ready":
+          readyRef.current = true;
           setReady(true);
           void load();
           break;

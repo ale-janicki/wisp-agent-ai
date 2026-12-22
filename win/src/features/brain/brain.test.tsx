@@ -3,11 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { createFeatureBus, type FeatureBus } from "../../api/featureEvents";
 import { ShellContext } from "../../shell/context";
-import { BrainTab } from "./BrainTab";
+import { BrainTab, resetBrainSession } from "./BrainTab";
+
+const revealPath = vi.hoisted(() => vi.fn(async (_path: string) => undefined));
+vi.mock("../../shell/bridge", async (original) => ({ ...(await original<typeof import("../../shell/bridge")>()), revealPath }));
 
 const info = { port: 4242, token: "tok" };
+const SIDE_TOGGLE = "Backlinks, links, tópicos e tags";
 
-type Vault = { notes: Record<string, string>; bookmarks: string[]; configured: boolean; conflictOnce: boolean; mergeKind?: string; noLinks?: boolean; staleMerge?: boolean; calls: { method: string; path: string; query: URLSearchParams; body: any }[] };
+type Vault = { notes: Record<string, string>; bookmarks: string[]; configured: boolean; conflictOnce: boolean; mergeKind?: string; noLinks?: boolean; staleMerge?: boolean; graphGate?: Promise<void>; calls: { method: string; path: string; query: URLSearchParams; body: any }[] };
 
 function sidecar(vault: Vault): typeof fetch {
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
@@ -71,6 +75,7 @@ function sidecar(vault: Vault): typeof fetch {
       case "GET /recent":
         return json({ items: Object.keys(vault.notes).map((path) => ({ path, title: path.replace(".md", ""), modified: 1 })) });
       case "GET /graph":
+        await vault.graphGate;
         return json({ nodes: [], edges: [] });
       case "POST /rename/preview":
         return json({ id: "p1", from: body.from, to: body.to, is_folder: false, is_complete: true, link_count: vault.noLinks ? 0 : 2, file_count: vault.noLinks ? 0 : 1, skipped: [], drawings: [], edits: vault.noLinks ? [] : [{ path: "Inicio.md", count: 2 }] });
@@ -108,9 +113,23 @@ const fresh = (over: Partial<Vault> = {}): Vault => ({
 
 beforeEach(() => {
   localStorage.clear();
+  resetBrainSession();
+  revealPath.mockClear();
   navigate.mockReset();
   send.mockReset();
 });
+
+/** The tab strip only shows with two tabs: opens Ana, then Inicio beside it, goes back to Ana and edits it. */
+async function editAnaNextToInicio(typed: string) {
+  await userEvent.click((await screen.findAllByText("Ana"))[0]!);
+  await screen.findByText("Texto da Ana.");
+  fireEvent.contextMenu(within(screen.getByRole("tree")).getByText("Inicio"));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Abrir em nova aba" }));
+  await userEvent.click(await screen.findByRole("tab", { name: "Ana" }));
+  await screen.findByText("Texto da Ana.");
+  await userEvent.keyboard("{Control>}e{/Control}");
+  await userEvent.type(await screen.findByRole("textbox", { name: "Texto da nota" }), typed);
+}
 
 describe("Brain tab against a fake sidecar", () => {
   it("says so when the brain is not configured", async () => {
@@ -125,7 +144,8 @@ describe("Brain tab against a fake sidecar", () => {
     expect(await screen.findByText("Recentes")).toBeInTheDocument();
     await userEvent.click(within(screen.getByRole("tree")).getByText("Inicio"));
     expect(await screen.findByRole("heading", { level: 1, name: "Inicio" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Inicio", selected: true })).toBeInTheDocument();
+    // One open tab: the strip stays hidden, as on the Mac.
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
 
   it("follows a wikilink, marks the missing one, and offers to create it", async () => {
@@ -136,7 +156,7 @@ describe("Brain tab against a fake sidecar", () => {
     await waitFor(() => expect(missing).toHaveAttribute("title", "Nota que ainda não existe; clique para criar"));
     await userEvent.click(screen.getByRole("link", { name: "Ana" }));
     expect(await screen.findByText("Texto da Ana.")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /Backlinks/ }));
+    await userEvent.click(screen.getByRole("button", { name: SIDE_TOGGLE }));
     expect(await screen.findByText("Veja [[Ana]]")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Voltar" }));
     await userEvent.click(await screen.findByRole("link", { name: "Fantasma" }));
@@ -205,7 +225,7 @@ describe("Brain tab against a fake sidecar", () => {
     expect(vault.calls.find((c) => c.path === "/api/brain/rename/preview")?.body).toEqual({ from: "Ana.md", to: "gente/Ana Maria.md" });
     await userEvent.click(screen.getByRole("button", { name: "Mover e atualizar" }));
     await waitFor(() => expect(vault.notes["gente/Ana Maria.md"]).toBeDefined());
-    expect(await screen.findByRole("tab", { name: "gente/Ana Maria".split("/")[1]! })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Ana Maria" })).toBeInTheDocument();
   });
 
   it("applies a rename at once, without a second confirmation, when no link needs rewriting", async () => {
@@ -292,11 +312,8 @@ describe("Brain tab against a fake sidecar", () => {
   it("leaves a recovery copy when the tab is closed with text the disk refused", async () => {
     const vault = fresh({ conflictOnce: true, mergeKind: "conflict" });
     render(<Harness vault={vault} />);
-    await userEvent.click((await screen.findAllByText("Ana"))[0]!);
-    await screen.findByText("Texto da Ana.");
-    await userEvent.keyboard("{Control>}e{/Control}");
-    await userEvent.type(await screen.findByRole("textbox", { name: "Texto da nota" }), "minha edicao");
-    await userEvent.click(screen.getByRole("button", { name: "Fechar aba" }));
+    await editAnaNextToInicio("minha edicao");
+    await userEvent.click(screen.getAllByRole("button", { name: "Fechar aba" })[0]!);
     await waitFor(() => expect(vault.calls.some((c) => c.path === "/api/brain/recover")).toBe(true));
     expect(vault.calls.find((c) => c.path === "/api/brain/recover")?.body.text).toContain("minha edicao");
   });
@@ -304,11 +321,8 @@ describe("Brain tab against a fake sidecar", () => {
   it("merges a clean conflict into the disk when the tab is closed, without a recovery copy", async () => {
     const vault = fresh({ conflictOnce: true });
     render(<Harness vault={vault} />);
-    await userEvent.click((await screen.findAllByText("Ana"))[0]!);
-    await screen.findByText("Texto da Ana.");
-    await userEvent.keyboard("{Control>}e{/Control}");
-    await userEvent.type(await screen.findByRole("textbox", { name: "Texto da nota" }), "minha edicao");
-    await userEvent.click(screen.getByRole("button", { name: "Fechar aba" }));
+    await editAnaNextToInicio("minha edicao");
+    await userEvent.click(screen.getAllByRole("button", { name: "Fechar aba" })[0]!);
     await waitFor(() => expect(vault.notes["Ana.md"]).toContain("+texto que veio do disco"));
     expect(vault.calls.some((c) => c.path === "/api/brain/recover")).toBe(false);
   });
@@ -316,11 +330,8 @@ describe("Brain tab against a fake sidecar", () => {
   it("falls back to the recovery copy when the disk changes again during the merge on close", async () => {
     const vault = fresh({ conflictOnce: true, staleMerge: true });
     render(<Harness vault={vault} />);
-    await userEvent.click((await screen.findAllByText("Ana"))[0]!);
-    await screen.findByText("Texto da Ana.");
-    await userEvent.keyboard("{Control>}e{/Control}");
-    await userEvent.type(await screen.findByRole("textbox", { name: "Texto da nota" }), "minha edicao");
-    await userEvent.click(screen.getByRole("button", { name: "Fechar aba" }));
+    await editAnaNextToInicio("minha edicao");
+    await userEvent.click(screen.getAllByRole("button", { name: "Fechar aba" })[0]!);
     await waitFor(() => expect(vault.calls.some((c) => c.path === "/api/brain/recover")).toBe(true));
     expect(vault.calls.find((c) => c.path === "/api/brain/recover")?.body.text).toContain("minha edicao");
     expect(vault.notes["Ana.md"]).toBe("texto que veio do disco\n");
@@ -342,10 +353,7 @@ describe("Brain tab against a fake sidecar", () => {
 
   it("marks a tab with unsaved edits and clears the mark after the save", async () => {
     render(<Harness vault={fresh()} />);
-    await userEvent.click((await screen.findAllByText("Ana"))[0]!);
-    await screen.findByText("Texto da Ana.");
-    await userEvent.keyboard("{Control>}e{/Control}");
-    await userEvent.type(await screen.findByRole("textbox", { name: "Texto da nota" }), "x");
+    await editAnaNextToInicio("x");
     expect(await screen.findByRole("img", { name: "Não salvo" })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("img", { name: "Não salvo" })).not.toBeInTheDocument(), { timeout: 2500 });
   });
@@ -363,9 +371,10 @@ describe("Brain tab against a fake sidecar", () => {
     render(<Harness vault={fresh()} />);
     await userEvent.click((await screen.findAllByText("Inicio"))[0]!);
     await screen.findByRole("heading", { level: 1, name: "Inicio" });
-    await userEvent.click(screen.getByRole("button", { name: /Tópicos/ }));
+    await userEvent.click(screen.getByRole("button", { name: SIDE_TOGGLE }));
+    await userEvent.click(screen.getByRole("button", { name: "Tópicos" }));
     expect(screen.getAllByText("Inicio").length).toBeGreaterThan(1);
-    await userEvent.click(screen.getByRole("button", { name: /^Links/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Links" }));
     expect(await screen.findByRole("button", { name: /Fantasma \(criar\)/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Mais ações" }));
     expect(await screen.findByRole("menuitem", { name: "Inserir modelo: Reuniao" })).toBeInTheDocument();
@@ -404,7 +413,8 @@ describe("Brain tab against a fake sidecar", () => {
       act(() => bus.emit({ feature: "brain", type: "changed", paths: ["Inicio.md"] }));
       await waitFor(() => expect(screen.queryByRole("tab", { name: "Inicio" })).not.toBeInTheDocument(), { timeout: 3000 });
       expect(screen.getByText("Inicio.md foi apagada ou movida fora do Wisp.")).toBeInTheDocument();
-      expect(screen.getByRole("tab", { name: "Ana", selected: true })).toBeInTheDocument();
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { level: 3, name: "Ana" })).toBeInTheDocument();
     });
 
     it("keeps a background tab whose file only changed, and shows the new text when it comes back", async () => {
@@ -428,6 +438,93 @@ describe("Brain tab against a fake sidecar", () => {
       vault.notes["Inicio.md"] = text;
       await new Promise((resolve) => setTimeout(resolve, 900));
       expect(screen.getByRole("tab", { name: "Inicio" })).toBeInTheDocument();
+    });
+  });
+
+  describe("side panel", () => {
+    it("is closed by default, opens on the backlinks, and stays open when another note is opened", async () => {
+      render(<Harness vault={fresh()} />);
+      await userEvent.click((await screen.findAllByText("Ana"))[0]!);
+      await screen.findByText("Texto da Ana.");
+      expect(screen.queryByRole("complementary", { name: "Painel da nota" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Nenhuma nota aponta para esta.")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: SIDE_TOGGLE }));
+      const panel = screen.getByRole("complementary", { name: "Painel da nota" });
+      expect(within(panel).getByRole("button", { name: "Backlinks" })).toHaveAttribute("aria-pressed", "true");
+      expect(await within(panel).findByText("Veja [[Ana]]")).toBeInTheDocument();
+      await userEvent.click(within(panel).getByRole("button", { name: "Links" }));
+      expect(await within(panel).findByRole("button", { name: /Fantasma \(criar\)/ })).toBeInTheDocument();
+      await userEvent.click(within(screen.getByRole("tree")).getByText("Inicio"));
+      await screen.findByRole("heading", { level: 1, name: "Inicio" });
+      expect(screen.getByRole("button", { name: SIDE_TOGGLE })).toHaveAttribute("aria-pressed", "true");
+      expect(within(screen.getByRole("complementary", { name: "Painel da nota" })).getByRole("button", { name: "Links" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("lists the tags of the note and closes with the same toggle", async () => {
+      const vault = fresh();
+      vault.notes["Ana.md"] = "# Ana\n\nTexto da Ana. #projeto\n";
+      render(<Harness vault={vault} />);
+      await userEvent.click((await screen.findAllByText("Ana"))[0]!);
+      await screen.findByText(/Texto da Ana\./);
+      await userEvent.click(screen.getByRole("button", { name: SIDE_TOGGLE }));
+      await userEvent.click(screen.getByRole("button", { name: "Tags" }));
+      expect(within(screen.getByRole("complementary", { name: "Painel da nota" })).getAllByRole("button", { name: /#projeto/ }).length).toBeGreaterThan(0);
+      await userEvent.click(screen.getByRole("button", { name: SIDE_TOGGLE }));
+      expect(screen.queryByRole("complementary", { name: "Painel da nota" })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("graph or list", () => {
+    it("starts on the graph at each launch, even if the list was chosen before", async () => {
+      localStorage.setItem("wisp.brain.graph", "list");
+      render(<Harness vault={fresh()} />);
+      expect(await screen.findByRole("button", { name: "Grafo", pressed: true })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Lista", pressed: false })).toBeInTheDocument();
+    });
+
+    it("remembers the choice while the app runs and writes nothing to disk for it", async () => {
+      const { unmount } = render(<Harness vault={fresh()} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Lista" }));
+      unmount();
+      expect(localStorage.getItem("wisp.brain.graph")).toBeNull();
+      render(<Harness vault={fresh()} />);
+      expect(await screen.findByRole("button", { name: "Lista", pressed: true })).toBeInTheDocument();
+    });
+
+    it("says how many notes it is reading while the graph loads", async () => {
+      let release = () => {};
+      const vault = fresh({ graphGate: new Promise<void>((resolve) => (release = resolve)) });
+      render(<Harness vault={vault} />);
+      expect(await screen.findByText("Lendo notas… 2")).toBeInTheDocument();
+      release();
+      await waitFor(() => expect(screen.queryByText("Lendo notas… 2")).not.toBeInTheDocument());
+    });
+  });
+
+  describe("links that leave the brain", () => {
+    const linked = () =>
+      fresh({
+        notes: {
+          "Links.md": "# Links\n\n[abrir](file:///C:/dados/a%20b.txt) [rede](file://server/share/x.txt) [ssh](ssh://host/x) [js](javascript:alert(1)) [rel](pasta/x.txt)\n",
+        },
+      });
+
+    it("reveals a file: link in Explorer and never opens it", async () => {
+      render(<Harness vault={linked()} />);
+      await userEvent.click((await screen.findAllByText("Links"))[0]!);
+      await userEvent.click(await screen.findByRole("link", { name: "abrir" }));
+      expect(revealPath).toHaveBeenCalledWith("C:\\dados\\a b.txt");
+      expect(screen.queryByText(/por segurança/)).not.toBeInTheDocument();
+    });
+
+    it("warns, without opening anything, on other schemes, a network share and a relative path", async () => {
+      render(<Harness vault={linked()} />);
+      await userEvent.click((await screen.findAllByText("Links"))[0]!);
+      for (const [name, scheme] of [["ssh", "ssh"], ["js", "javascript"], ["rede", "file"], ["rel", "sem esquema"]] as const) {
+        await userEvent.click(await screen.findByRole("link", { name }));
+        expect(await screen.findByText(`Não abro links ${scheme}: por segurança.`)).toBeInTheDocument();
+      }
+      expect(revealPath).not.toHaveBeenCalled();
     });
   });
 

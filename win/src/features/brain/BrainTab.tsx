@@ -7,9 +7,11 @@ import { openTarget, revealPath } from "../../shell/bridge";
 import { useOpenExternal } from "../home/external";
 import { TabCard, TabMessage } from "../../shell/TabCard";
 import { brainApi, type BrainApi } from "./api";
+import { drawingBusy, settleDrawing } from "./DrawingFrame";
 import { DrawingPane, ImagePane } from "./DrawingPane";
 import { Home } from "./Home";
 import { NotePane } from "./NotePane";
+import type { SidePanelKind } from "./Insights";
 import { ConfirmDialog, PromptDialog, RenameDialog, Switcher } from "./Overlays";
 import type { Focus } from "./Reader";
 import { retryStranded, strandedPaths, subscribeStranded } from "./recovery";
@@ -19,7 +21,16 @@ import { ancestorsOf, kindOf, parentOf, uniquePath } from "./treeRows";
 import type { NoteSummary, RenamePreview, TreeEntry } from "./types";
 import styles from "./BrainTab.module.css";
 
-const GRAPH_KEY = "wisp.brain.graph";
+/**
+ * What the Mac keeps in its shared model: each launch starts on the graph with the side panel closed, and both survive leaving and coming
+ * back to the tab (and moving between notes) until the app quits.
+ */
+const session: { graph: boolean; sidePanel: SidePanelKind | null } = { graph: true, sidePanel: null };
+export const resetBrainSession = () => {
+  session.graph = true;
+  session.sidePanel = null;
+};
+
 const OPEN_KEY = "wisp.brain.open";
 const REFRESH_DEBOUNCE_MS = 300;
 const ASK_LIMIT = 24000;
@@ -78,7 +89,16 @@ export function BrainTab() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [focus, setFocus] = useState<Focus>(null);
   const [editing, setEditing] = useState<Set<string>>(new Set());
-  const [graph, setGraph] = useState(() => localStorage.getItem(GRAPH_KEY) !== "list");
+  const [graph, setGraphState] = useState(session.graph);
+  const [sidePanel, setSidePanelState] = useState(session.sidePanel);
+  const setGraph = useCallback((value: boolean) => {
+    session.graph = value;
+    setGraphState(value);
+  }, []);
+  const setSidePanel = useCallback((value: SidePanelKind | null) => {
+    session.sidePanel = value;
+    setSidePanelState(value);
+  }, []);
   const [query, setQuery] = useState("");
   const [browse, setBrowse] = useState(true);
   const [showTree, setShowTree] = useState(true);
@@ -205,7 +225,16 @@ export function BrainTab() {
 
   const paths = useMemo(() => entries.map((e) => e.path), [entries]);
 
-  const show = useCallback((path: string, options: { newTab?: boolean; focus?: Focus; record?: boolean } = {}) => {
+  /** Runs `run` once the open drawing at `leaving` (if it has edits not on disk) has settled its pending save, like the Mac's close; a loss is warned. */
+  const settling = useCallback((leaving: string | null, run: () => void) => {
+    if (!leaving || kindOf(leaving) !== "drawing" || !drawingBusy(leaving)) return run();
+    void settleDrawing(leaving).then((warning) => {
+      run();
+      if (warning) setMessage(warning);
+    });
+  }, []);
+
+  const showNow = useCallback((path: string, options: { newTab?: boolean; focus?: Focus; record?: boolean } = {}) => {
     // The Mac reveals files it cannot show (pdf, zip…) in the file manager instead of opening a tab.
     if (kindOf(path) === "other") return void revealRef.current(path);
     setBrowse(false);
@@ -231,6 +260,14 @@ export function BrainTab() {
     setActive(path);
     setExpanded((c) => new Set([...c, ...ancestorsOf(path)]));
   }, []);
+
+  const show = useCallback(
+    (path: string, options: { newTab?: boolean; focus?: Focus; record?: boolean } = {}) => {
+      const leaving = browseRef.current || kindOf(path) === "other" || path === activeRef.current ? null : activeRef.current;
+      settling(leaving, () => showNow(path, options));
+    },
+    [settling, showNow],
+  );
 
   useEffect(() => {
     if (phase !== "ready") return;
@@ -597,11 +634,11 @@ export function BrainTab() {
             <button type="button" className={styles.chip} onClick={() => void openDaily()} title="Nota de hoje (Ctrl+Shift+D)">
               Nota de hoje
             </button>
-            <button type="button" className={styles.chip} onClick={() => setBrowse(true)}>
+            <button type="button" className={styles.chip} onClick={() => settling(current, () => setBrowse(true))}>
               Visão geral
             </button>
           </div>
-          {tabs.length > 0 && (
+          {tabs.length > 1 && (
             <div className={styles.tabs} role="tablist" aria-label="Notas abertas">
               {tabs.map((path) => (
                 <span key={path} className={`${styles.tab} ${path === current ? styles.tabActive : ""}`}>
@@ -609,7 +646,7 @@ export function BrainTab() {
                     {tabTitle(path)}
                     {dirty.has(path) && <span className={styles.dot} role="img" aria-label="Não salvo" title="Não salvo" />}
                   </button>
-                  <button type="button" aria-label="Fechar aba" onClick={() => close(path)}>
+                  <button type="button" aria-label="Fechar aba" onClick={() => settling(path, () => close(path))}>
                     ×
                   </button>
                 </span>
@@ -638,7 +675,6 @@ export function BrainTab() {
                       aria-pressed={on}
                       onClick={() => {
                         setGraph(label === "Grafo");
-                        localStorage.setItem(GRAPH_KEY, label === "Grafo" ? "graph" : "list");
                       }}
                     >
                       {label}
@@ -651,6 +687,7 @@ export function BrainTab() {
                 graph={graph && !query.trim().startsWith("#")}
                 query={query}
                 version={version}
+                noteCount={noteCount}
                 active={active}
                 onOpen={(path) => show(path)}
                 onGhost={(name) => void openLink(name, "", active ?? "")}
@@ -667,6 +704,12 @@ export function BrainTab() {
               tags={tags}
               version={version}
               bookmarked={bookmarks.includes(current)}
+              sidePanel={sidePanel}
+              onSidePanel={setSidePanel}
+              onReveal={(file) =>
+                void revealPath(file).catch(() => setMessage("Não consegui mostrar no Explorer."))
+              }
+              onNotice={setMessage}
               onEditing={(value) =>
                 setEditing((c) => {
                   const next = new Set(c);

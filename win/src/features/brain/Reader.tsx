@@ -5,7 +5,7 @@ import { ChevronDownIcon, ChevronRightIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
 import { useShell } from "../../shell/context";
 import { DrawingFrame } from "./DrawingFrame";
-import { calloutIcon, headingSection, parseHref, prepare } from "./markdown";
+import { calloutIcon, headingSection, outsideLink, parseHref, prepare, refusedLinkMessage } from "./markdown";
 import type { Outgoing } from "./types";
 import styles from "./Reader.module.css";
 
@@ -25,6 +25,10 @@ type Props = {
   onExternal?: (url: string) => void;
   /** Opens an embedded attachment (pdf, zip...) in its default app. */
   onOpenFile?: (name: string, from: string) => void;
+  /** A `file:` link: shows that local path in Explorer (never runs it). */
+  onReveal?: (path: string) => void;
+  /** A link the Mac would refuse: says why on screen. */
+  onNotice?: (message: string) => void;
 };
 
 const MAX_EMBED_DEPTH = 3;
@@ -318,7 +322,25 @@ export function Reader(props: Props) {
       },
       a: ({ href, children }) => {
         const target = parseHref(href);
-        if (!target) return <span>{children}</span>;
+        if (!target) {
+          if (!href || href.startsWith("#")) return <span>{children}</span>;
+          // Never an href: a `file:` link is revealed in Explorer (not opened), any other scheme is refused with the Mac's warning.
+          const verdict = outsideLink(href);
+          return (
+            <a
+              role="link"
+              tabIndex={0}
+              className={styles.link}
+              title={verdict.kind === "reveal" ? "Mostrar no Explorer" : undefined}
+              onClick={() => (verdict.kind === "reveal" ? latest.current.onReveal?.(verdict.path) : latest.current.onNotice?.(refusedLinkMessage(verdict.scheme)))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.click();
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
         if (target.kind === "callout")
           return (
             <span className={styles.calloutTitle}>

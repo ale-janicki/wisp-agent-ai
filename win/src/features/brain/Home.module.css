@@ -4,6 +4,8 @@
 .graphLegend { position: absolute; left: var(--space-s); bottom: var(--space-s); display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: 80%; color: var(--text-tertiary); font-size: 11px; pointer-events: none; }
 .graphLegend i { display: inline-block; width: 8px; height: 8px; margin-right: 3px; border-radius: 50%; }
 .graph { flex: 1; width: 100%; min-height: 0; border-radius: var(--radius-nav); background: var(--bg); cursor: grab; }
+.scanning { display: flex; flex-direction: column; gap: var(--space-s); flex: 1; min-height: 0; }
+.scanningCaption { color: var(--text-tertiary); font-family: var(--font-mono); font-size: 11px; padding: 0 var(--space-m); }
 .message { margin: auto; color: var(--text-secondary); text-align: center; }
 .list { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; }
 .caption { padding: 2px 8px; color: var(--text-tertiary); font-size: 11px; }
