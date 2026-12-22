@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from "react";
 import { CloseIcon, VideoIcon } from "../../shell/icons";
 import { addDays, awaitingReply, clockLabel, eventsOnDay, isWritable, place, sameDay, segmentOn, startOfDay, type CalEvent } from "./calendar";
 import { createRange, dateAt, dayDelta, move, resizeEnd, resizeStart, type Span } from "./gridMath";
@@ -40,7 +40,22 @@ type Props = {
   onMove: (event: CalEvent, deltaMinutes: number, deltaDays: number) => void;
   onResize: (event: CalEvent, edge: "top" | "bottom", deltaMinutes: number) => void;
   onMoveAllDay: (event: CalEvent, deltaDays: number) => void;
+  /** The grid was scrolled sideways by this many whole days (negative = earlier), as the Mac's continuous horizontal scroll. */
+  onShift?: (days: number) => void;
 };
+
+const WHEEL_IDLE_MS = 250;
+const FALLBACK_COLUMN = 120;
+
+/** Sideways wheel/trackpad (or Shift+wheel) distance becomes whole days, one per column's width scrolled, snapping to the column. */
+export function wheelDays(carry: number, deltaX: number, deltaY: number, shift: boolean, column: number): { days: number; carry: number } | null {
+  const delta = Math.abs(deltaX) > Math.abs(deltaY) ? deltaX : shift ? deltaY : 0;
+  if (delta === 0) return null;
+  const width = column > 0 ? column : FALLBACK_COLUMN;
+  const total = carry + delta;
+  const days = Math.trunc(total / width);
+  return { days, carry: total - days * width };
+}
 
 const tint = (color: string): CSSProperties => ({ "--cal": color }) as CSSProperties;
 const asEvent = (start: Date, end: Date): CalEvent => ({ id: "", title: "", start, end, all_day: false }) as CalEvent;
@@ -54,6 +69,18 @@ export function TimeGrid(p: Props) {
   const justDragged = useRef(false);
   const latest = useRef(p);
   latest.current = p;
+  const carry = useRef(0);
+  const carryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(carryTimer.current), []);
+
+  const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
+    const step = wheelDays(carry.current, e.deltaX, e.deltaY, e.shiftKey, columnWidth());
+    if (!step) return;
+    carry.current = step.carry;
+    clearTimeout(carryTimer.current);
+    carryTimer.current = setTimeout(() => (carry.current = 0), WHEEL_IDLE_MS);
+    if (step.days !== 0) p.onShift?.(step.days);
+  };
 
   useEffect(() => {
     const el = scroller.current;
@@ -158,7 +185,7 @@ export function TimeGrid(p: Props) {
   const gutterStyle = { width: gutterWidth } as CSSProperties;
 
   return (
-    <div className={styles.grid}>
+    <div className={styles.grid} onWheel={onWheel}>
       <div className={styles.gridHead}>
         <div className={styles.gutter} style={gutterStyle}>
           {zones.length > 0 && (

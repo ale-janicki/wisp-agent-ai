@@ -9,6 +9,7 @@ const LOOKUP_TIMEOUT_MS = 3000;
 
 /** What `/api/meetings/record/start` reads as the agenda event a recording belongs to. */
 export type EventBody = {
+  id?: string;
   title: string;
   start: string;
   notes?: string;
@@ -42,6 +43,7 @@ export function pickEvent(events: ApiEvent[], start: number): ApiEvent | null {
 export function eventBody(event: ApiEvent): EventBody {
   const organizer = event.attendees.find((a) => a.organizer);
   return {
+    id: event.id,
     title: event.title || "Sem título",
     start: event.start,
     notes: event.notes ?? undefined,

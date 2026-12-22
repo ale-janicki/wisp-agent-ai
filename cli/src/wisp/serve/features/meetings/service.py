@@ -169,7 +169,7 @@ def event_info(event: dict | None) -> dict | None:
         return None
     people = [p for p in map(_person, event.get("attendees") if isinstance(event.get("attendees"), list) else []) if p]
     info = {"title": _text(event.get("title"), 300), "attendees": people}
-    for key, limit in (("calendar", 200), ("notes", 4000), ("url", 1000)):
+    for key, limit in (("id", 300), ("calendar", 200), ("notes", 4000), ("url", 1000)):
         if _text(event.get(key), limit):
             info[key] = _text(event.get(key), limit)
     organizer = _person(event.get("organizer"))
@@ -625,6 +625,15 @@ class MeetingsService:
         if path is None:
             raise NotFound("essa reunião não tem áudio")
         return path
+
+    def meeting_for_event(self, event_id: str) -> dict:
+        """The recording linked to an agenda event (meta.event.id), the newest when it was recorded more than once."""
+        found = [e for e in recordings.list_meetings(self._root())
+                 if isinstance(e.meta.get("event"), dict) and e.meta["event"].get("id") == event_id]
+        if not event_id or not found:
+            return {"meeting": None}
+        newest = max(found, key=lambda e: (e.started_at.timestamp() if e.started_at else 0.0, e.id))
+        return {"meeting": newest.id}
 
     def open_folder(self, meeting_id: str) -> None:
         self.env.reveal(self._meeting_folder(meeting_id))

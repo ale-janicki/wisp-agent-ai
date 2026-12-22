@@ -167,6 +167,11 @@ export function EventDetail({ agenda, detail }: { agenda: Agenda; detail: Detail
           </button>
         </div>
       )}
+      {event && agenda.recordingFolder(event) && (
+        <button type="button" className={styles.caption} style={{ padding: 0, border: 0, background: "none", textAlign: "left", textDecoration: "underline", cursor: "pointer" }} title="Abrir a pasta da gravação" onClick={() => void agenda.openRecordingFolder(event)}>
+          {`Gravação: ${agenda.recordingFolder(event)}`}
+        </button>
+      )}
       {event && <div className={styles.secondary}>{whenLabel(event)}</div>}
 
       <label className={styles.row}>

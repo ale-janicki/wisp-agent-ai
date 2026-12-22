@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ChevronRightIcon, CheckIcon, CloseIcon, MenuIcon, PlusIcon, SpinnerIcon } from "../../shell/icons";
 import { abbreviateDirectory } from "./directory";
 import { matchesQuery, tabTitle, type Tab } from "./layout";
@@ -21,9 +21,62 @@ function shortcut(index: number, count: number): string | null {
 
 type Props = { store: TerminalStore; collapsed: boolean; onToggle: () => void; onShellChange: () => void };
 
+// The column's width, as on the Mac: dragged from its right edge, kept between 160 and 320, and remembered.
+export const WIDTH_KEY = "wisp.terminal.sidebarWidth";
+export const WIDTH_MIN = 160;
+export const WIDTH_MAX = 320;
+const WIDTH_DEFAULT = 200;
+const WIDTH_STEP = 16;
+const clampWidth = (width: number) => Math.min(Math.max(width, WIDTH_MIN), WIDTH_MAX);
+
+function savedWidth(): number | null {
+  try {
+    const stored = window.localStorage.getItem(WIDTH_KEY);
+    const width = stored === null ? NaN : Number(stored);
+    return Number.isFinite(width) ? clampWidth(width) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveWidth(width: number): void {
+  try {
+    window.localStorage.setItem(WIDTH_KEY, String(width));
+  } catch {
+    // Not remembering the width is not worth an error.
+  }
+}
+
 export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props) {
   const { workspace } = store;
   useWorkspace(workspace);
+  const column = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState<number | null>(savedWidth);
+  const widthNow = useRef(width);
+  widthNow.current = width;
+
+  const resizeFrom = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const start = widthNow.current ?? (column.current?.getBoundingClientRect().width || WIDTH_DEFAULT);
+    const move = (e: MouseEvent) => setWidth(clampWidth(start + e.clientX - startX));
+    const stop = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", stop);
+      if (widthNow.current !== null) saveWidth(widthNow.current);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", stop);
+  };
+  const resizeByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const current = widthNow.current ?? (column.current?.getBoundingClientRect().width || WIDTH_DEFAULT);
+    const next = clampWidth(current + (event.key === "ArrowRight" ? WIDTH_STEP : -WIDTH_STEP));
+    setWidth(next);
+    saveWidth(next);
+  };
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; title: string } | null>(null);
@@ -83,7 +136,19 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
   };
 
   return (
-    <nav className={styles.column} aria-label="Abas do terminal">
+    <nav ref={column} className={styles.column} style={width === null ? undefined : { width }} aria-label="Abas do terminal">
+      <div
+        role="slider"
+        aria-label="Largura das abas"
+        aria-valuemin={WIDTH_MIN}
+        aria-valuemax={WIDTH_MAX}
+        aria-valuenow={width ?? undefined}
+        tabIndex={0}
+        title="Arraste para mudar a largura"
+        style={{ position: "absolute", top: 0, right: -3, bottom: 0, width: 6, cursor: "col-resize", zIndex: 5 }}
+        onMouseDown={resizeFrom}
+        onKeyDown={resizeByKey}
+      />
       <div className={styles.head}>
         <input
           className={styles.search}

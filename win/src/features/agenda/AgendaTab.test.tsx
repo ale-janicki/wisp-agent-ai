@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { failure, mountInShell, recordingFetch, type Seen } from "../home/testShell";
 import { AgendaTab } from "./AgendaTab";
@@ -60,6 +60,9 @@ function mount(setup: Setup = {}) {
   });
   return { ...view, seen, state, fetched };
 }
+
+/** The last fetched range that spans a whole week (the grid), ignoring the "next meeting" lookups. */
+const lastWeek = (ranges: readonly (readonly [Date, Date])[]) => ranges.filter(([s, e]) => e.getTime() - s.getTime() === 7 * 86_400_000).at(-1);
 
 describe("Agenda: connecting Google", () => {
   it("asks for the OAuth client file first, with the steps, and keeps it in the sidecar", async () => {
@@ -264,5 +267,136 @@ describe("Agenda: side panel", () => {
     expect(within(side).getByText("Nada para hoje")).toBeInTheDocument();
     await userEvent.click(within(side).getByRole("button", { name: "Desconectar eu@exemplo.com" }));
     await waitFor(() => expect(seen.some((c) => c.path === "/api/agenda/signout")).toBe(true));
+  });
+});
+
+describe("Agenda: recording folder link", () => {
+  beforeEach(() => window.localStorage.setItem("wisp.agenda.mode", "week"));
+  const FOLDER = "2026-12-03_10-00-00";
+
+  it("sends the event's id when recording and links the new folder in the detail, which opens it", async () => {
+    const { seen } = mount({ extra: (c) => (c.path === "/api/meetings/record/start" ? { phase: "recording", meeting: FOLDER } : undefined) });
+    await userEvent.click(await screen.findByRole("button", { name: /Alinhamento/ }));
+    const panel = await screen.findByRole("complementary", { name: "Evento" });
+    expect(within(panel).queryByText(/^Gravação:/)).not.toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("button", { name: "Gravar e transcrever" }));
+    const start = seen.find((c) => c.path === "/api/meetings/record/start")!;
+    expect((start.body as { event: { id: string } }).event.id).toBe("ev1");
+    const link = await within(panel).findByRole("button", { name: `Gravação: ${FOLDER}` });
+    await userEvent.click(link);
+    await waitFor(() => expect(seen).toContainEqual({ method: "POST", path: `/api/meetings/meetings/${FOLDER}/open-folder`, query: "", body: {} }));
+  });
+
+  it("asks the sidecar which recording belongs to the selected event, so any earlier recording shows", async () => {
+    const { seen } = mount({
+      events: [event(), event({ id: "ev2", title: "Outro", start: new Date(2026, 11, 4, 10, 0).toISOString(), end: new Date(2026, 11, 4, 11, 0).toISOString() })],
+      extra: (c) => (c.path === "/api/meetings/meetings/by-event/ev1" ? { meeting: FOLDER } : c.path.startsWith("/api/meetings/meetings/by-event/") ? { meeting: null } : undefined),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: /Alinhamento/ }));
+    expect(await screen.findByRole("button", { name: `Gravação: ${FOLDER}` })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Outro/ }));
+    await waitFor(() => expect(screen.getByLabelText("Título")).toHaveValue("Outro"));
+    await waitFor(() => expect(seen.some((c) => c.path === "/api/meetings/meetings/by-event/ev2")).toBe(true));
+    expect(screen.queryByText(/^Gravação:/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Agenda: quick create goes to the new event", () => {
+  beforeEach(() => window.localStorage.setItem("wisp.agenda.mode", "week"));
+  it("jumps to the created event's week and opens it", async () => {
+    const parsed: Quick = { title: "Almoço", start: new Date(2026, 11, 23, 13, 0).toISOString(), end: new Date(2026, 11, 23, 14, 0).toISOString(), all_day: false, location: null, calendar_name: null, has_date: true, has_time: true };
+    const made = event({ id: "novo", title: "Almoço", start: parsed.start, end: parsed.end });
+    const { fetched } = mount({
+      extra: (c) => (c.path === "/api/agenda/parse" ? { event: parsed } : c.method === "POST" && c.path === "/api/agenda/events" ? made : undefined),
+    });
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    await userEvent.click(screen.getByRole("button", { name: "Novo evento" }));
+    await userEvent.type(screen.getByPlaceholderText(/almoço amanhã/), "almoço 23/12 13h{enter}");
+    const panel = await screen.findByRole("complementary", { name: "Evento" });
+    expect(within(panel).getByLabelText("Título")).toHaveValue("Almoço");
+    await waitFor(() => expect(lastWeek(fetched())).toEqual([new Date(2026, 11, 20), new Date(2026, 11, 27)]));
+    expect(screen.getByText("Criado: Almoço")).toBeInTheDocument();
+  });
+});
+
+describe("Agenda: horizontal scroll through days", () => {
+  beforeEach(() => window.localStorage.setItem("wisp.agenda.mode", "week"));
+  it("moves the week one day per column of sideways scroll, and Shift+wheel does the same", async () => {
+    const { fetched } = mount();
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    const grid = () => screen.getAllByTestId("day-column")[0]!;
+    fireEvent.wheel(grid(), { deltaX: 120 });
+    await waitFor(() => expect(lastWeek(fetched())).toEqual([new Date(2026, 10, 30), new Date(2026, 11, 7)]));
+    expect(screen.getAllByRole("columnheader")).toHaveLength(7);
+    expect(screen.getAllByRole("columnheader")[0]).toHaveAccessibleName(/segunda-feira, 30 de novembro/);
+    fireEvent.wheel(grid(), { deltaY: -240, shiftKey: true });
+    await waitFor(() => expect(lastWeek(fetched())).toEqual([new Date(2026, 10, 28), new Date(2026, 11, 5)]));
+    fireEvent.wheel(grid(), { deltaY: 300 });
+    expect(screen.getAllByRole("columnheader")[0]).toHaveAccessibleName(/sábado, 28 de novembro/);
+  });
+
+  it("goes back to a whole week with Hoje and when switching to Semana", async () => {
+    const { fetched } = mount();
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    fireEvent.wheel(screen.getAllByTestId("day-column")[0]!, { deltaX: 360 });
+    await waitFor(() => expect(lastWeek(fetched())).toEqual([new Date(2026, 11, 2), new Date(2026, 11, 9)]));
+    await userEvent.click(screen.getByRole("button", { name: "Hoje" }));
+    await waitFor(() => expect(lastWeek(fetched())).toEqual([new Date(2026, 10, 29), new Date(2026, 11, 6)]));
+    fireEvent.wheel(screen.getAllByTestId("day-column")[0]!, { deltaX: 120 });
+    await userEvent.click(screen.getByRole("tab", { name: "Dia" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Semana" }));
+    await waitFor(() => expect(lastWeek(fetched())).toEqual([new Date(2026, 10, 29), new Date(2026, 11, 6)]));
+  });
+});
+
+describe("Agenda: list mode scrolls both ways like the Mac", () => {
+  beforeEach(() => window.localStorage.setItem("wisp.agenda.mode", "week"));
+  it("has no 'Ver dias anteriores' button and loads earlier days on its own", async () => {
+    const { fetched } = mount();
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    await userEvent.click(screen.getByRole("tab", { name: "Agenda" }));
+    expect(await screen.findByText("Quinta-feira, 3 de dezembro")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ver dias anteriores" })).not.toBeInTheDocument();
+    await waitFor(() => expect(fetched().some(([start]) => start.getTime() < new Date(2026, 11, 3).getTime())).toBe(true));
+  });
+});
+
+describe("Agenda: changing mode from the week", () => {
+  beforeEach(() => window.localStorage.setItem("wisp.agenda.mode", "week"));
+  const toWeekOf20 = async () => {
+    for (let i = 0; i < 3; i++) await userEvent.click(screen.getByRole("button", { name: "Próximo" }));
+  };
+
+  it("clicking a day header opens that exact day, also in a week without today", async () => {
+    mount();
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    await toWeekOf20();
+    await userEvent.click(within(screen.getByRole("columnheader", { name: /sexta-feira, 25 de dezembro/ })).getByRole("button"));
+    expect(await screen.findByText("Sexta-feira, 25 de dezembro")).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(1);
+  });
+
+  it("the Dia tab from a week without today lands on the middle of that week", async () => {
+    mount();
+    await screen.findByRole("button", { name: /Alinhamento/ });
+    await toWeekOf20();
+    await userEvent.click(screen.getByRole("tab", { name: "Dia" }));
+    expect(await screen.findByText("Quarta-feira, 23 de dezembro")).toBeInTheDocument();
+  });
+});
+
+describe("Agenda: the recording lookup is remembered", () => {
+  beforeEach(() => window.localStorage.setItem("wisp.agenda.mode", "week"));
+  it("does not ask again for an event with no recording, but does after the meetings feature changes", async () => {
+    const { seen, bus } = mount({ extra: (c) => (c.path.startsWith("/api/meetings/meetings/by-event/") ? { meeting: null } : undefined) });
+    const asked = () => seen.filter((c) => c.path === "/api/meetings/meetings/by-event/ev1").length;
+    await userEvent.click(await screen.findByRole("button", { name: /Alinhamento/ }));
+    await waitFor(() => expect(asked()).toBe(1));
+    await userEvent.click(screen.getByRole("button", { name: "Fechar" }));
+    await userEvent.click(screen.getByRole("button", { name: /Alinhamento/ }));
+    await screen.findByRole("complementary", { name: "Evento" });
+    expect(asked()).toBe(1);
+    act(() => bus.emit({ feature: "meetings", type: "state", state: {} }));
+    await waitFor(() => expect(asked()).toBe(2));
   });
 });

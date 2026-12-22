@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { buildStore, type Preferences, type TerminalStore } from "./store";
 import { b64, headlessEngine, ScriptedBackend } from "./testSupport";
+import { mayMoveFocus } from "./PaneArea";
 import { TerminalView } from "./TerminalView";
 
 beforeAll(() => {
@@ -563,5 +564,122 @@ describe("TerminalView", () => {
     await spawned();
     expect(screen.getByText("Não abriu o shell: sem pwsh")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reabrir" })).toBeInTheDocument();
+  });
+});
+
+describe("TerminalView: tabs width and focus following the mouse", () => {
+  it("drags the tabs column between 160 and 320 and remembers it", async () => {
+    window.localStorage.removeItem("wisp.terminal.sidebarWidth");
+    const { backend, store } = setup();
+    const view = render(<TerminalView store={store} />);
+    await ready(store, backend);
+    const column = screen.getByRole("navigation", { name: "Abas do terminal" });
+    const handle = within(column).getByRole("slider", { name: "Largura das abas" });
+    fireEvent.mouseDown(handle, { button: 0, clientX: 100 });
+    fireEvent.mouseMove(window, { clientX: 160 });
+    expect(column.style.width).toBe("260px");
+    fireEvent.mouseMove(window, { clientX: 900 });
+    expect(column.style.width).toBe("320px");
+    fireEvent.mouseMove(window, { clientX: -900 });
+    expect(column.style.width).toBe("160px");
+    fireEvent.mouseMove(window, { clientX: 140 });
+    expect(column.style.width).toBe("240px");
+    fireEvent.mouseUp(window);
+    expect(window.localStorage.getItem("wisp.terminal.sidebarWidth")).toBe("240");
+    fireEvent.mouseMove(window, { clientX: 400 });
+    expect(column.style.width).toBe("240px");
+
+    view.unmount();
+    render(<TerminalView store={store} />);
+    expect(screen.getByRole("navigation", { name: "Abas do terminal" }).style.width).toBe("240px");
+  });
+
+  it("resizes with the arrow keys when the handle has focus", async () => {
+    window.localStorage.setItem("wisp.terminal.sidebarWidth", "312");
+    const { backend, store } = setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    const handle = screen.getByRole("slider", { name: "Largura das abas" });
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(screen.getByRole("navigation", { name: "Abas do terminal" }).style.width).toBe("320px");
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(screen.getByRole("navigation", { name: "Abas do terminal" }).style.width).toBe("288px");
+    expect(window.localStorage.getItem("wisp.terminal.sidebarWidth")).toBe("288");
+    window.localStorage.removeItem("wisp.terminal.sidebarWidth");
+  });
+
+  async function twoPanes() {
+    const { backend, store } = setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    const first = store.workspace.layout.focusedSession!;
+    store.workspace.split("horizontal");
+    await spawned();
+    const second = store.workspace.layout.focusedSession!;
+    expect(second).not.toBe(first);
+    const frames = [...document.querySelectorAll<HTMLElement>("[data-moving]")];
+    expect(frames).toHaveLength(2);
+    return { store, first, second, frames };
+  }
+
+  it("moves the focus to the pane the mouse enters", async () => {
+    const { store, first, frames } = await twoPanes();
+    fireEvent.mouseEnter(frames[0]!);
+    expect(store.workspace.layout.focusedSession).toBe(first);
+  });
+
+  it("keeps the focus while a button is held, a tab is being renamed or a field outside the panes is being typed in", async () => {
+    const { store, first, second, frames } = await twoPanes();
+    fireEvent.mouseEnter(frames[0]!, { buttons: 1 });
+    expect(store.workspace.layout.focusedSession).toBe(second);
+
+    const search = screen.getByLabelText("Buscar abas");
+    search.focus();
+    fireEvent.mouseEnter(frames[0]!);
+    expect(store.workspace.layout.focusedSession).toBe(second);
+
+    (search as HTMLInputElement).blur();
+    store.workspace.startRenaming(store.workspace.layout.selectedTab!.id);
+    fireEvent.mouseEnter(frames[0]!);
+    expect(store.workspace.layout.focusedSession).toBe(second);
+
+    store.workspace.cancelRenaming();
+    fireEvent.mouseEnter(frames[0]!);
+    expect(store.workspace.layout.focusedSession).toBe(first);
+  });
+});
+
+describe("mayMoveFocus", () => {
+  const focusIn = (html: string, pick: string, area?: HTMLElement) => {
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    document.body.append(host);
+    (host.querySelector(pick) as HTMLElement).focus();
+    return { area: area ?? host.querySelector<HTMLElement>("[data-area]"), done: () => host.remove() };
+  };
+
+  it("lets hover take the focus from the body, the pane's editor or a plain button", () => {
+    const body = focusIn("<div data-area><textarea></textarea></div><button>x</button>", "textarea");
+    expect(mayMoveFocus(body.area)).toBe(true);
+    body.done();
+    const button = focusIn("<div data-area></div><button>x</button>", "button");
+    expect(mayMoveFocus(button.area)).toBe(true);
+    button.done();
+  });
+
+  it("keeps the focus inside a dialog (buttons included), the pane's find bar and fields outside the panes", () => {
+    const dialog = focusIn('<div data-area></div><div role="dialog"><button>ok</button></div>', "button");
+    expect(mayMoveFocus(dialog.area)).toBe(false);
+    dialog.done();
+    const modal = focusIn('<div data-area></div><div aria-modal="true"><button>ok</button></div>', "button");
+    expect(mayMoveFocus(modal.area)).toBe(false);
+    modal.done();
+    const find = focusIn('<div data-area><div role="search"><input /></div></div>', "input");
+    expect(mayMoveFocus(find.area)).toBe(false);
+    find.done();
+    const outside = focusIn("<div data-area></div><input />", "input");
+    expect(mayMoveFocus(outside.area)).toBe(false);
+    outside.done();
   });
 });
