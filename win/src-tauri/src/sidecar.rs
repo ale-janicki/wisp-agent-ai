@@ -151,23 +151,45 @@ fn bootstrap(app: &AppHandle, log: &Arc<Logger>, fresh: bool) -> Result<(u16, St
 
 const PYTHON_VERSION: &str = "3.13";
 
+/// uv cannot replace a launcher exe that Claude Code is running; the hooks that do it are short, the MCP servers are not.
+const SYNC_RETRIES: u32 = 3;
+const SYNC_RETRY_WAIT: Duration = Duration::from_secs(2);
+
+fn file_in_use(stderr: &str) -> bool {
+    let text = stderr.to_lowercase();
+    text.contains("os error 32") || text.contains("being used by another process")
+}
+
+/// `attempt` counts the uv runs already made (1 after the first failure).
+fn should_retry(stderr: &str, attempt: u32) -> bool {
+    file_in_use(stderr) && attempt <= SYNC_RETRIES
+}
+
 fn sync(resources: &Path, venv: &Path, python: &Path, log: &Logger) -> Result<(), String> {
-    let mut cmd = Command::new(resources.join("uv.exe"));
-    cmd.args(["sync", "--frozen", "--no-dev", "--python", PYTHON_VERSION])
-        .args(["--managed-python", "--project"])
-        .arg(resources)
-        .env("UV_PROJECT_ENVIRONMENT", venv)
-        .env("UV_PYTHON_INSTALL_DIR", python)
-        .stdin(Stdio::null());
-    hide(&mut cmd);
-    let out = cmd.output().map_err(|e| format!("não consegui rodar o uv: {e}"))?;
-    log.line(&format!("uv sync: {}", out.status));
-    log.line(&String::from_utf8_lossy(&out.stdout));
-    log.line(&String::from_utf8_lossy(&out.stderr));
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(failure_sentence(&String::from_utf8_lossy(&out.stderr)))
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let mut cmd = Command::new(resources.join("uv.exe"));
+        cmd.args(["sync", "--frozen", "--no-dev", "--python", PYTHON_VERSION])
+            .args(["--managed-python", "--project"])
+            .arg(resources)
+            .env("UV_PROJECT_ENVIRONMENT", venv)
+            .env("UV_PYTHON_INSTALL_DIR", python)
+            .stdin(Stdio::null());
+        hide(&mut cmd);
+        let out = cmd.output().map_err(|e| format!("não consegui rodar o uv: {e}"))?;
+        log.line(&format!("uv sync: {}", out.status));
+        log.line(&String::from_utf8_lossy(&out.stdout));
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        log.line(&stderr);
+        if out.status.success() {
+            return Ok(());
+        }
+        if !should_retry(&stderr, attempt) {
+            return Err(failure_sentence(&stderr));
+        }
+        log.line("uv sync: arquivo em uso, tentando de novo");
+        std::thread::sleep(SYNC_RETRY_WAIT);
     }
 }
 
@@ -179,7 +201,9 @@ fn failure_sentence(stderr: &str) -> String {
         "network is unreachable", "timed out",
     ];
     let text = stderr.to_lowercase();
-    if OFFLINE.iter().any(|needle| text.contains(needle)) {
+    if file_in_use(&text) {
+        "Feche o Claude Code e tente de novo — ele está usando o Wisp".into()
+    } else if OFFLINE.iter().any(|needle| text.contains(needle)) {
         "Sem internet — conecte e tente de novo".into()
     } else {
         "Não consegui preparar o Wisp (detalhes em app.log)".into()
@@ -215,6 +239,22 @@ mod tests {
     fn any_other_failure_keeps_the_generic_sentence() {
         assert_eq!(failure_sentence("error: lockfile out of date"), "Não consegui preparar o Wisp (detalhes em app.log)");
         assert_eq!(failure_sentence(""), "Não consegui preparar o Wisp (detalhes em app.log)");
+    }
+
+    #[test]
+    fn a_file_held_open_by_claude_code_asks_to_close_it() {
+        let uv = "error: failed to remove file `C:\\v\\Scripts/wisp.exe`: The process cannot access the file because it is being used by another process. (os error 32)";
+        assert_eq!(failure_sentence(uv), "Feche o Claude Code e tente de novo — ele está usando o Wisp");
+        assert_eq!(failure_sentence("io error (os error 32)"), "Feche o Claude Code e tente de novo — ele está usando o Wisp");
+    }
+
+    #[test]
+    fn only_a_file_in_use_is_retried_and_at_most_three_times() {
+        let busy = "error: failed to remove file: (os error 32)";
+        assert!(should_retry(busy, 1) && should_retry(busy, 2) && should_retry(busy, 3));
+        assert!(!should_retry(busy, 4));
+        assert!(!should_retry("error: lockfile out of date", 1));
+        assert!(!should_retry("dns error: no such host", 1));
     }
 
     #[test]

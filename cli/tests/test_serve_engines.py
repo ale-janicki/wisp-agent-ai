@@ -90,7 +90,8 @@ def test_mcp_overrides_skip_servers_the_user_owns_and_the_mac_only_server_off_th
     assert '"mac_send"' not in tools and '"mac_screenshot"' in tools
     windows = codex.mcp_overrides("C:\\w\\wisp.exe", frozenset(), True, platform="win32")
     assert not any("wisp-mac" in o for o in windows)
-    assert 'mcp_servers.wisp-email.command="C:\\\\w\\\\wisp.exe"' in windows
+    assert 'mcp_servers.wisp-email.command="C:\\\\w\\\\python.exe"' in windows
+    assert 'mcp_servers.wisp-email.args=["-m", "wisp", "mcp", "email"]' in windows
     brain = next(o for o in windows if o.startswith("mcp_servers.wisp-brain.env_vars="))
     assert "APPDATA" in brain and "WISP_CONFIG" in brain
     assert 'mcp_servers.wisp-email.env_vars=["WISP_TELEGRAM_THREAD", "WISP_APPROVAL_SOCKET"]' in windows

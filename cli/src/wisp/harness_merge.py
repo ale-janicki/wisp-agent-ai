@@ -200,8 +200,8 @@ def _merge_hooks(merged: dict, ours: dict, notes: list[str]) -> None:
             notes.append(f"hooks.{event}: mantido o valor do usuário")
 
 
-WISP_PROGRAM = r'(?:"\$HOME"/\.local/bin/wisp|"[^"]*/wisp(?:\.exe)?")'
-WISP_RULE_PROGRAM = r'(?:~/\.local/bin/wisp|"[^"]*/wisp(?:\.exe)?")'
+WISP_PROGRAM = r'(?:"\$HOME"/\.local/bin/wisp|"[^"]*/wisp(?:\.exe)?"|"[^"]*/python\.exe" -m wisp)'
+WISP_RULE_PROGRAM = r'(?:~/\.local/bin/wisp|"[^"]*/wisp(?:\.exe)?"|"[^"]*/python\.exe" -m wisp)'
 
 
 def _our_commands(ours: dict) -> set[str]:

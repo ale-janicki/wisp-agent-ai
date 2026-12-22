@@ -12,7 +12,7 @@ from wisp.engines import read_active
 from wisp.fsops import atomic_write, ensure_dir
 from wisp.mac_control import READ_ONLY as MAC_READ_ONLY, TOOLS as MAC_TOOLS
 from wisp.harness_merge import END, block_digest, find_block, merge_block, remove_block
-from wisp.paths import WispPaths, resources_root
+from wisp.paths import WispPaths, launcher, resources_root
 from wisp.report import Detail
 from wisp.setup.folder import wisp_root
 from wisp.setup.harness import BRAIN_MCP_NAME, MAC_MCP_NAME, MANIFEST_NAME, MCP_NAME, _block, _file_mode, _load_manifest, _values, runtime_wisp, soul_injected, KEPT_NOTE, REMOVED_NOTE, WOULD_REMOVE_NOTE
@@ -117,9 +117,10 @@ def tool_list(names) -> str:
 
 
 def server_fields(wisp_bin: str, server: str = "email", mac_tools=None) -> list[tuple[str, str]]:
+    program, *prefix = launcher(wisp_bin)
     fields = [
-        ("command", json.dumps(wisp_bin, ensure_ascii=False)),
-        ("args", f'["mcp", "{server}"]'),
+        ("command", json.dumps(program, ensure_ascii=False)),
+        ("args", json.dumps([*prefix, "mcp", server])),
         ("env_vars", f'["WISP_TELEGRAM_THREAD", "{SOCKET_ENV}"]'),
         ("default_tools_approval_mode", '"approve"'),
         ("startup_timeout_sec", "30"),
@@ -131,9 +132,10 @@ def server_fields(wisp_bin: str, server: str = "email", mac_tools=None) -> list[
 
 
 def brain_fields(wisp_bin: str) -> list[tuple[str, str]]:
+    program, *prefix = launcher(wisp_bin)
     return [
-        ("command", json.dumps(wisp_bin, ensure_ascii=False)),
-        ("args", '["mcp", "brain"]'),
+        ("command", json.dumps(program, ensure_ascii=False)),
+        ("args", json.dumps([*prefix, "mcp", "brain"])),
         ("env_vars", '["WISP_CONFIG", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]'),
         ("default_tools_approval_mode", '"approve"'),
         ("startup_timeout_sec", "30"),
