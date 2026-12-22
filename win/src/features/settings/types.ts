@@ -18,7 +18,7 @@ export type SettingsState = {
   permission: { choice: PermissionChoice | null; source: PermissionSource; claude_mode: string | null; profile_is_link: boolean };
   paths: { wisp_dir: string; has_wisp_dir: boolean; brain: string | null; brain_default: string; brain_missing: boolean; brain_learn: boolean };
   profile: { name: string; user: string; avatar: string | null };
-  notices: Record<NoticeKey, boolean>;
+  notices: Record<NoticeKey, boolean> & { systemToasts?: boolean };
   blocks: { routines: boolean; hooks: boolean; commands: boolean };
   setup_finished: boolean;
   /** Items still in the old `~/Wisp/reunioes` that "Mover reuniões" would take to the current folder. */

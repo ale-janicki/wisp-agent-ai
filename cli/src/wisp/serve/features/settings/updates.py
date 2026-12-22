@@ -2,13 +2,14 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from wisp.fsops import ensure_dir
+from wisp.fsops import atomic_write, ensure_dir
 from wisp.paths import WispPaths
 
 REPOSITORY = "ale-janicki/wisp-agent-ai"
@@ -16,6 +17,8 @@ TAG_PREFIX = "windows-v"
 API_HOST = "api.github.com"
 DOWNLOAD_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 TIMEOUT = 20
+# What the server verified, for the app to read: {"id", "file", "sha256"} in the downloads folder.
+PENDING = "pending-update.json"
 PER_PAGE = 100
 MAX_PAGES = 5
 MAX_DOWNLOAD = 500 * 1024 * 1024
@@ -171,7 +174,7 @@ def reveal_folder(path: str) -> None:
 
 
 def install(paths: WispPaths | None = None, run: Callable[[str], None] | None = None, reveal: Callable[[str], None] | None = None) -> dict:
-    run, reveal = run or start_installer, reveal or reveal_folder
+    reveal = reveal or reveal_folder
     release, asset, error = newest()
     if error:
         return {"ok": False, "error": error}
@@ -202,13 +205,16 @@ def install(paths: WispPaths | None = None, run: Callable[[str], None] | None = 
     if on_disk != digest:
         target.unlink(missing_ok=True)
         return {"ok": False, "error": "O arquivo baixado não confere com o publicado; foi apagado e não foi aberto."}
-    run(str(target))
-    return {"ok": True, "run": True, "path": str(target)}
-
-
-def start_installer(path: str) -> None:
-    if sys.platform == "win32":
-        os.startfile(path)  # type: ignore[attr-defined]
+    if run is not None:
+        run(str(target))
+    # The server only verifies and records what it verified: the app reads that record itself (the page sends just the id,
+    # never a path or a hash), copies the file to a private folder, hashes it again, exits, installs silently and relaunches.
+    update_id = secrets.token_hex(16)
+    try:
+        atomic_write(folder / PENDING, json.dumps({"id": update_id, "file": target.name, "sha256": digest}))
+    except OSError:
+        return {"ok": False, "error": "Não consegui salvar a atualização no disco."}
+    return {"ok": True, "run": True, "path": str(target), "update_id": update_id}
 
 
 def open_url(url: str) -> bool:

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createFeatureApi } from "../api/feature";
 import type { Persona } from "../api/types";
-import { DEFAULT_FEATURE, features } from "../features/registry";
+import { DEFAULT_FEATURE, availableFeatures, features } from "../features/registry";
 import { Onboarding } from "../features/conversa/Onboarding";
 import { useRecording } from "../PillSurface";
 import { Sidebar } from "./Sidebar";
@@ -40,10 +40,7 @@ export function PanelShell({ value, windowed, onToggleWindow, status, statusLine
   const [tabSettings, setTabSettings] = useState(false);
   const sources = useTabSources(value.info, value.fetchImpl);
   const recording = useRecording(value.bus, value.info, value.fetchImpl);
-  const registry = useMemo(
-    () => all.filter((f) => !(f.id === "tasks" && sources.tasksConfigured === false) && !(f.id === "brain" && !brainAvailable)),
-    [all, sources.tasksConfigured, brainAvailable],
-  );
+  const registry = useMemo(() => availableFeatures(all, { tasksConfigured: sources.tasksConfigured, brainAvailable }), [all, sources.tasksConfigured, brainAvailable]);
   const counts: Record<string, number | null> = { conversa: conversationCount(value.session.state.conversations, value.session.state.telegram), tasks: sources.tasks, agenda: sources.agenda };
 
   useEffect(() => {

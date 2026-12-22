@@ -1,0 +1,6 @@
+{
+  "identifier": "pill",
+  "description": "The separate pill window (window mode, minimized or recording): it listens for the recording event and can only bring the window forward or ask whether a meeting records.",
+  "windows": ["pill"],
+  "permissions": ["core:event:default", "allow-focus-window", "allow-recording-active"]
+}

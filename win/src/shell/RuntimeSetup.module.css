@@ -1,0 +1,66 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-l);
+  width: 100%;
+  height: 100%;
+  padding: var(--space-xl, 32px);
+  border-radius: var(--radius-panel);
+  background: var(--bg);
+  border: 1px solid var(--stroke);
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+}
+.title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-m);
+}
+.working {
+  color: var(--text-secondary);
+}
+.error {
+  flex: 1;
+  min-width: 0;
+  color: var(--error);
+  user-select: text;
+}
+.retry {
+  flex: none;
+  height: var(--control);
+  padding: 0 var(--space-l);
+  border: 0;
+  border-radius: 16px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+.hint {
+  margin: 0;
+  color: var(--text-tertiary, var(--text-secondary));
+  font-size: 12px;
+}
+.spin {
+  display: flex;
+  color: var(--text-secondary);
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

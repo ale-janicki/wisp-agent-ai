@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-keep-unsaved"
+description = "Enables the keep_unsaved command without any pre-configured scope."
+commands.allow = ["keep_unsaved"]
+
+[[permission]]
+identifier = "deny-keep-unsaved"
+description = "Denies the keep_unsaved command without any pre-configured scope."
+commands.deny = ["keep_unsaved"]

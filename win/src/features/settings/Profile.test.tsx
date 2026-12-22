@@ -35,13 +35,21 @@ describe("Perfil", () => {
 describe("Avisos", () => {
   it("lists the Mac's seven kinds plus Não perturbe", () => {
     renderWith({}, <NoticesPane state={baseState()} reload={async () => {}} />);
-    expect(screen.getAllByRole("switch").map((s) => s.getAttribute("aria-label"))).toEqual(["Não perturbe", "Respostas", "Telegram", "Lembretes", "Atualizações", "Aprovações", "Reuniões", "Convites"]);
+    expect(screen.getAllByRole("switch").map((s) => s.getAttribute("aria-label"))).toEqual(["Não perturbe", "Respostas", "Telegram", "Lembretes", "Atualizações", "Aprovações", "Reuniões", "Convites", "Também como notificação do Windows"]);
   });
 
   it("a switch posts only its own key", async () => {
     const view = renderWith({ "POST /api/settings/notices": () => ({}) }, <NoticesPane state={baseState()} reload={async () => {}} />);
     await userEvent.click(screen.getByRole("switch", { name: "Reuniões" }));
     await waitFor(() => expect(view.posts("/api/settings/notices")[0]?.body).toEqual({ meeting: false }));
+  });
+
+  it("the Windows toast switch is on by default and posts only systemToasts", async () => {
+    const view = renderWith({ "POST /api/settings/notices": () => ({}) }, <NoticesPane state={baseState()} reload={async () => {}} />);
+    const toggle = screen.getByRole("switch", { name: "Também como notificação do Windows" });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(view.posts("/api/settings/notices")[0]?.body).toEqual({ systemToasts: false }));
   });
 
   it("Não perturbe greys out the kinds", () => {

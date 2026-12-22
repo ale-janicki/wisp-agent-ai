@@ -11,7 +11,7 @@ const KINDS: [NoticeKey, string][] = [
 export function NoticesPane({ state, reload }: { state: SettingsState; reload: () => Promise<void> }) {
   const api = useSettingsApi();
   const notify = useSettingsNotice();
-  const set = async (key: NoticeKey, on: boolean) => {
+  const set = async (key: NoticeKey | "systemToasts", on: boolean) => {
     try {
       await api.post("/notices", { [key]: on });
       notify(null);
@@ -30,6 +30,14 @@ export function NoticesPane({ state, reload }: { state: SettingsState; reload: (
           <ToggleRow title={label} on={state.notices[key]} enabled={!dnd} onChange={(on) => void set(key, on)} />
         </div>
       ))}
+      <Divider />
+      <ToggleRow
+        title="Também como notificação do Windows"
+        detail="Os avisos de reunião, convite e lembrete descem da pílula. Ligado, o Windows também manda a própria notificação."
+        on={state.notices.systemToasts !== false}
+        enabled={!dnd}
+        onChange={(on) => void set("systemToasts", on)}
+      />
     </Group>
   );
 }

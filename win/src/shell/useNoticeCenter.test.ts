@@ -27,4 +27,11 @@ describe("system toast from the notice center", () => {
     await act(async () => void (await quiet.result.current.post(meeting("b"))));
     expect(toast.showToast).not.toHaveBeenCalled();
   });
+
+  it("keeps the card but sends no Windows toast when Também como notificação is off", async () => {
+    const { result } = center({ ...on, systemToasts: false });
+    await act(async () => void (await result.current.post(meeting("a"))));
+    expect(result.current.current?.sourceId).toBe("meeting:a");
+    expect(toast.showToast).not.toHaveBeenCalled();
+  });
 });

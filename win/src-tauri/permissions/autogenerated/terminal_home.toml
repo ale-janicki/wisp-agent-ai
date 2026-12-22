@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-terminal-home"
+description = "Enables the terminal_home command without any pre-configured scope."
+commands.allow = ["terminal_home"]
+
+[[permission]]
+identifier = "deny-terminal-home"
+description = "Denies the terminal_home command without any pre-configured scope."
+commands.deny = ["terminal_home"]

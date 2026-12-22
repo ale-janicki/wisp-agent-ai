@@ -118,9 +118,21 @@ def test_install_runs_the_installer_only_after_the_published_digest_matches(fake
     machine = Machine(monkeypatch, [MAC, pinned_release(digest=SHA)])
     answer = machine.install(fake_home)
     target = fake_home / "state/downloads/Wisp-Setup.exe"
-    assert answer == {"ok": True, "run": True, "path": str(target)}
+    assert set(answer) == {"ok", "run", "path", "update_id"} and answer["run"] is True and answer["path"] == str(target)
+    # The app reads what was verified from this record; the page only ever sends the id.
+    record = json.loads((fake_home / "state/downloads" / updates.PENDING).read_text("utf-8"))
+    assert record == {"id": answer["update_id"], "file": "Wisp-Setup.exe", "sha256": SHA}
     assert machine.ran == [str(target)] and machine.revealed == [] and target.read_bytes() == DATA
     assert machine.asked == ["https://api.github.com/repos/ale-janicki/wisp-agent-ai/releases?per_page=100", f"{PIN}0.2.0/Wisp-Setup.exe"]
+
+
+def test_nothing_is_recorded_for_the_app_when_the_file_was_not_verified(fake_home, monkeypatch):
+    machine = Machine(monkeypatch, [pinned_release()])
+    machine.install(fake_home)
+    assert not (fake_home / "state/downloads" / updates.PENDING).exists()
+    machine = Machine(monkeypatch, [pinned_release(digest="0" * 64)])
+    machine.install(fake_home)
+    assert not (fake_home / "state/downloads" / updates.PENDING).exists()
 
 
 def test_a_sha256_asset_next_to_the_exe_counts_as_the_digest(fake_home, monkeypatch):

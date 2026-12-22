@@ -128,3 +128,23 @@
 .gear:hover {
   color: var(--text-primary);
 }
+.sharing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--text-secondary);
+  animation: sharingSpin 1s linear infinite;
+}
+@keyframes sharingSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sharing {
+    animation: none;
+  }
+}

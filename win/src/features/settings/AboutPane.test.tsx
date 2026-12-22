@@ -3,9 +3,19 @@ import userEvent from "@testing-library/user-event";
 import { AboutPane } from "./AboutPane";
 import { baseState, renderWith } from "./testkit";
 
-const update = { version: "0.2.0", tag: "windows-v0.2.0", notes_url: "https://github.com/o/r/releases/tag/windows-v0.2.0", asset: "Wisp-Setup.exe", size: 9, verified: true };
+const bridge = vi.hoisted(() => ({ applyUpdate: vi.fn(async () => {}), openNotices: vi.fn(async () => false) }));
+vi.mock("../../shell/bridge", async (original) => ({ ...(await original<typeof import("../../shell/bridge")>()), ...bridge }));
+const flush = vi.hoisted(() => ({ flushForQuit: vi.fn(async () => {}) }));
+vi.mock("../../shell/quitFlush", async (original) => ({ ...(await original<typeof import("../../shell/quitFlush")>()), ...flush }));
 
-beforeEach(() => localStorage.clear());
+const ID = "0123456789abcdef";
+const update ={ version: "0.2.0", tag: "windows-v0.2.0", notes_url: "https://github.com/o/r/releases/tag/windows-v0.2.0", asset: "Wisp-Setup.exe", size: 9, verified: true };
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.clearAllMocks();
+  bridge.openNotices.mockResolvedValue(false);
+});
 
 describe("Sobre", () => {
   it("checks once when opened and says when the app is current", async () => {
@@ -22,14 +32,28 @@ describe("Sobre", () => {
     expect(screen.getByRole("button", { name: "Baixar e instalar" })).toBeEnabled();
   });
 
-  it("Baixar e instalar sends nothing about the file and says the installer opened", async () => {
+  it("Baixar e instalar sends nothing about the file, flushes, then hands the verified installer to the app to install and restart", async () => {
     const view = renderWith(
-      { "GET /api/settings/updates/check": () => ({ ok: true, available: update }), "POST /api/settings/updates/install": () => ({ ok: true, run: true, path: "C:/d/a.exe" }) },
+      { "GET /api/settings/updates/check": () => ({ ok: true, available: update }), "POST /api/settings/updates/install": () => ({ ok: true, run: true, path: "C:/d/a.exe", update_id: ID }) },
       <AboutPane state={baseState()} />,
     );
     await userEvent.click(await screen.findByRole("button", { name: "Baixar e instalar" }));
-    expect(await screen.findByText("O instalador abriu. Feche o Wisp e siga os passos dele para atualizar.")).toBeInTheDocument();
+    await waitFor(() => expect(bridge.applyUpdate).toHaveBeenCalledWith(ID));
+    expect(flush.flushForQuit).toHaveBeenCalledTimes(1);
+    expect(flush.flushForQuit.mock.invocationCallOrder[0]).toBeLessThan(bridge.applyUpdate.mock.invocationCallOrder[0]!);
+    expect(screen.getByText("Instalando a atualização… o Wisp fecha e abre de novo sozinho.")).toBeInTheDocument();
     expect(view.posts("/api/settings/updates/install")[0]?.body).toEqual({});
+  });
+
+  it("a refusal from the app is shown and the message about installing goes away", async () => {
+    bridge.applyUpdate.mockRejectedValueOnce("O arquivo baixado não confere com o publicado; foi apagado e não foi aberto.");
+    renderWith(
+      { "GET /api/settings/updates/check": () => ({ ok: true, available: update }), "POST /api/settings/updates/install": () => ({ ok: true, run: true, path: "C:/d/a.exe", update_id: ID }) },
+      <AboutPane state={baseState()} />,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Baixar e instalar" }));
+    expect(await screen.findByText("O arquivo baixado não confere com o publicado; foi apagado e não foi aberto.")).toBeInTheDocument();
+    expect(screen.queryByText(/Instalando a atualização/)).toBeNull();
   });
 
   it("a release without a published digest is downloaded but not run, and the user is told", async () => {
@@ -87,7 +111,15 @@ describe("Sobre", () => {
     await waitFor(() => expect(view.posts("/api/settings/open")[0]?.body).toEqual({ url: "https://github.com/ale-janicki/wisp-agent-ai" }));
   });
 
-  it("Abrir avisos opens the third-party section of the README through the same opener", async () => {
+  it("Abrir avisos opens the bundled licence texts and does not touch the network", async () => {
+    bridge.openNotices.mockResolvedValue(true);
+    const view = renderWith({ "GET /api/settings/updates/check": () => ({ ok: true, available: null }), "POST /api/settings/open": () => ({ ok: true }) }, <AboutPane state={baseState()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Abrir avisos" }));
+    await waitFor(() => expect(bridge.openNotices).toHaveBeenCalledTimes(1));
+    expect(view.posts("/api/settings/open")).toHaveLength(0);
+  });
+
+  it("Abrir avisos falls back to the README section where there is no installer", async () => {
     const view = renderWith({ "GET /api/settings/updates/check": () => ({ ok: true, available: null }), "POST /api/settings/open": () => ({ ok: true }) }, <AboutPane state={baseState()} />);
     await userEvent.click(screen.getByRole("button", { name: "Abrir avisos" }));
     await waitFor(() => expect(view.posts("/api/settings/open")[0]?.body).toEqual({ url: "https://github.com/ale-janicki/wisp-agent-ai/blob/main/README.md#third-party-software" }));

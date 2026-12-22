@@ -148,3 +148,36 @@ describe("shell behaviour", () => {
     expect(bridge.setMode).toHaveBeenCalledWith("pill", false);
   });
 });
+
+describe("first run", () => {
+  const settingsState = (finished: boolean) => ({
+    version: "0.2.5", platform: "win32", engine: "claude",
+    permission: { choice: null, source: "standard", claude_mode: null, profile_is_link: false },
+    paths: { wisp_dir: "", has_wisp_dir: false, brain: null, brain_default: "", brain_missing: false, brain_learn: false },
+    profile: { name: "Wisp", user: "", avatar: null },
+    notices: { doNotDisturb: false, reply: true, telegram: true, reminder: true, update: true, approval: true, meeting: true, invite: true },
+    blocks: { routines: false, hooks: false, commands: false },
+    setup_finished: finished,
+  });
+  const withSettings = (finished: boolean) => ({
+    ...deps,
+    fetchImpl: fakeFetch({ "GET /conversations": () => ({ items: [] }), "GET /api/settings/state": () => settingsState(finished) }).impl,
+  });
+
+  it("opens the panel on Ajustes by itself while setup is not finished", async () => {
+    localStorage.setItem("wisp.tab", "home");
+    render(<App deps={withSettings(false)} />);
+    await settle();
+    await settle();
+    expect(bridge.setMode).toHaveBeenCalledWith("panel", true);
+    expect(await screen.findByRole("main", { name: "Ajustes" })).toBeInTheDocument();
+  });
+
+  it("stays a pill when setup is finished", async () => {
+    render(<App deps={withSettings(true)} />);
+    await settle();
+    await settle();
+    expect(bridge.setMode).not.toHaveBeenCalledWith("panel", true);
+    expect(screen.queryByTestId("panel")).toBeNull();
+  });
+});
