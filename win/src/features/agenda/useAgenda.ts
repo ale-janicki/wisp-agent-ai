@@ -20,6 +20,7 @@ const MODE_KEY = "wisp.agenda.mode";
 const SEARCH_REACH_DAYS = 365;
 const UPCOMING_BEFORE_MS = 3_600_000;
 const UPCOMING_AHEAD_MS = 48 * 3_600_000;
+const REFRESH_MS = 120_000;
 const SCHEDULE_STEP = 30;
 const SCHEDULE_CAP = 365;
 
@@ -97,6 +98,13 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   const [scheduleBefore, setScheduleBefore] = useState(0);
   const [scheduleAfter, setScheduleAfter] = useState(SCHEDULE_DAYS);
   const [tick, setTick] = useState(0);
+  // A background refresh bumps `poll`: events, calendars and upcoming reload. It keeps the current events on screen (no loading state, no error banner),
+  // and never starts while a read or a write is in flight.
+  const [poll, setPoll] = useState(0);
+  const quiet = useRef(false);
+  const inflight = useRef(false);
+  const requests = useRef(0);
+  const writes = useRef(0);
   const [canUndo, setCanUndo] = useState(false);
   // The recording folder linked to each event the sidecar was asked about (null: none); the sidecar keeps the link, this is only a cache.
   const [recordings, setRecordings] = useState<Record<string, string | null>>({});
@@ -162,7 +170,7 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   }, [api]);
   useEffect(() => {
     if (connected) void loadCalendars();
-  }, [connected, loadCalendars, tick]);
+  }, [connected, loadCalendars, tick, poll]);
 
   const calendarOf = useCallback((e: { calendar_id?: string }) => calendars.find((c) => c.id === e.calendar_id), [calendars]);
   const colorOf = useCallback((e: { calendar_id?: string }) => calendarOf(e)?.color ?? DEFAULT_COLOR, [calendarOf]);
@@ -195,7 +203,11 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
   useEffect(() => {
     if (!connected) return;
     let alive = true;
-    setLoading(true);
+    const silent = quiet.current;
+    quiet.current = false;
+    if (!silent) setLoading(true);
+    const id = ++requests.current;
+    inflight.current = true;
     api
       .get<{ items: ApiEvent[] }>("/events", { start: range.start.toISOString(), end: range.end.toISOString() })
       .then((r) => {
@@ -203,13 +215,40 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
         setEvents(r.items.map(parseEvent));
         setProblem(null);
       })
-      .catch((error) => alive && setProblem(message(error, "Não consegui ler a agenda.")))
-      .finally(() => alive && setLoading(false));
+      .catch((error) => {
+        if (alive && !silent) setProblem(message(error, "Não consegui ler a agenda."));
+      })
+      .finally(() => {
+        if (requests.current === id) inflight.current = false;
+        if (alive) setLoading(false);
+      });
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, connected, rangeKey, tick, hiddenKey]);
+  }, [api, connected, rangeKey, tick, hiddenKey, poll]);
+
+  // The visible range follows changes made elsewhere (phone, web): every REFRESH_MS while the app is visible, and when the window or the page comes back.
+  useEffect(() => {
+    if (!connected) return;
+    const refresh = () => {
+      if (document.hidden || inflight.current || writes.current > 0) return;
+      inflight.current = true;
+      quiet.current = true;
+      setPoll((n) => n + 1);
+    };
+    const timer = setInterval(refresh, REFRESH_MS);
+    const visible = () => {
+      if (!document.hidden) refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [connected]);
 
   // The next meeting with a link, for "Entrar" in the toolbar and Ctrl+J.
   const refreshUpcoming = useCallback(async () => {
@@ -226,7 +265,7 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
     void refreshUpcoming();
     const timer = setInterval(() => void refreshUpcoming(), 120_000);
     return () => clearInterval(timer);
-  }, [connected, refreshUpcoming, tick, hiddenKey]);
+  }, [connected, refreshUpcoming, tick, hiddenKey, poll]);
 
   const joinEvent = useCallback((e: CalEvent) => e.meeting && openExternal(e.meeting.url), [openExternal]);
   const joinNext = useCallback(async () => {
@@ -390,6 +429,7 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
 
   const runWrite = useCallback(
     async (action: () => Promise<ApiEvent | void>, onDone?: (made: ApiEvent | void) => void) => {
+      writes.current++;
       try {
         const made = await action();
         onDone?.(made);
@@ -397,6 +437,8 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
         if (notice) say(notice);
       } catch (error) {
         say(message(error, "Não consegui salvar."));
+      } finally {
+        writes.current--;
       }
       setCanUndo(undo.canUndo);
       reload();
@@ -512,14 +554,16 @@ export function useAgenda(api: Api, meetings: Api, now: () => Date, connected: b
       const mark = (e: CalEvent): CalEvent => ({ ...e, my_status: choice, attendees: e.attendees.map((a) => (a.me ? { ...a, status: choice } : a)), declined: choice === "declined" });
       setEvents((list) => list.map((e) => (e.id === event.id ? mark(e) : e)));
       setDetail((d) => (d?.kind === "event" && d.event.id === event.id ? { kind: "event", event: mark(d.event) } : d));
+      writes.current++;
       try {
         const updated = parseEvent(await api.post<ApiEvent>(`/events/${enc(event.id)}/rsvp`, { choice }));
         setDetail((d) => (d?.kind === "event" && d.event.id === event.id ? { kind: "event", event: updated } : d));
-        reload();
         return null;
       } catch (error) {
-        reload();
         return message(error, "Não consegui responder ao convite.");
+      } finally {
+        writes.current--;
+        reload();
       }
     },
     [api, reload],
