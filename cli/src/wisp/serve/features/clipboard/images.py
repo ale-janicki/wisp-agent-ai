@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import array
 import asyncio
 import concurrent.futures
 import logging
@@ -25,28 +26,82 @@ def encode_png(width: int, height: int, rows: list[bytes]) -> bytes:
             + _chunk(b"IDAT", zlib.compress(raw, 6)) + _chunk(b"IEND", b""))
 
 
+RGB555 = (0x7C00, 0x03E0, 0x001F)
+
+
+def _channel(mask: int) -> tuple[int, list[int]] | None:
+    """(shift, table) for one 16-bit channel mask, the table mapping each value the mask can hold to 0-255. A zero mask is an
+    empty channel (always 0). None when the mask is not one run of bits inside the 16-bit pixel: the header is untrusted,
+    and a wide mask would make a table of billions of entries."""
+    if mask == 0:
+        return 0, [0]
+    if mask > 0xFFFF:
+        return None
+    shift = (mask & -mask).bit_length() - 1
+    top = mask >> shift
+    if top & (top + 1):  # not contiguous
+        return None
+    return shift, [round(value * 255 / top) for value in range(top + 1)]
+
+
+def _row_16(line: bytes, width: int, channels: list[tuple[int, list[int]]], masks: tuple[int, int, int]) -> bytes:
+    out = bytearray(width * 3)
+    for x, value in enumerate(array.array("H", line[:width * 2])):
+        for channel, (shift, table) in enumerate(channels):
+            out[x * 3 + channel] = table[(value & masks[channel]) >> shift]
+    return bytes(out)
+
+
 def decode_dib(data: bytes) -> tuple[int, int, list[bytes]] | None:
+    """The pixels of a CF_DIB or CF_DIBV5 block as RGB rows: 8-bit palette, 16-bit (555 or the header's masks), 24 and 32-bit."""
     if len(data) < 40:
         return None
     size, width, height, planes, bits, compression = struct.unpack_from("<IiiHHI", data, 0)
-    if size < 40 or planes != 1 or bits not in (24, 32) or compression not in (0, 3) or width <= 0 or height == 0:
+    if size < 40 or planes != 1 or bits not in (8, 16, 24, 32) or compression not in (0, 3) or width <= 0 or height == 0:
+        return None
+    if bits == 8 and compression != 0:
         return None
     top_down = height < 0
     height = abs(height)
     if width * height > 100_000_000:
         return None
     offset = size + (12 if compression == 3 and size == 40 else 0)
+    masks = RGB555
+    if bits == 16 and compression == 3:
+        if len(data) < 52:
+            return None
+        masks = struct.unpack_from("<III", data, 40)  # in the 40-byte header they follow it, in V4/V5 they are inside it
+    channels = [_channel(m) for m in masks] if bits == 16 else []
+    if bits == 16 and None in channels:
+        return None
+    palette: list[tuple[int, int, int]] = []
+    if bits == 8:
+        used = struct.unpack_from("<I", data, 32)[0] or 256
+        used = min(used, 256)
+        if len(data) < offset + used * 4:
+            return None
+        palette = [(data[offset + i * 4 + 2], data[offset + i * 4 + 1], data[offset + i * 4]) for i in range(used)]
+        offset += used * 4
     pixel = bits // 8
     stride = (width * bits + 31) // 32 * 4
     if len(data) < offset + stride * height:
         return None
+    palette += [(0, 0, 0)] * (256 - len(palette))
+    tables = [bytes(color[channel] for color in palette) for channel in range(3)]
     rows = []
     for y in range(height):
         start = offset + stride * (y if top_down else height - 1 - y)
         line = data[start:start + width * pixel]
-        out = bytearray(width * 3)
-        out[0::3], out[1::3], out[2::3] = line[2::pixel], line[1::pixel], line[0::pixel]
-        rows.append(bytes(out))
+        if bits == 8:
+            out = bytearray(width * 3)
+            out[0::3], out[1::3], out[2::3] = (line.translate(table) for table in tables)
+            rows.append(bytes(out))
+        elif bits == 16:
+            rows.append(_row_16(line, width, channels, masks))
+        else:
+            out = bytearray(width * 3)
+            out[0::3], out[1::3], out[2::3] = line[2::pixel], line[1::pixel], line[0::pixel]
+            rows.append(bytes(out))
     return width, height, rows
 
 

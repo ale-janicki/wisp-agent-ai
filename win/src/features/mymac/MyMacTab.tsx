@@ -194,7 +194,16 @@ function MemoryTile({ sample, series }: { sample: Sample | null; series: number[
       icon={MemoryIcon}
       trailing={memory ? `Pressão ${PRESSURE[memory.pressure]}` : undefined}
       dot={dot}
-      hint={memory ? (memory.swap_total > 0 ? `Arquivo de paginação ${bytes(memory.swap_used, true)} usados de ${bytes(memory.swap_total, true)}` : "Sem arquivo de paginação") : undefined}
+      hint={
+        memory
+          ? [
+              memory.swap_total > 0 ? `Arquivo de paginação ${bytes(memory.swap_used, true)} usados de ${bytes(memory.swap_total, true)}` : "Sem arquivo de paginação",
+              memory.cached != null ? `cache de arquivos ${bytes(memory.cached, true)}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : undefined
+      }
     >
       {memory ? (
         <>
@@ -307,6 +316,7 @@ function BatteryTile({ battery }: { battery: Battery | null }) {
             }
           />
           {health(battery) && <Detail text={health(battery)} />}
+          {battery.temperature != null && <Detail text={`Temperatura ${celsius(battery.temperature)}`} />}
         </>
       ) : (
         <Loading />

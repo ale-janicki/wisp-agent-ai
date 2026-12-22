@@ -1,4 +1,4 @@
-import { agendaKey, eventsOnDay, monthWeeks, parseEvent, place, rangeFor, segmentOn, sentenceCase, startOfDay, titleFor, weekStart } from "./calendar";
+import { agendaKey, eventsOnDay, monthWeeks, parseEvent, place, rangeFor, segmentOn, sentenceCase, startOfDay, step, titleFor, weekStart } from "./calendar";
 import type { ApiEvent } from "./types";
 
 const api = (over: Partial<ApiEvent> = {}): ApiEvent => ({
@@ -94,6 +94,15 @@ describe("calendar maths", () => {
 
   it("start of day drops the time", () => {
     expect(startOfDay(local(2026, 12, 3, 17, 45))).toEqual(local(2026, 12, 3));
+  });
+});
+
+describe("month step", () => {
+  it("moves the top week by five weeks, like the Mac", () => {
+    const anchor = new Date(2026, 11, 22);
+    expect(step("month", anchor, 1)).toEqual(new Date(2027, 0, 24));
+    expect(step("month", step("month", anchor, 1), -1)).toEqual(weekStart(anchor));
+    expect(step("week", anchor, 1)).toEqual(new Date(2026, 11, 29));
   });
 });
 

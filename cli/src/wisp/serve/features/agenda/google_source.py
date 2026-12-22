@@ -28,6 +28,10 @@ def login_message(error: Exception | None) -> str | None:
             return "A resposta do Google não conferiu; clique em Conectar Google de novo."
     if isinstance(error, google.GoogleAuthError) and error.reason == "rejected":
         return f"O Google recusou o login ({error.detail}); confira o credentials.json."
+    if isinstance(error, google.GoogleAuthError) and error.reason == "missingRefreshToken":
+        return "O Google não devolveu o acesso permanente; remova o Wisp em myaccount.google.com/permissions e conecte de novo."
+    if isinstance(error, google.GoogleAuthError) and error.reason == "missingEmail":
+        return "O Google não informou o e-mail da conta; conecte de novo."
     if isinstance(error, google.GoogleError) and error.code == "network":
         return google.GoogleError.MESSAGES["network"]
     return "Não consegui conectar ao Google; clique em Conectar Google de novo."

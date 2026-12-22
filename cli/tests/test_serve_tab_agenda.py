@@ -57,6 +57,13 @@ def test_token_reads_the_email_from_the_id_token_and_keeps_it_on_refresh():
     assert missing.value.reason == "missingRefreshToken"
 
 
+def test_login_says_what_to_do_when_google_sends_no_refresh_token_or_no_email():
+    from wisp.serve.features.agenda.google_source import login_message
+    assert "myaccount.google.com/permissions" in login_message(google.GoogleAuthError("missingRefreshToken"))
+    assert login_message(google.GoogleAuthError("missingEmail")) == "O Google não informou o e-mail da conta; conecte de novo."
+    assert login_message(google.GoogleAuthError("malformed")) == "Não consegui conectar ao Google; clique em Conectar Google de novo."
+
+
 def test_authorization_url_carries_pkce_offline_access_and_the_scopes():
     url = google.authorization_url("cid", "http://127.0.0.1:50000/callback", "st", "chal")
     query = parse_qs(urlsplit(url).query)

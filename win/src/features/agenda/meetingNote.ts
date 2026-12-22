@@ -41,6 +41,13 @@ export const appendingLink = (notes: string | null | undefined, name: string): s
   return notes.includes(link) ? notes : `${notes}\n\n${link}`;
 };
 
+/** The Obsidian link of a note (the Mac's MemorySearch.obsidianURL): the vault is the brain folder's name, the file is the note's name. */
+export function obsidianUrl(root: string, name: string): string | null {
+  const vault = root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  if (!vault || !name) return null;
+  return `obsidian://open?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(name)}`;
+}
+
 /** The note names `[[name]]`, `[[name|alias]]` and `[[name#heading]]` point to, in order, without repeats. */
 export function wikilinks(text: string | null | undefined): string[] {
   const found: string[] = [];

@@ -237,10 +237,9 @@ describe("Agenda: views", () => {
       expect(screen.getByText("Dezembro de 2026")).toBeInTheDocument();
       expect(scroller.scrollTop).toBe(todayRow * ROW);
       await userEvent.click(screen.getByRole("button", { name: "Próximo" }));
-      expect(screen.getByText("Janeiro de 2027")).toBeInTheDocument();
-      expect(scroller.scrollTop).toBe(weekIndex(new Date(2027, 0, 1)) * ROW);
+      expect(scroller.scrollTop).toBe((todayRow + 5) * ROW);
       await userEvent.click(screen.getByRole("button", { name: "Anterior" }));
-      expect(scroller.scrollTop).toBe(weekIndex(new Date(2026, 11, 1)) * ROW);
+      expect(scroller.scrollTop).toBe(todayRow * ROW);
     });
 
     it("Hoje scrolls back even when the title month never changed", async () => {

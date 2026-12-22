@@ -109,6 +109,54 @@ def test_a_probe_without_a_load_average_reports_none_for_it():
     assert mymac.Sampler(NoLoad()).sample()["cpu"]["load"] is None
 
 
+class FakeStat:
+    def __init__(self, isup=True):
+        self.isup = isup
+
+
+class FakeCounter:
+    def __init__(self, recv, sent):
+        self.bytes_recv, self.bytes_sent = recv, sent
+
+
+def _probe_with(monkeypatch, primary, up=True):
+    import socket
+    import types
+
+    addr = lambda ip: [types.SimpleNamespace(family=socket.AF_INET, address=ip)]
+    fake = types.SimpleNamespace(
+        net_if_stats=lambda: {"Ethernet": FakeStat(up), "Wi-Fi": FakeStat(), "vEthernet (WSL)": FakeStat()},
+        net_if_addrs=lambda: {"Ethernet": addr("10.0.0.5"), "Wi-Fi": addr("192.168.0.7"), "vEthernet (WSL)": addr("172.20.0.1")},
+        net_io_counters=lambda pernic: {"Ethernet": FakeCounter(1, 1), "Wi-Fi": FakeCounter(5, 6), "vEthernet (WSL)": FakeCounter(9_999_999, 9_999_999)})
+    probe = mymac.PsutilProbe.__new__(mymac.PsutilProbe)
+    probe.ps = fake
+    monkeypatch.setattr(mymac, "_primary_address", lambda: primary)
+    return probe
+
+
+def test_network_is_the_interface_of_the_primary_route_not_the_busiest(monkeypatch):
+    probe = _probe_with(monkeypatch, "192.168.0.7")
+    assert probe.network() == {"interface": "Wi-Fi", "address": "192.168.0.7", "received": 5, "sent": 6}
+
+
+def test_network_is_none_without_a_primary_route_or_when_its_interface_is_down(monkeypatch):
+    assert _probe_with(monkeypatch, None).network() is None
+    assert _probe_with(monkeypatch, "10.0.0.5", up=False).network() is None
+
+
+def test_battery_temperature_failure_is_no_reading():
+    def broken():
+        raise OSError("driver")
+
+    assert mymac._safe(broken) is None and mymac._safe(lambda: 31.5) == 31.5
+
+
+def test_memory_reports_the_file_cache_as_bytes_or_none():
+    pytest.importorskip("psutil")
+    cached = mymac.PsutilProbe().memory()["cached"]
+    assert cached is None or cached >= 0
+
+
 def test_psutil_probe_reads_this_machine():
     pytest.importorskip("psutil")
     sample = mymac.Sampler(mymac.PsutilProbe()).sample()
