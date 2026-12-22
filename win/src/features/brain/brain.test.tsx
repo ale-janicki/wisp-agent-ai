@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { createFeatureBus, type FeatureBus } from "../../api/featureEvents";
@@ -369,6 +369,66 @@ describe("Brain tab against a fake sidecar", () => {
     expect(await screen.findByRole("button", { name: /Fantasma \(criar\)/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Mais ações" }));
     expect(await screen.findByRole("menuitem", { name: "Inserir modelo: Reuniao" })).toBeInTheDocument();
+  });
+
+  it("toggles the favourite from a star in the note toolbar, saved to disk", async () => {
+    const vault = fresh();
+    render(<Harness vault={vault} />);
+    await userEvent.click((await screen.findAllByText("Ana"))[0]!);
+    await screen.findByText("Texto da Ana.");
+    const star = screen.getByRole("button", { name: "Favoritar" });
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(star);
+    await waitFor(() => expect(vault.bookmarks).toEqual(["Ana.md"]));
+    expect(await screen.findByRole("button", { name: "Remover dos favoritos", pressed: true })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remover dos favoritos" }));
+    await waitFor(() => expect(vault.bookmarks).toEqual([]));
+    expect(screen.getByRole("button", { name: "Favoritar", pressed: false })).toBeInTheDocument();
+  });
+
+  describe("notes open in tabs that are not on screen", () => {
+    const openInBackground = async (vault: Vault) => {
+      render(<Harness vault={vault} />);
+      await userEvent.click((await screen.findAllByText("Inicio"))[0]!);
+      await screen.findByRole("heading", { level: 1, name: "Inicio" });
+      fireEvent.contextMenu(within(screen.getByRole("tree")).getByText("Ana"));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Abrir em nova aba" }));
+      await screen.findByText("Texto da Ana.");
+      expect(screen.getByRole("tab", { name: "Inicio", selected: false })).toBeInTheDocument();
+    };
+
+    it("closes a background tab whose file vanished from the disk, and says so", async () => {
+      const vault = fresh();
+      await openInBackground(vault);
+      delete vault.notes["Inicio.md"];
+      act(() => bus.emit({ feature: "brain", type: "changed", paths: ["Inicio.md"] }));
+      await waitFor(() => expect(screen.queryByRole("tab", { name: "Inicio" })).not.toBeInTheDocument(), { timeout: 3000 });
+      expect(screen.getByText("Inicio.md foi apagada ou movida fora do Wisp.")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Ana", selected: true })).toBeInTheDocument();
+    });
+
+    it("keeps a background tab whose file only changed, and shows the new text when it comes back", async () => {
+      const vault = fresh();
+      await openInBackground(vault);
+      vault.notes["Inicio.md"] = "# Inicio\n\nTexto novo vindo do agente.\n";
+      act(() => bus.emit({ feature: "brain", type: "changed", paths: ["Inicio.md"] }));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      expect(screen.getByRole("tab", { name: "Inicio" })).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("tab", { name: "Inicio" }));
+      expect(await screen.findByText("Texto novo vindo do agente.")).toBeInTheDocument();
+    });
+
+    it("keeps the tab when the file is back at the second look (an editor rewriting it by delete and create)", async () => {
+      const vault = fresh();
+      await openInBackground(vault);
+      const text = vault.notes["Inicio.md"]!;
+      delete vault.notes["Inicio.md"];
+      act(() => bus.emit({ feature: "brain", type: "changed", paths: ["Inicio.md"] }));
+      await waitFor(() => expect(vault.calls.filter((c) => c.path === "/api/brain/note" && c.query.get("path") === "Inicio.md").length).toBeGreaterThan(1));
+      vault.notes["Inicio.md"] = text;
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      expect(screen.getByRole("tab", { name: "Inicio" })).toBeInTheDocument();
+    });
   });
 
   it("switches notes with Ctrl+O", async () => {

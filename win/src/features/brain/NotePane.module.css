@@ -5,6 +5,8 @@
 .actions button, .banner button { padding: 3px 12px; border: 1px solid var(--stroke); border-radius: 13px; background: none; font-size: 12px; }
 .actions button:hover:not(:disabled), .banner button:hover { background: var(--surface-hi); }
 .actions button:disabled { opacity: 0.4; cursor: default; }
+.actions button.star { display: inline-flex; align-items: center; padding: 3px 8px; }
+.actions button.star[aria-pressed="true"] { color: var(--accent, currentColor); }
 .dirty { color: var(--text-tertiary); font-size: 11px; }
 .menuHost { position: relative; }
 .menu { position: absolute; right: 0; top: 28px; z-index: 10; margin: 0; padding: var(--space-xs); list-style: none; min-width: 230px; border-radius: var(--radius-nav); background: var(--surface-hi); border: 1px solid var(--stroke); }

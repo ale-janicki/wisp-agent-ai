@@ -6,7 +6,7 @@ import { useFeatureApi, useFeatureEvents, useShell } from "../../shell/context";
 import { openTarget, revealPath } from "../../shell/bridge";
 import { useOpenExternal } from "../home/external";
 import { TabCard, TabMessage } from "../../shell/TabCard";
-import { brainApi } from "./api";
+import { brainApi, type BrainApi } from "./api";
 import { DrawingPane, ImagePane } from "./DrawingPane";
 import { Home } from "./Home";
 import { NotePane } from "./NotePane";
@@ -23,6 +23,15 @@ const GRAPH_KEY = "wisp.brain.graph";
 const OPEN_KEY = "wisp.brain.open";
 const REFRESH_DEBOUNCE_MS = 300;
 const ASK_LIMIT = 24000;
+const ABSENT_RETRIES = 2;
+const ABSENT_RETRY_MS = 300;
+
+/** Only a 404 counts as gone: any other failure keeps the tab, like the Mac's "unreadable" branch. */
+const isAbsent = (api: BrainApi, path: string): Promise<boolean> =>
+  api.note(path).then(
+    () => false,
+    (e) => e instanceof ApiError && e.status === 404,
+  );
 
 type Overlay =
   | { kind: "switcher" }
@@ -85,7 +94,9 @@ export function BrainTab() {
   const [dirty, setDirty] = useState<ReadonlySet<string>>(new Set());
   const search = useRef<HTMLInputElement>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const browseRef = useRef(true);
   activeRef.current = active;
+  browseRef.current = browse;
   bookmarksRef.current = bookmarks;
   tabsRef.current = tabs;
 
@@ -148,8 +159,45 @@ export function BrainTab() {
     localStorage.setItem(workspaceKey(name), JSON.stringify({ tabs, active, expanded: [...expanded] }));
   }, [phase, name, tabs, active, expanded]);
 
+  const close = useCallback((path: string) => {
+    trails.current.delete(path);
+    setTabs((current) => {
+      const left = current.filter((p) => p !== path);
+      if (activeRef.current === path) {
+        const index = current.indexOf(path);
+        const next = left[Math.min(index, left.length - 1)] ?? null;
+        setActive(next);
+        if (next === null) setBrowse(true);
+      }
+      return left;
+    });
+  }, []);
+
+  /**
+   * Notes open in tabs that are not on screen (their editor is unmounted, so nothing there holds text): same rule as the Mac's check of every
+   * open note. A tab whose file vanished (checked twice, 300 ms apart, since editors and git rewrite files by delete+create) is closed with a
+   * notice; one that changed is read fresh when the tab comes back, and any edit that was still pending when it left was merged by its flush.
+   */
+  const checkBackgroundTabs = useCallback(
+    async (changed: string[]) => {
+      for (const path of tabsRef.current) {
+        if (!changed.includes(path) || path === (browseRef.current ? null : activeRef.current) || kindOf(path) !== "note") continue;
+        let absent = await isAbsent(api, path);
+        for (let attempt = 0; absent && attempt < ABSENT_RETRIES; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, ABSENT_RETRY_MS));
+          absent = await isAbsent(api, path);
+        }
+        if (!absent || !tabsRef.current.includes(path) || path === (browseRef.current ? null : activeRef.current)) continue;
+        close(path);
+        setMessage(`${path} foi apagada ou movida fora do Wisp.`);
+      }
+    },
+    [api, close],
+  );
+
   useFeatureEvents("brain", (event) => {
     if (event.type !== "changed") return;
+    if (Array.isArray(event.paths)) void checkBackgroundTabs(event.paths.filter((p): p is string => typeof p === "string"));
     clearTimeout(refreshTimer.current);
     refreshTimer.current = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
   });
@@ -208,20 +256,6 @@ export function BrainTab() {
     },
     [show],
   );
-
-  const close = useCallback((path: string) => {
-    trails.current.delete(path);
-    setTabs((current) => {
-      const left = current.filter((p) => p !== path);
-      if (activeRef.current === path) {
-        const index = current.indexOf(path);
-        const next = left[Math.min(index, left.length - 1)] ?? null;
-        setActive(next);
-        if (next === null) setBrowse(true);
-      }
-      return left;
-    });
-  }, []);
 
   const createAndOpen = useCallback(
     async (path: string, text?: string) => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { SkeletonLines } from "../../components/Skeleton";
-import { MoreIcon } from "../../shell/icons";
+import { MoreIcon, StarFilledIcon, StarIcon } from "../../shell/icons";
 import type { BrainApi } from "./api";
 import { Backlinks } from "./Backlinks";
 import { Editor } from "./Editor";
@@ -141,6 +141,16 @@ export function NotePane(props: Props) {
           {doc.dirty && <span className={styles.dirty}>Salvando…</span>}
           <button type="button" onClick={() => onEditing(!editing)} disabled={doc.readOnly !== null} title="Alternar entre ler e editar (Ctrl+E)">
             {reading ? "Editar (Ctrl+E)" : "Ler (Ctrl+E)"}
+          </button>
+          <button
+            type="button"
+            className={styles.star}
+            aria-label={bookmarked ? "Remover dos favoritos" : "Favoritar"}
+            aria-pressed={bookmarked}
+            title={bookmarked ? "Remover dos favoritos" : "Favoritar"}
+            onClick={props.onBookmark}
+          >
+            {bookmarked ? <StarFilledIcon size={16} /> : <StarIcon size={16} />}
           </button>
           <span className={styles.menuHost}>
             <button type="button" aria-label="Mais ações" aria-expanded={menu} onClick={() => setMenu(!menu)}>
