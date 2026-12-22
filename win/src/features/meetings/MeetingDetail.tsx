@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
-import { Markdown } from "../../components/Markdown";
-import { copyText } from "../home/external";
+import { useEffect, useMemo, useState } from "react";
+import { useFeatureApi } from "../../shell/context";
+import { brainApi } from "../brain/api";
+import { Reader } from "../brain/Reader";
+import { copyText, useOpenExternal } from "../home/external";
 import { fetchAudioUrl } from "./api";
 import { LineRow } from "./LiveView";
 import { WebhookCard } from "./WebhookCard";
@@ -14,12 +16,17 @@ const STAGES: Record<string, string> = {
   writing_note: "Gerando a nota",
 };
 
+const noop = () => undefined;
+
 export function MeetingDetail({ m }: { m: Meetings }) {
   const { detail, selected } = m;
   const [tab, setTab] = useState<"note" | "transcript">("note");
   const [menu, setMenu] = useState(false);
   const [audio, setAudio] = useState<string | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
+  const brain = useFeatureApi("brain");
+  const api = useMemo(() => brainApi(brain), [brain]);
+  const openExternal = useOpenExternal();
 
   useEffect(() => {
     setTab("note");
@@ -161,7 +168,15 @@ export function MeetingDetail({ m }: { m: Meetings }) {
         {tab === "note" ? (
           detail.note ? (
             <div className={styles.note}>
-              <Markdown text={detail.note} />
+              <Reader
+                api={api}
+                path=""
+                text={detail.note}
+                onLink={(name, heading) => m.openBrainLink(name, heading)}
+                onTag={noop}
+                onOpenDrawing={noop}
+                onExternal={openExternal}
+              />
             </div>
           ) : (
             <div className={styles.empty}>Sem nota ainda.</div>

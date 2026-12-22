@@ -237,6 +237,17 @@ describe("Brain tab against a fake sidecar", () => {
     expect(localStorage.getItem("wisp.brain.open")).toBeNull();
   });
 
+  it("follows a [[link]] handed over by the Reuniões tab: resolves it and opens the note, or offers to create it", async () => {
+    localStorage.setItem("wisp.brain.open", JSON.stringify({ link: { target: "Ana", heading: "" } }));
+    const { unmount } = render(<Harness vault={fresh()} />);
+    expect(await screen.findByText("Texto da Ana.")).toBeInTheDocument();
+    expect(localStorage.getItem("wisp.brain.open")).toBeNull();
+    unmount();
+    localStorage.setItem("wisp.brain.open", JSON.stringify({ link: { target: "Fantasma", heading: "" } }));
+    render(<Harness vault={fresh()} />);
+    expect(await screen.findByText("A nota “Fantasma” ainda não existe")).toBeInTheDocument();
+  });
+
   it("sends the question about a note through the chat and goes to the Conversa tab", async () => {
     render(<Harness vault={fresh()} />);
     await userEvent.click(await screen.findByText("Ana"));

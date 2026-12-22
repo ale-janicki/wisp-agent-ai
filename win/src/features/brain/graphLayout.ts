@@ -3,7 +3,16 @@ import type { GraphData } from "./types";
 
 const KEY = "wisp.brain.graph.layout";
 const MAX_SAVED = 6000;
-const PALETTE = ["#a3d65c", "#4cc9d6", "#f5a03d", "#a98bf0", "#f2555a", "#5b9bf0", "#f5d23d", "#e07fc2"];
+/** The Mac's Theme.Graph: the folder palette is fixed across themes, the rest of the graph follows the theme variables. */
+const PALETTE = ["#A3D65C", "#4FD1C5", "#60A5FA", "#F5B83D", "#C084FC", "#F472B6", "#FB923C", "#94A3B8"];
+export const GRAPH_OTHER = "#6B6C72";
+export const GRAPH_GHOST = "#45464B";
+
+/** The current value of a theme variable (the canvas cannot use `var()`), read at draw time so a theme change shows on the next frame. */
+export function themeColor(name: string, fallback: string): string {
+  if (typeof document === "undefined") return fallback;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
 
 export type SavedLayout = { nodes: Record<string, { x: number; y: number }>; view?: { x: number; y: number; k: number } };
 
@@ -11,10 +20,18 @@ export type SavedLayout = { nodes: Record<string, { x: number; y: number }>; vie
 export const graphFolder = (id: string): string => (id.includes("/") ? id.slice(0, id.indexOf("/")) : "");
 
 export function graphColor(folder: string): string {
-  if (!folder) return "#9a9ba1";
+  if (!folder) return GRAPH_OTHER;
   let hash = 0;
   for (const ch of folder) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
   return PALETTE[hash % PALETTE.length]!;
+}
+
+/** `#RRGGBB` at an opacity; anything else is returned as is. */
+export function withAlpha(color: string, opacity: number): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!m) return color;
+  const n = parseInt(m[1]!, 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${opacity})`;
 }
 
 /** Positions survive leaving the tab: the graph resumes where it was instead of laying out from scratch. */

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MinusIcon, PlusIcon } from "../../shell/icons";
 import { fold } from "./rank";
-import { CONTROL_RANGES, DEFAULT_CONTROLS, graphColor, graphFolder, labelZoom, loadControls, loadLayout, nextGlide, saveControls, saveLayout, type Controls } from "./graphLayout";
+import { CONTROL_RANGES, DEFAULT_CONTROLS, GRAPH_GHOST, graphColor, graphFolder, labelZoom, loadControls, loadLayout, nextGlide, saveControls, saveLayout, themeColor, withAlpha, type Controls } from "./graphLayout";
 import { FULL_RUN } from "./graphEngine";
 import { startSimulation, type Simulation } from "./graphSim";
 import type { LNode } from "./layout";
@@ -9,7 +9,7 @@ import type { GraphData } from "./types";
 import styles from "./Home.module.css";
 
 const SETTLE_TICKS = 60;
-const GHOST_COLOR = "#6b6c72";
+const GHOST_COLOR = GRAPH_GHOST;
 
 type Props = {
   data: GraphData;
@@ -128,6 +128,9 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
       ctx.clearRect(0, 0, element.clientWidth, element.clientHeight);
       ctx.translate(state.x, state.y);
       ctx.scale(state.k, state.k);
+      const accent = themeColor("--accent", "#A3D65C");
+      const text = themeColor("--text-primary", "#F2F2F3");
+      const dim = themeColor("--text-secondary", "#9A9BA1");
       const needle = fold(queryRef.current.trim());
       const lit = (i: number) => !needle || fold(data.nodes[i]!.title).includes(needle);
       const near = hover >= 0 ? neighbors.get(hover) : undefined;
@@ -136,7 +139,7 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
       for (const [a, b] of links) {
         const p = nodes.current[a]!;
         const q = nodes.current[b]!;
-        ctx.strokeStyle = hover >= 0 && (a === hover || b === hover) ? "rgba(255,255,255,0.55)" : hover >= 0 ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.12)";
+        ctx.strokeStyle = hover >= 0 && (a === hover || b === hover) ? withAlpha(accent, 0.7) : hover >= 0 ? withAlpha(text, 0.05) : withAlpha(text, 0.12);
         ctx.beginPath();
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(q.x, q.y);
@@ -155,14 +158,14 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
           ctx.stroke();
           ctx.setLineDash([]);
         } else {
-          ctx.fillStyle = lit(i) ? graphColor(graphFolder(n.id)) : "rgba(154,155,161,0.35)";
+          ctx.fillStyle = lit(i) ? graphColor(graphFolder(n.id)) : withAlpha(dim, 0.35);
           ctx.fill();
         }
       });
       ctx.globalAlpha = 1;
       if (ring >= 0 && needle) {
         const n = nodes.current[ring]!;
-        ctx.strokeStyle = "#f2f2f3";
+        ctx.strokeStyle = text;
         ctx.lineWidth = 2 / state.k;
         ctx.beginPath();
         ctx.arc(n.x, n.y, (8 + Math.sqrt(n.degree) * 1.2) * look.nodeSize, 0, Math.PI * 2);
@@ -174,7 +177,7 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
       ctx.font = `${12 / state.k}px sans-serif`;
       for (const i of labelled) {
         const n = nodes.current[i]!;
-        ctx.fillStyle = i === hover ? "#f2f2f3" : "rgba(242,242,243,0.7)";
+        ctx.fillStyle = i === hover ? text : withAlpha(text, 0.7);
         ctx.fillText(data.nodes[i]!.title, n.x + 6 / state.k, n.y - 6 / state.k);
       }
     };

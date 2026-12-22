@@ -82,7 +82,7 @@ function Edge({ edge, nodes }: { edge: CanvasEdge; nodes: Map<string, CanvasNode
   const reach = Math.max(40, Math.hypot(b.x - a.x, b.y - a.y) / 3);
   const c1 = pull(a, fromSide, reach);
   const c2 = pull(b, toSide, reach);
-  const stroke = color(edge.color) ?? "#9a9ba1";
+  const stroke = color(edge.color) ?? "var(--text-secondary)";
   const ends = edgeEnds(edge);
   const mid = { x: (a.x + 3 * c1.x + 3 * c2.x + b.x) / 8, y: (a.y + 3 * c1.y + 3 * c2.y + b.y) / 8 };
   return (
@@ -97,8 +97,8 @@ function Edge({ edge, nodes }: { edge: CanvasEdge; nodes: Map<string, CanvasNode
       />
       {edge.label && (
         <g>
-          <rect x={mid.x - edge.label.length * 3.6 - 6} y={mid.y - 11} width={edge.label.length * 7.2 + 12} height={20} rx={6} fill="#232428" />
-          <text x={mid.x} y={mid.y + 4} fill="#f2f2f3" fontSize={13} textAnchor="middle">
+          <rect x={mid.x - edge.label.length * 3.6 - 6} y={mid.y - 11} width={edge.label.length * 7.2 + 12} height={20} rx={6} fill="var(--surface-hi)" />
+          <text x={mid.x} y={mid.y + 4} fill="var(--text-primary)" fontSize={13} textAnchor="middle">
             {edge.label}
           </text>
         </g>
@@ -309,7 +309,7 @@ export function CanvasView({ data, editing = false, onChange, onOpenNote, onExte
         <svg width="100%" height="100%" role="img" aria-label="Canvas">
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M0,0 L10,5 L0,10 z" fill="#9a9ba1" />
+              <path d="M0,0 L10,5 L0,10 z" fill="var(--text-secondary)" />
             </marker>
           </defs>
           <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
@@ -323,13 +323,13 @@ export function CanvasView({ data, editing = false, onChange, onOpenNote, onExte
                     width={n.width}
                     height={n.height}
                     rx={12}
-                    fill="rgba(255,255,255,0.03)"
-                    stroke={selected === n.id ? "var(--accent)" : (color(n.color) ?? "#6b6c72")}
+                    fill="var(--highlight)"
+                    stroke={selected === n.id ? "var(--accent)" : (color(n.color) ?? "var(--text-tertiary)")}
                     strokeDasharray={selected === n.id ? undefined : "6 4"}
                     strokeWidth={selected === n.id ? 2 : 1}
                   />
                   {n.label && (
-                    <text x={n.x + 10} y={n.y + 20} fill="#9a9ba1" fontSize={14}>
+                    <text x={n.x + 10} y={n.y + 20} fill="var(--text-secondary)" fontSize={14}>
                       {n.label}
                     </text>
                   )}
@@ -350,7 +350,7 @@ export function CanvasView({ data, editing = false, onChange, onOpenNote, onExte
                   onClick={() => !mutable && open(n)}
                   onDoubleClick={() => (mutable ? (n.type === "text" ? setTyping(n.id) : open(n)) : undefined)}
                 >
-                  <rect x={n.x} y={n.y} width={n.width} height={n.height} rx={10} fill="#232428" stroke={isSelected ? "var(--accent)" : (color(n.color) ?? "#3a3b40")} strokeWidth={isSelected || connecting === n.id ? 3 : 2} />
+                  <rect x={n.x} y={n.y} width={n.width} height={n.height} rx={10} fill="var(--surface-hi)" stroke={isSelected ? "var(--accent)" : (color(n.color) ?? "var(--text-tertiary)")} strokeWidth={isSelected || connecting === n.id ? 3 : 2} />
                   <foreignObject x={n.x + 8} y={n.y + 6} width={Math.max(0, n.width - 16)} height={Math.max(0, n.height - 12)}>
                     {typing === n.id ? (
                       <textarea

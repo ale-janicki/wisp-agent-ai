@@ -54,7 +54,7 @@
 }
 .record:disabled {
   background: var(--accent-fill);
-  color: rgba(163, 214, 92, 0.45);
+  color: color-mix(in srgb, var(--accent) 45%, transparent);
   cursor: default;
 }
 .recordDot {
@@ -218,11 +218,11 @@ textarea.input {
   color: var(--text-secondary);
 }
 .toneRecording {
-  background: rgba(242, 85, 90, 0.16);
+  background: color-mix(in srgb, var(--error) 16%, transparent);
   color: var(--error);
 }
 .toneWorking {
-  background: rgba(245, 184, 61, 0.16);
+  background: color-mix(in srgb, var(--busy) 16%, transparent);
   color: var(--busy);
 }
 .toneReady {
@@ -230,7 +230,7 @@ textarea.input {
   color: var(--accent-text);
 }
 .toneFailed {
-  background: rgba(242, 85, 90, 0.16);
+  background: color-mix(in srgb, var(--error) 16%, transparent);
   color: var(--error);
 }
 .skeletons {
@@ -286,7 +286,7 @@ textarea.input {
   user-select: text;
 }
 .errorBox {
-  background: rgba(242, 85, 90, 0.1);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
 }
 .errorText {
   color: var(--error);
@@ -571,7 +571,7 @@ textarea.input {
   gap: var(--space-m);
   padding: var(--space-m);
   border-radius: var(--radius-nav);
-  background: rgba(245, 184, 61, 0.1);
+  background: color-mix(in srgb, var(--busy) 10%, transparent);
 }
 .permissionNeutral {
   background: var(--surface-hi);
