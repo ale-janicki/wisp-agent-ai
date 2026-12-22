@@ -167,7 +167,9 @@ def _exclusive_dir(src: Path, dst: Path) -> None:
 def _exclusive(src: Path, dst: Path) -> None:
     is_dir = src.is_dir() and not src.is_symlink()
     try:
-        if is_dir and sys.platform != "darwin":
+        if is_dir and sys.platform == "win32":
+            os.rename(src, dst)  # Windows never renames over something that exists: FileExistsError, same as the other platforms
+        elif is_dir and sys.platform != "darwin":
             os.mkdir(dst)
             try:
                 os.rename(src, dst)

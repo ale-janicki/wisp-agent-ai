@@ -70,4 +70,10 @@ describe("Sobre", () => {
     await userEvent.click(screen.getByRole("button", { name: "Abrir no GitHub" }));
     await waitFor(() => expect(view.posts("/api/settings/open")[0]?.body).toEqual({ url: "https://github.com/ale-janicki/wisp-agent-ai" }));
   });
+
+  it("Abrir avisos opens the third-party section of the README through the same opener", async () => {
+    const view = renderWith({ "GET /api/settings/updates/check": () => ({ ok: true, available: null }), "POST /api/settings/open": () => ({ ok: true }) }, <AboutPane state={baseState()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Abrir avisos" }));
+    await waitFor(() => expect(view.posts("/api/settings/open")[0]?.body).toEqual({ url: "https://github.com/ale-janicki/wisp-agent-ai/blob/main/README.md#third-party-software" }));
+  });
 });

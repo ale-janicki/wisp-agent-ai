@@ -163,3 +163,25 @@ describe("Telegram", () => {
 });
 
 const GeneralPaneTelegram = () => <TelegramGroup />;
+
+describe("Geral: Mover reuniões", () => {
+  it("is absent when nothing is left in the old folder", () => {
+    show(base, { pending_meetings: 0 });
+    expect(screen.queryByText("Mover reuniões")).not.toBeInTheDocument();
+  });
+
+  it("counts what is left, moves through the sidecar and shows what it answered", async () => {
+    const shown = show({ ...base, "POST /api/settings/meetings/move": () => ({ ok: true, summary: "2 itens movidos", pending: 0 }) }, { pending_meetings: 2 });
+    expect(screen.getByText(/2 reuniões ficaram em ~\/Wisp\/reunioes/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Mover reuniões" }));
+    expect(await screen.findByText("2 itens movidos")).toBeInTheDocument();
+    expect(shown.posts("/api/settings/meetings/move")).toHaveLength(1);
+  });
+
+  it("a refusal (a recording is running) is red text and the button stays for another try", async () => {
+    show({ ...base, "POST /api/settings/meetings/move": () => ({ ok: false, summary: "Há uma reunião sendo gravada; espere terminar e tente de novo", pending: 2 }) }, { pending_meetings: 2 });
+    await userEvent.click(screen.getByRole("button", { name: "Mover reuniões" }));
+    expect(await screen.findByText(/Há uma reunião sendo gravada/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mover reuniões" })).toBeEnabled();
+  });
+});

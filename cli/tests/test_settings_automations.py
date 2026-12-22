@@ -215,6 +215,20 @@ def test_commands_lists_executables_with_their_first_comment(env):
     assert data["available"] and data["entries"] == [{"name": runnable.name, "detail": "Roda o fluxo", "path": str(runnable)}]
 
 
+def test_commands_on_windows_also_lists_extensionless_scripts_with_a_shebang(env, monkeypatch):
+    home, config = env
+    monkeypatch.setattr(automations, "WINDOWS", True)
+    folder = home / "cmds"
+    folder.mkdir()
+    (folder / "deploy").write_text("#!/usr/bin/env bash\n# Sobe tudo\n")
+    (folder / "notes").write_text("just text\n")
+    (folder / "empty").write_text("")
+    (folder / "run.cmd").write_text("rem Roda\n")
+    (folder / "data.txt").write_text("#!/bin/sh\n")
+    profile(config, commands={"dirs": [str(folder)]})
+    assert [(e["name"], e["detail"]) for e in automations.commands()["entries"]] == [("deploy", "Sobe tudo"), ("run.cmd", "Roda")]
+
+
 def test_mcp_claude_precedence_disabled_and_secrets_never_leave(env):
     home, _ = env
     project = home / "proj"
