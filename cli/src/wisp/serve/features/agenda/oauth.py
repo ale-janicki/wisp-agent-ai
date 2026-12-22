@@ -85,9 +85,10 @@ def _page(message: str) -> bytes:
 
 
 class Loopback:
-    def __init__(self, port: int, path: str, state: str, brand: str) -> None:
-        self.port, self.path, self.state, self.brand = port, path, state, brand
+    def __init__(self, port: int, path: str, state: str, brand: str, redirect_host: str = "127.0.0.1") -> None:
+        self.port, self.path, self.state, self.brand, self.redirect_host = port, path, state, brand, redirect_host
         self._server: asyncio.base_events.Server | None = None
+        self._also: asyncio.base_events.Server | None = None
         self._outcome: asyncio.Future[Callback] | None = None
 
     async def start(self) -> int:
@@ -96,7 +97,14 @@ class Loopback:
             self._server = await asyncio.start_server(self._handle, "127.0.0.1", self.port)
         except OSError as error:
             raise LoginFailure("portBusy" if self.port else "listener", str(error)) from error
-        return self._server.sockets[0].getsockname()[1]
+        port = self._server.sockets[0].getsockname()[1]
+        if self.redirect_host == "localhost":
+            # A browser resolves `localhost` to ::1 or 127.0.0.1, whichever answers first: listen on both, same port.
+            try:
+                self._also = await asyncio.start_server(self._handle, "::1", port)
+            except OSError:
+                self._also = None  # no IPv6 here: the name then resolves to 127.0.0.1 only
+        return port
 
     async def result(self, timeout: float) -> Callback:
         assert self._outcome is not None
@@ -115,6 +123,9 @@ class Loopback:
         if self._server is not None:
             self._server.close()
             self._server = None
+        if self._also is not None:
+            self._also.close()
+            self._also = None
 
     def _finish(self, value: Callback | None = None, error: Exception | None = None) -> None:
         if self._outcome is None or self._outcome.done():
@@ -173,10 +184,11 @@ class LoginSession:
     def __init__(self, *, port: Callable[[], int], path: str, brand: str,
                  authorize_url: Callable[[str, str, str], str],
                  exchange: Callable[[str, str, str], Awaitable[None]],
-                 opener: Callable[[str], object], timeout: float = LOGIN_TIMEOUT, attempts: int = 1) -> None:
+                 opener: Callable[[str], object], timeout: float = LOGIN_TIMEOUT, attempts: int = 1,
+                 redirect_host: str = "127.0.0.1") -> None:
         self._port, self.path, self.brand = port, path, brand
         self._authorize_url, self._exchange, self._opener = authorize_url, exchange, opener
-        self.timeout, self.attempts = timeout, attempts
+        self.timeout, self.attempts, self.redirect_host = timeout, attempts, redirect_host
         self._loopback: Loopback | None = None
         self._cancelled = False
 
@@ -188,7 +200,7 @@ class LoginSession:
     async def run(self) -> str:
         verifier, state = make_verifier(), make_state()
         for attempt in range(self.attempts):
-            loopback = Loopback(self._port(), self.path, state, self.brand)
+            loopback = Loopback(self._port(), self.path, state, self.brand, self.redirect_host)
             try:
                 port = await loopback.start()
                 break
@@ -198,7 +210,7 @@ class LoginSession:
         self._loopback = loopback
         if self._cancelled:
             loopback.cancel()
-        redirect = f"http://127.0.0.1:{port}{self.path}"
+        redirect = f"http://{self.redirect_host}:{port}{self.path}"
         self._opener(self._authorize_url(redirect, state, challenge(verifier)))
         callback = await loopback.result(self.timeout)
         if callback.kind == "denied":

@@ -9,9 +9,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from . import google, quick
+from . import caldav, google, msgraph, quick
 from .dpapi import SecretFile, default_protector
 from .google_source import GoogleSource, login_message  # noqa: F401  (login_message is part of this module's surface)
+from .icloud_source import ICloudSource
+from .microsoft_source import MicrosoftSource
 from .prefs import Prefs
 from .providers import SCOPES, CalRef, Hub, HubError, Ref, SourceError
 
@@ -19,7 +21,7 @@ FEATURE = "agenda"
 HTTP_STATUS = {"notConnected": 409, "unauthorized": 401, "forbidden": 403, "notFound": 404, "notInvitee": 409,
                "tooManyAttendees": 409, "changed": 409, "rateLimited": 429, "network": 502, "malformed": 502,
                "http": 502, "needsReconnect": 409, "badRef": 400, "noSource": 400, "readOnly": 403, "notOrganizer": 403, "invalidRange": 400,
-               "badScope": 400, "noCalendar": 404}
+               "badScope": 400, "noCalendar": 404, "cannotMove": 409, "unsupportedRule": 400}
 
 
 @dataclass
@@ -27,6 +29,11 @@ class Services:
     hub: Hub
     google: GoogleSource
     prefs: Prefs
+    microsoft: MicrosoftSource | None = None
+    icloud: ICloudSource | None = None
+
+    def provider(self, kind: Any) -> GoogleSource | MicrosoftSource | ICloudSource | None:
+        return {"google": self.google, "microsoft": self.microsoft, "icloud": self.icloud}.get(kind if isinstance(kind, str) else "google")
 
 
 _service: Services | None = None
@@ -36,8 +43,11 @@ def service() -> Services:
     global _service
     if _service is None:
         protector = default_protector()
-        source = GoogleSource(httpx.AsyncClient(timeout=20.0), SecretFile("google-client.bin", protector), protector)
-        _service = Services(Hub([source]), source, Prefs())
+        http = httpx.AsyncClient(timeout=20.0)
+        source = GoogleSource(http, SecretFile("google-client.bin", protector), protector)
+        microsoft = MicrosoftSource(http, SecretFile("microsoft-client.bin", protector), protector)
+        icloud = ICloudSource(http, protector)
+        _service = Services(Hub([source, icloud, microsoft]), source, Prefs(), microsoft, icloud)
     return _service
 
 
@@ -98,23 +108,71 @@ async def delete_client(request: Request) -> Response:
     return JSONResponse(svc.hub.status())
 
 
+async def put_microsoft_client(request: Request) -> Response:
+    svc = service()
+    if svc.microsoft is None or not svc.microsoft.storage_available:
+        return _bad("Guardar o login do Microsoft só funciona no Windows.", 501)
+    text = (await _json(request)).get("client_id")
+    try:
+        client = msgraph.MicrosoftClient.parse(text if isinstance(text, str) else "")
+    except msgraph.ClientParseError as error:
+        return _bad(msgraph.CLIENT_MESSAGES[error.reason])
+    svc.microsoft.save_client(client)
+    return JSONResponse(svc.hub.status())
+
+
+async def delete_microsoft_client(request: Request) -> Response:
+    svc = service()
+    if svc.microsoft is not None:
+        await svc.microsoft.sign_out(None)
+        svc.microsoft.client_file.delete()
+    return JSONResponse(svc.hub.status())
+
+
+async def post_icloud_signin(request: Request) -> Response:
+    svc = service()
+    if svc.icloud is None:
+        return _bad("O iCloud não está disponível.", 404)
+    body = await _json(request)
+    apple_id, password = body.get("apple_id"), body.get("password")
+    if not isinstance(apple_id, str) or not isinstance(password, str) or not apple_id.strip() or not password.strip():
+        return _bad("Informe o Apple ID e a senha de app.")
+    await svc.icloud.sign_in(apple_id, password)
+    return JSONResponse(svc.hub.status())
+
+
 async def post_connect(request: Request) -> Response:
     svc = service()
-    if svc.google.client() is None:
-        return _bad("Cole o credentials.json do Google antes de conectar.", 409)
-    svc.google.connect(_publisher(request))
+    kind = (await _json(request)).get("provider")
+    if kind in (None, "google"):
+        if svc.google.client() is None:
+            return _bad("Cole o credentials.json do Google antes de conectar.", 409)
+        svc.google.connect(_publisher(request))
+    elif kind == "microsoft" and svc.microsoft is not None:
+        if svc.microsoft.client() is None:
+            return _bad("Cole o ID do aplicativo do Azure antes de conectar o Microsoft.", 409)
+        svc.microsoft.connect(_publisher(request))
+    else:
+        return _bad("Esse serviço não entra por login no navegador.", 400)
     return JSONResponse(svc.hub.status(), status_code=202)
 
 
 async def post_cancel(request: Request) -> Response:
-    service().google.cancel()
+    svc = service()
+    source = svc.provider((await _json(request)).get("provider"))
+    if source is not None:
+        source.cancel()
     return JSONResponse({"ok": True})
 
 
 async def post_signout(request: Request) -> Response:
-    account = (await _json(request)).get("account")
+    body = await _json(request)
+    account = body.get("account")
     svc = service()
-    await svc.google.sign_out(account if isinstance(account, str) and account else None)
+    source = svc.provider(body.get("provider"))
+    if source is None:
+        return _bad("Serviço desconhecido.", 400)
+    await source.sign_out(account if isinstance(account, str) and account else None)
     return JSONResponse(svc.hub.status())
 
 
@@ -249,6 +307,9 @@ routes = [
     Route("/connect", post_connect, methods=["POST"]),
     Route("/cancel", post_cancel, methods=["POST"]),
     Route("/signout", _guarded(post_signout), methods=["POST"]),
+    Route("/microsoft/client", put_microsoft_client, methods=["PUT"]),
+    Route("/microsoft/client", delete_microsoft_client, methods=["DELETE"]),
+    Route("/icloud/connect", _guarded(post_icloud_signin), methods=["POST"]),
     Route("/calendars", _guarded(list_calendars), methods=["GET"]),
     Route("/events", _guarded(list_events), methods=["GET"]),
     Route("/events", _guarded(create_event), methods=["POST"]),

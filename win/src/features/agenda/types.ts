@@ -72,6 +72,19 @@ export type Prefs = {
   hide_titles_in_alerts: boolean;
 };
 
+/** One calendar service as the sidecar reports it. `has_client` only exists where the service needs the user's own app credentials. */
+export type ProviderStatus = {
+  kind: string;
+  label?: string;
+  storage?: boolean;
+  has_client?: boolean;
+  connected: boolean;
+  email: string | null;
+  connecting?: boolean;
+  error: string | null;
+};
+
+/** The flags are merged over every provider (connected / connecting when any is); per-service state is in `providers`. */
 export type Status = {
   storage: boolean;
   has_client: boolean;
@@ -80,6 +93,7 @@ export type Status = {
   connecting: boolean;
   error: string | null;
   accounts?: Account[];
+  providers?: ProviderStatus[];
 };
 
 export type Quick = {

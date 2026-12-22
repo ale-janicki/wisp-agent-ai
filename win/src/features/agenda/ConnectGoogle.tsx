@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useOpenExternal } from "../home/external";
 import { useRichApi } from "../home/richApi";
+import { providerStatus } from "./providers";
 import type { Status } from "./types";
 import styles from "./AgendaTab.module.css";
 
@@ -11,10 +12,11 @@ export function ConnectGoogle({ status, reload }: { status: Status; reload: () =
   const openExternal = useOpenExternal();
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  const [connecting, setConnecting] = useState(status.connecting);
-  useEffect(() => setConnecting(status.connecting), [status.connecting]);
+  const google = providerStatus(status, "google");
+  const [connecting, setConnecting] = useState(google.connecting === true);
+  useEffect(() => setConnecting(google.connecting === true), [google.connecting]);
 
-  if (!status.storage) {
+  if (!google.storage) {
     return (
       <div className={styles.connect}>
         <p className={styles.message}>Guardar o login do Google só funciona no Windows.</p>
@@ -33,7 +35,7 @@ export function ConnectGoogle({ status, reload }: { status: Status; reload: () =
     }
   };
 
-  if (!status.has_client) {
+  if (!google.has_client) {
     return (
       <div className={styles.connect}>
         <h3 className={styles.connectTitle}>Conecte sua conta do Google</h3>
@@ -95,9 +97,9 @@ export function ConnectGoogle({ status, reload }: { status: Status; reload: () =
           </button>
         )}
       </div>
-      {(problem ?? status.error) && (
+      {(problem ?? google.error) && (
         <div className={styles.error} role="alert">
-          {problem ?? status.error}
+          {problem ?? google.error}
         </div>
       )}
       {!connecting && (
