@@ -491,6 +491,95 @@ describe("TerminalView", () => {
     expect(screen.queryByText(/linhas anteriores omitidas/)).toBeNull();
   });
 
+  it("each block shows the prompt the shell drew before its command", async () => {
+    const { backend, store } = setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    await finished(backend, store, "echo oi", "oi", 0);
+    const block = within(screen.getByTestId("blocks")).getByRole("article");
+    const shown = block.querySelector("[data-prompt]");
+    expect(shown).not.toBeNull();
+    expect(shown!.textContent).toBe("PS C:\\work>");
+    // The prompt is not part of the output: its lines are not numbered with it.
+    expect(shown!.querySelector("[data-line]")).toBeNull();
+    expect(block.querySelectorAll("[data-output] [data-line]")).toHaveLength(1);
+  });
+
+  it("Escape in the block list drops the selection and hands the keyboard back to the editor", async () => {
+    const { backend, store } = setup();
+    const session = store.workspace.selected!;
+    const user = userEvent.setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    await finished(backend, store, "echo oi", "oi", 0);
+    await user.click(screen.getByText("echo oi"));
+    expect(session.selectedIds.size).toBe(1);
+    act(() => screen.getByTestId("blocks").focus());
+    expect(screen.getByTestId("blocks")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(session.selectedIds.size).toBe(0);
+    await waitFor(() => expect(screen.getByLabelText("Linha de comando")).toHaveFocus());
+  });
+
+  it("Ctrl+Shift+Up extends the block selection while a command is running", async () => {
+    const { backend, store } = setup();
+    const session = store.workspace.selected!;
+    const user = userEvent.setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    await finished(backend, store, "echo one", "one", 0);
+    await finished(backend, store, "echo two", "two", 0);
+    await user.type(screen.getByLabelText("Linha de comando"), "ask{Enter}");
+    await act(async () => {
+      backend.output(backend.mark(`cmd=${b64("ask")}`) + backend.mark("C") + "\r\nNome: ");
+      await session.whenIdle();
+    });
+    expect(session.isCommandRunning).toBe(true);
+    const [one, two] = session.blocks.blocks;
+    await user.click(screen.getByText("echo two"));
+    await user.click(screen.getByLabelText("Linha de comando"));
+    backend.writes.length = 0;
+    await user.keyboard("{Control>}{Shift>}{ArrowUp}{/Shift}{/Control}");
+    expect([...session.selectedIds]).toEqual([one!.id, two!.id]);
+    expect(backend.writes).toEqual([]);
+  });
+
+  it("switching to the grid by hand shows the way back for 3 seconds, then it goes", async () => {
+    const { backend, store } = setup();
+    const user = userEvent.setup();
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    expect(screen.queryByTestId("grid-hint")).toBeNull();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await user.click(screen.getByLabelText("Linha de comando"));
+      await user.keyboard("{Control>}{Shift>}g{/Shift}{/Control}");
+      expect(store.workspace.selected!.mode).toEqual({ kind: "grid", reason: "manual" });
+      expect(screen.getByTestId("grid-hint")).toHaveTextContent("Ctrl+Shift+G volta aos blocos");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2900);
+      });
+      expect(screen.getByTestId("grid-hint")).toHaveStyle({ opacity: "1" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(screen.queryByTestId("grid-hint")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a link that did not open says so in the pane, also while the grid is showing", async () => {
+    const { backend, store } = setup();
+    const session = store.workspace.selected!;
+    render(<TerminalView store={store} />);
+    await ready(store, backend);
+    act(() => session.toggleGrid());
+    expect(session.mode.kind).toBe("grid");
+    act(() => session.notify("Não achei src/gone.ts."));
+    expect(screen.getByText("Não achei src/gone.ts.")).toBeInTheDocument();
+  });
+
   it("dragging a tab row reorders the tabs", async () => {
     const { backend, store } = setup();
     render(<TerminalView store={store} />);

@@ -81,6 +81,22 @@ describe("Geral: Copiados, shell e pasta", () => {
     expect(preferences.hooks()).toBe(false);
   });
 
+  it("Programas em tela cheia saves the list the terminal reads, once per edit, without repeats", async () => {
+    localStorage.removeItem("wisp.terminal.interactiveCommands");
+    general({});
+    const input = screen.getByLabelText("Programas em tela cheia");
+    expect(input).toHaveValue("");
+    await userEvent.type(input, "meuapp, outro  meuapp");
+    await userEvent.tab();
+    expect(input).toHaveValue("meuapp, outro");
+    expect(JSON.parse(localStorage.getItem("wisp.terminal.interactiveCommands")!)).toEqual(["meuapp", "outro"]);
+    expect(preferences.interactiveCommands!()).toEqual(["meuapp", "outro"]);
+    await userEvent.clear(input);
+    await userEvent.type(input, "so{Enter}");
+    expect(preferences.interactiveCommands!()).toEqual(["so"]);
+    localStorage.removeItem("wisp.terminal.interactiveCommands");
+  });
+
   it("Mostrar no Explorer reveals the Wisp folder the sidecar resolved (no ~ in what is sent)", async () => {
     const reveal = vi.fn(async () => {});
     general({ "GET /api/settings/folder": () => ({ path: "C:\\Users\\x\\Wisp" }) }, reveal);

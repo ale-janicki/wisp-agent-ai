@@ -19,6 +19,11 @@ type Props = {
   onFocus: () => void;
 };
 
+// Ctrl+Shift+G is the Windows binding of the Mac's ⇧⌘G (see shortcuts.ts).
+const GRID_HINT = "Ctrl+Shift+G volta aos blocos";
+const GRID_HINT_MS = 3000;
+const GRID_HINT_FADE_MS = 400;
+
 function endedNote(session: TerminalSession): string | null {
   const phase = session.phase;
   if (phase.kind === "failed") return phase.message;
@@ -71,6 +76,30 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
     if (grid) engine.focus?.();
     else setFocusKey((k) => k + 1);
   }, [focused, grid, engine]);
+
+  // Switched to the grid by hand: a hint for how to come back, 3 s and a short fade, as on the Mac.
+  const manual = session.mode.kind === "grid" && session.mode.reason === "manual";
+  const [hint, setHint] = useState<"off" | "shown" | "fading">("off");
+  useEffect(() => {
+    if (!manual) {
+      setHint("off");
+      return;
+    }
+    setHint("shown");
+    const fade = setTimeout(() => setHint("fading"), GRID_HINT_MS);
+    const gone = setTimeout(() => setHint("off"), GRID_HINT_MS + GRID_HINT_FADE_MS);
+    return () => {
+      clearTimeout(fade);
+      clearTimeout(gone);
+    };
+  }, [manual]);
+
+  useEffect(() => {
+    session.onNotice = setNotice;
+    return () => {
+      if (session.onNotice === setNotice) session.onNotice = null;
+    };
+  }, [session]);
 
   useEffect(() => {
     if (!notice) return;
@@ -175,14 +204,19 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
         />
       )}
       <div className={styles.grid} ref={host} data-visible={grid} aria-hidden={!grid} />
+      {hint !== "off" && (
+        <div
+          className={styles.notice}
+          role="status"
+          data-testid="grid-hint"
+          style={{ left: "auto", right: 20, bottom: 10, zIndex: 4, pointerEvents: "none", opacity: hint === "shown" ? 1 : 0, transition: `opacity ${GRID_HINT_FADE_MS}ms` }}
+        >
+          {GRID_HINT}
+        </div>
+      )}
       {!grid && (
         <div className={styles.layer}>
-          <BlockList session={session} onNotice={setNotice} marks={marks} reveal={reveal} />
-          {notice && (
-            <div className={styles.notice} role="status">
-              {notice}
-            </div>
-          )}
+          <BlockList session={session} onNotice={setNotice} marks={marks} reveal={reveal} onFocusEditor={() => setFocusKey((k) => k + 1)} />
           <footer className={styles.footer}>
             <ContextChips backend={store.backend} directory={session.directory} home={store.home} finishedKey={finished} />
             <InputEditor
@@ -194,6 +228,12 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
               active={focused}
             />
           </footer>
+        </div>
+      )}
+      {notice && (
+        // In the grid too: a path clicked in a program's output that did not open says so here.
+        <div className={styles.notice} role="status" style={grid ? { bottom: 12 } : undefined}>
+          {notice}
         </div>
       )}
       {note && (

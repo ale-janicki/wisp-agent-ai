@@ -46,8 +46,18 @@ describe("shortcutFor (Command on the Mac becomes Ctrl, or Ctrl+Shift where plai
   it("a full-screen program gets plain Ctrl keys, while the Shift forms and Ctrl+digits still work", () => {
     const full = { fullScreen: true };
     for (const k of ["t", "w", "f", "ArrowUp", "ArrowDown"]) expect(shortcutFor(key(k, { ctrlKey: true }), full)).toBeNull();
-    expect(shortcutFor(key("ArrowUp", ctrlShift), full)).toBeNull();
     expect(shortcutFor(key("2", { ctrlKey: true }), full)).toEqual({ type: "selectTab", index: 1 });
+  });
+
+  it("Ctrl+Shift+Up/Down extend the selection also while a command runs, but not on a program's own screen", () => {
+    const running = { fullScreen: true };
+    expect(shortcutFor(key("ArrowUp", ctrlShift), running)).toEqual({ type: "jumpBlock", offset: -1, extend: true });
+    expect(shortcutFor(key("ArrowDown", ctrlShift), running)).toEqual({ type: "jumpBlock", offset: 1, extend: true });
+    const grid = { fullScreen: true, grid: true };
+    expect(shortcutFor(key("ArrowUp", ctrlShift), grid)).toBeNull();
+    expect(shortcutFor(key("ArrowDown", ctrlShift), grid)).toBeNull();
+    // Plain Ctrl+arrows still belong to the running command.
+    expect(shortcutFor(key("ArrowUp", { ctrlKey: true }), running)).toBeNull();
   });
 
   it("panes", () => {

@@ -33,7 +33,11 @@ const ARROWS: Record<string, Direction> = { ArrowLeft: "left", ArrowRight: "righ
  *  - one that already uses Shift on the Mac becomes Ctrl+Shift too (Ctrl+Shift+T reopens, Ctrl+Shift+R renames);
  *  - a Mac Command+Shift+Control chord becomes Ctrl+Alt+Shift.
  */
-export type ShortcutContext = { fullScreen?: boolean };
+export type ShortcutContext = {
+  fullScreen?: boolean;
+  /** The pane shows the program's own screen (not the block list): no block selection to move, so the arrows are the program's. */
+  grid?: boolean;
+};
 
 export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut | null {
   if (e.metaKey) return null;
@@ -60,8 +64,9 @@ export function shortcutFor(e: KeyLike, context: ShortcutContext = {}): Shortcut
     if (e.key === "Enter") return { type: "maximize" };
     if (e.code === "BracketLeft" || e.key === "{" || e.key === "[") return { type: "adjacentPane", offset: -1 };
     if (e.code === "BracketRight" || e.key === "}" || e.key === "]") return { type: "adjacentPane", offset: 1 };
-    if (!context.fullScreen && e.key === "ArrowUp") return { type: "jumpBlock", offset: -1, extend: true };
-    if (!context.fullScreen && e.key === "ArrowDown") return { type: "jumpBlock", offset: 1, extend: true };
+    // As on the Mac, extending the selection also works while a command runs: only a program showing its own screen owns the arrows.
+    if (!context.grid && e.key === "ArrowUp") return { type: "jumpBlock", offset: -1, extend: true };
+    if (!context.grid && e.key === "ArrowDown") return { type: "jumpBlock", offset: 1, extend: true };
     switch (letter) {
       case "t": return { type: "reopenTab" };
       case "w": return { type: "closePane" };
