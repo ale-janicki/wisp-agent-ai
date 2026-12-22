@@ -140,10 +140,13 @@ export function titleFor(mode: ViewMode, anchor: Date): string {
   return sentenceCase(new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(anchor));
 }
 
+export const MONTH_STEP_WEEKS = 5;
+
 export function step(mode: ViewMode, anchor: Date, direction: 1 | -1): Date {
   if (mode === "day") return addDays(anchor, direction);
   if (mode === "week" || mode === "schedule") return addDays(anchor, 7 * direction);
-  return new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
+  // The month is one continuous list: like CalendarModel.step on macOS, a step moves the top week by five weeks.
+  return addDays(weekStart(anchor), MONTH_STEP_WEEKS * 7 * direction);
 }
 
 export const clockLabel = (d: Date) => new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", hour12: false }).format(d);

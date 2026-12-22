@@ -5,7 +5,7 @@ import os
 import time
 import webbrowser
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -191,6 +191,19 @@ def _open_url(url: str) -> None:
     webbrowser.open(url)
 
 
+def _is_obsidian_open(parts) -> bool:
+    """Only `obsidian://open?vault=<v>&file=<f>`: no other action (advanced-uri, new, ...), no other parameter, no extras."""
+    if parts.netloc != "open" or parts.path or parts.fragment:
+        return False
+    try:
+        query = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return False
+    if [key for key, _ in query] != ["vault", "file"]:
+        return False
+    return all(value and all(ch.isprintable() for ch in value) for _, value in query)
+
+
 def safe_link(url: object) -> str | None:
     if not isinstance(url, str) or not url or "\\" in url:
         return None
@@ -201,6 +214,8 @@ def safe_link(url: object) -> str | None:
         host = parts.hostname
     except ValueError:
         return None
+    if parts.scheme.lower() == "obsidian":
+        return urlunsplit(parts) if _is_obsidian_open(parts) else None
     if parts.scheme.lower() not in OPENABLE_SCHEMES or not host:
         return None
     return urlunsplit(parts)

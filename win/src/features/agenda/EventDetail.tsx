@@ -6,7 +6,7 @@ import { isTyping, isWritable, whenLabel, type CalEvent } from "./calendar";
 import { ALARMS, FREQUENCIES, editBody, editRec, formFromDraft, formFromEvent, instants, isEmpty, setAllDay, setStart, type Form } from "./form";
 import { COMMON_ZONES, localZone, offsetLabel, zoneLabel } from "./zones";
 import { CALENDAR_APPS } from "./providers";
-import { appendingLink, fileName, markdown, wikilinks } from "./meetingNote";
+import { appendingLink, fileName, markdown, obsidianUrl, wikilinks } from "./meetingNote";
 import type { Agenda, Detail } from "./useAgenda";
 import type { Choice, Frequency } from "./types";
 import styles from "./AgendaTab.module.css";
@@ -27,6 +27,8 @@ export function EventDetail({ agenda, detail }: { agenda: Agenda; detail: Detail
   const draft = detail.kind === "draft" ? detail.draft : null;
   const { navigate } = useShell();
   const brain = useRichApi("brain");
+  const settings = useRichApi("settings");
+  const home = useRichApi("home");
   const fallbackCalendar = agenda.defaultCalendar() ?? "";
   const key = event ? eventKey(event) : `draft|${draft!.start.getTime()}|${draft!.end.getTime()}|${draft!.allDay}`;
   const [form, setForm] = useState<Form>(() => (event ? formFromEvent(event) : formFromDraft(draft!, fallbackCalendar)));
@@ -92,6 +94,17 @@ export function EventDetail({ agenda, detail }: { agenda: Agenda; detail: Detail
       navigate("brain");
     } catch {
       agenda.say("Não consegui abrir a nota; confira se o cérebro está configurado.");
+    }
+  };
+  const openInObsidian = async (name: string) => {
+    const failed = "Não consegui abrir a nota no Obsidian; confira se ele está instalado e se o cérebro está configurado.";
+    try {
+      const state = await settings.get<{ paths: { brain: string | null } }>("/state");
+      const url = state.paths.brain ? obsidianUrl(state.paths.brain, name) : null;
+      if (!url) return agenda.say(failed);
+      await home.post("/open", { url });
+    } catch {
+      agenda.say(failed);
     }
   };
   const createMeetingNote = async () => {
@@ -304,9 +317,14 @@ export function EventDetail({ agenda, detail }: { agenda: Agenda; detail: Detail
       {event && (
         <div className={styles.brainRow}>
           {names.map((name) => (
-            <button key={name} type="button" className={styles.pill} title="Abrir a nota no cérebro" onClick={() => void openBrainNote(name)}>
-              {name}
-            </button>
+            <span key={name} className={styles.row}>
+              <button type="button" className={styles.pill} title="Abrir a nota no cérebro" onClick={() => void openBrainNote(name)}>
+                {name}
+              </button>
+              <button type="button" className={styles.pill} title="Abrir nota no Obsidian" aria-label={`Abrir nota no Obsidian: ${name}`} onClick={() => void openInObsidian(name)}>
+                Obsidian
+              </button>
+            </span>
           ))}
           {names.length === 0 && (
             <button type="button" className={styles.pill} onClick={() => void createMeetingNote()}>

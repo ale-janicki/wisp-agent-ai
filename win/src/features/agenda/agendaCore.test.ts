@@ -1,6 +1,6 @@
 import { createRange, dayDelta, move, resizeEnd, resizeStart, snap } from "./gridMath";
 import { availabilityText, freeSlots, merged, splitByDay } from "./availability";
-import { slug, appendingLink, wikilinks } from "./meetingNote";
+import { slug, appendingLink, wikilinks, obsidianUrl } from "./meetingNote";
 import { UndoStack, GONE, NO_SERIES_UNDO, type UndoWriter } from "./undo";
 import { wallString, zonedTime, searchZones } from "./zones";
 import { agendaKey, parseEvent } from "./calendar";
@@ -189,5 +189,12 @@ describe("undo", () => {
     const stack = new UndoStack(w);
     await stack.update(parseEvent(api()), { title: "N" }, "thisOnly");
     await expect(stack.undo()).rejects.toThrow(GONE);
+  });
+});
+
+describe("obsidianUrl", () => {
+  it("names the vault by the brain folder and encodes the note", () => {
+    expect(obsidianUrl("C:\\Users\\Pessoa\\Meu Cérebro\\", "2026-12-22 reunião")).toBe("obsidian://open?vault=Meu%20C%C3%A9rebro&file=2026-12-22%20reuni%C3%A3o");
+    expect(obsidianUrl("", "x")).toBeNull();
   });
 });

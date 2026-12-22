@@ -104,6 +104,27 @@ def test_open_refuses_every_link_the_parser_and_the_shell_could_read_differently
     assert opened == []
 
 
+def test_open_accepts_only_the_obsidian_open_note_link(monkeypatch):
+    opened = []
+    monkeypatch.setattr(home, "_open_url", opened.append)
+    url = "obsidian://open?vault=Meu%20C%C3%A9rebro&file=2026-12-22%20reuni%C3%A3o"
+    assert client().post("/api/home/open", json={"url": url}).status_code == 200
+    assert opened == [url]
+
+
+@pytest.mark.parametrize("url", [
+    "obsidian://advanced-uri?vault=v&commandname=x", "obsidian://new?vault=v&file=f", "obsidian://open?vault=v&file=f&x=1",
+    "obsidian://open?vault=v&file=f&file=g", "obsidian://open?file=f&vault=v", "obsidian://open?vault=v", "obsidian://open?vault=&file=f",
+    "obsidian://open?vault=v&file=%0Af", "obsidian://open?vault=v&file", "obsidian://open", "obsidian://open/x?vault=v&file=f",
+    "obsidian://open?vault=v&file=f#h", "obsidian://open:1?vault=v&file=f", "obsidian://u@open?vault=v&file=f",
+    "obsidian:open?vault=v&file=f", "obsidian:///open?vault=v&file=f", "obsidian://Open?vault=v&file=f", "obsidian://open?vault=v&file=f&"])
+def test_open_refuses_every_other_obsidian_link(monkeypatch, url):
+    opened = []
+    monkeypatch.setattr(home, "_open_url", opened.append)
+    assert client().post("/api/home/open", json={"url": url}).status_code == 400
+    assert opened == []
+
+
 def test_links_the_parser_rejects_are_refused_not_a_crash():
     from wisp.serve.features.home import safe_link
     for bad in ("http://[::1", "http://＃h/", "http://a℀b/"):

@@ -19,6 +19,8 @@ export type Memory = {
   available: number;
   swap_total: number;
   swap_used: number;
+  /** The file cache Windows keeps (standby and modified pages); null or absent when the PC does not report it. */
+  cached?: number | null;
   used_fraction: number;
   pressure: Pressure;
 };
@@ -26,7 +28,7 @@ export type Memory = {
 export type Volume = { id: string; name: string; total: number; available: number; is_boot: boolean };
 export type BatteryState = "charging" | "charged" | "on_ac" | "discharging";
 /** `cycles` and `health` (capacity against design, percent) are null when WMI has no reading; the tile then leaves the line out. */
-export type Battery = { percent: number; state: BatteryState; minutes_to_empty: number | null; cycles: number | null; health: number | null };
+export type Battery = { percent: number; state: BatteryState; minutes_to_empty: number | null; cycles: number | null; health: number | null; /** The battery's own temperature in Celsius; null when its driver does not give one. */ temperature?: number | null };
 export type ProcessRow = { pid: number; name: string; cpu: number; rss: number };
 
 export type Sample = {

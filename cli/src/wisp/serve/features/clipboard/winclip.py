@@ -108,7 +108,9 @@ class WindowsClipboard:
     def read_image(self) -> bytes | None:
         self._open_or_busy()
         try:
-            return self._read(self.png_format) or self._read(CF_DIB)
+            # PNG first; then the plain DIB, which Windows converts from any other bitmap format; the V5 block (what some apps
+            # put alone) last. Both DIBs start with the same header fields, so one decoder reads either.
+            return self._read(self.png_format) or self._read(CF_DIB) or self._read(CF_DIBV5)
         finally:
             self.user32.CloseClipboard()
 

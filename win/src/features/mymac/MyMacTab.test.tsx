@@ -113,6 +113,23 @@ describe("My Mac tab on Windows", () => {
     expect(svg).toHaveAttribute("data-charging", "true");
   });
 
+  it("shows the battery temperature only when the driver gave one", async () => {
+    mount(() => sample({ battery: { percent: 80, state: "discharging", minutes_to_empty: 135, cycles: 312, health: 84, temperature: 31.6 } }));
+    expect(await screen.findByText("Temperatura 32 °C")).toBeInTheDocument();
+  });
+
+  it("has no battery temperature line when there is no reading", async () => {
+    mount(() => sample({ battery: { percent: 80, state: "discharging", minutes_to_empty: 135, cycles: 312, health: 84, temperature: null } }));
+    await screen.findByText("80%");
+    expect(screen.queryByText(/^Temperatura \d/)).not.toBeInTheDocument();
+  });
+
+  it("puts the file cache beside the paging file in the memory tooltip", async () => {
+    mount(() => sample({ memory: { ...sample().memory!, cached: 3 * 1024 ** 3 } }));
+    await screen.findByText("6 GB");
+    expect(screen.getByRole("region", { name: "Memória" })).toHaveAttribute("title", "Arquivo de paginação 0 B usados de 2 GB · cache de arquivos 3 GB");
+  });
+
   it("hides the battery tile when there is none", async () => {
     mount(() => sample({ battery: null }));
     await screen.findByText("46%");

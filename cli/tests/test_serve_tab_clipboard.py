@@ -159,6 +159,52 @@ def test_dib_orientation_and_32_bit_pixels_read_back():
     assert images.decode_dib(b"short") is None and images.encode(b"not an image at all, not even close!!!!!!!!!!") is None
 
 
+def _bitmap(width, height, bits, pixels, size=40, compression=0, masks=None, palette=b"", clr_used=0):
+    stride = (width * bits + 31) // 32 * 4
+    body = b"".join(row.ljust(stride, b"\x00") for row in pixels)
+    header = struct.pack("<IiiHHIIiiII", size, width, height, 1, bits, compression, len(body), 0, 0, clr_used, 0)
+    extra = b"".join(struct.pack("<I", m) for m in masks) if masks else b""
+    if size > 40:  # V4/V5: the masks sit inside the header, which is padded out to its size
+        header = (header + extra).ljust(size, b"\x00")
+        extra = b""
+    return header + extra + palette + body
+
+
+def test_an_8_bit_dib_reads_its_colors_from_the_palette():
+    palette = bytes([0, 0, 255, 0, 0, 255, 0, 0])  # entry 0 red (BGRX), entry 1 green
+    data = _bitmap(2, 1, 8, [bytes([0, 1])], palette=palette, clr_used=2)
+    assert images.decode_dib(data)[2] == [b"\xff\x00\x00" + b"\x00\xff\x00"]
+    assert images.decode_dib(_bitmap(2, 1, 8, [bytes([0, 1])], palette=palette[:4], clr_used=2)) is None
+
+
+def test_a_16_bit_dib_reads_555_by_default_and_565_from_its_masks():
+    red555 = struct.pack("<H", 0x7C00) + struct.pack("<H", 0x001F)
+    assert images.decode_dib(_bitmap(2, 1, 16, [red555]))[2] == [b"\xff\x00\x00" + b"\x00\x00\xff"]
+    red565 = struct.pack("<H", 0xF800) + struct.pack("<H", 0x07E0)
+    rows = images.decode_dib(_bitmap(2, 1, 16, [red565], compression=3, masks=(0xF800, 0x07E0, 0x001F)))[2]
+    assert rows == [b"\xff\x00\x00" + b"\x00\xff\x00"]
+
+
+@pytest.mark.parametrize("masks", [(0xFFFFFFFF, 0xFF00, 0xFF), (0x80000001, 0x07E0, 0x001F), (0x0F0F, 0x07E0, 0x001F),
+                                   (0xF800, 0x07E0, 0x1_0000), (0xF800, 0xFFFF0000, 0x001F)])
+def test_a_16_bit_dib_with_hostile_masks_is_refused_fast(masks):
+    import time
+    started = time.monotonic()
+    assert images.decode_dib(_bitmap(2, 2, 16, [b"\x00\x00\x00\x00"] * 2, compression=3, masks=masks)) is None
+    assert time.monotonic() - started < 1.0
+
+
+def test_a_16_bit_dib_with_a_zero_mask_channel_still_decodes():
+    rows = images.decode_dib(_bitmap(1, 1, 16, [struct.pack("<H", 0xF800)], compression=3, masks=(0xF800, 0, 0x001F)))[2]
+    assert rows == [b"\xff\x00\x00"]
+
+
+def test_a_dibv5_block_decodes_like_a_dib_and_the_clipboard_falls_back_to_it():
+    v5 = _bitmap(1, 1, 32, [b"\x03\x02\x01\x00"], size=124, compression=3, masks=(0xFF0000, 0xFF00, 0xFF))
+    assert images.decode_dib(v5)[2] == [b"\x01\x02\x03"]
+    assert images.encode(v5) is not None
+
+
 def test_a_png_on_the_clipboard_is_kept_as_is():
     png = images.encode_png(1, 1, [b"\x01\x02\x03"])
     assert images.encode(png) == (png, png)
