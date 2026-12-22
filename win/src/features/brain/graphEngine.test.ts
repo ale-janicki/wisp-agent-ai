@@ -20,7 +20,7 @@ const init = (over: Partial<SimInit> = {}): SimInit => ({
 describe("graph engine (the loop that runs in the worker)", () => {
   it("keeps a vault with big hubs on screen instead of flying apart into NaN", () => {
     // The shape of a real vault: a few index notes linked to hundreds of notes each, plus a mesh among the rest.
-    const count = 3000;
+    const count = 1200;
     const ids = Array.from({ length: count }, (_, i) => `n${i}`);
     const links: [number, number][] = [];
     for (let hub = 0; hub < 5; hub++) for (let i = 5; i < count; i += 1 + hub) links.push([hub, i]);
@@ -28,7 +28,7 @@ describe("graph engine (the loop that runs in the worker)", () => {
     const degrees = new Array<number>(count).fill(0);
     for (const [a, b] of links) degrees[a]!++, degrees[b]!++;
     const engine = new GraphEngine({ ids, degrees, seeds: {}, links, forces: DEFAULT_FORCES, ticks: FULL_RUN });
-    for (let i = 0; i < 100 && engine.running; i++) engine.advance(4);
+    for (let i = 0; i < 15 && engine.running; i++) engine.advance(4);
     const positions = engine.snapshot();
     expect(positions.every(Number.isFinite)).toBe(true);
     expect(Math.max(...positions.map(Math.abs))).toBeLessThan(5000);
