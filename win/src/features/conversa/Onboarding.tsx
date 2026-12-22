@@ -22,3 +22,24 @@ export function Onboarding({ readiness, onSettings, onRecheck }: Props) {
     </div>
   );
 }
+
+type NoteProps = { readiness: Readiness; onSettings: () => void; onRecheck: () => void };
+
+/** The Mac's PendingSetupNote: in a chat that cannot be continued, a band under the transcript says why and offers the way out. */
+export function PendingSetupNote({ readiness, onSettings, onRecheck }: NoteProps) {
+  if (!readiness.blocks || !readiness.detail) return null;
+  return (
+    <div className={styles.note} role="status" aria-label="Configuração pendente">
+      <span className={styles.noteText}>{readiness.detail}</span>
+      {readiness.action === "settings" ? (
+        <button type="button" className={styles.noteButton} onClick={onSettings}>
+          Abrir Ajustes &gt; Modelo
+        </button>
+      ) : (
+        <button type="button" className={styles.noteButton} onClick={onRecheck}>
+          Tentar de novo
+        </button>
+      )}
+    </div>
+  );
+}

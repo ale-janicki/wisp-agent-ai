@@ -459,6 +459,9 @@ describe("Reuniões: library notices, the brain note and the settings", () => {
     await user.click(await screen.findByRole("button", { name: "Copiar a chave" }));
     expect(await screen.findByText("Chave copiada.")).toBeInTheDocument();
     expect(written).toEqual(["abc123"]);
+    // The key is never put on screen, and there is no button that would.
+    expect(screen.queryByText("abc123")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mostrar a chave" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remover endereço" }));
     await waitFor(() => expect(calls.find((c) => c.method === "PUT" && c.path === "/api/meetings/webhook")?.body).toEqual({ url: "" }));
   });

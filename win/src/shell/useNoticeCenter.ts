@@ -60,7 +60,7 @@ export function useNoticeCenter({ noticeSettings, visible }: Options) {
         return queued ? { ...s, queue, unseen: louder(s.unseen, notice.tone) } : s;
       });
       // The Ajustes > Avisos switches and Não perturbe already decided in `offer`; a repeat of a card on screen is not a new toast.
-      if (arrived) void showToast(notice);
+      if (arrived && settings.systemToasts !== false) void showToast(notice);
       return queued;
     },
     [apply],

@@ -284,6 +284,12 @@ def test_notices_merge_and_persist_known_keys_only(client, env):
     assert get(client, "/state").json()["notices"] == answer
 
 
+def test_system_toasts_default_on_and_can_be_turned_off(client, env):
+    assert get(client, "/state").json()["notices"]["systemToasts"] is True
+    assert post(client, "/notices", systemToasts=False).json()["systemToasts"] is False
+    assert get(client, "/state").json()["notices"]["systemToasts"] is False
+
+
 def test_setup_finish_is_remembered(client, env):
     assert get(client, "/state").json()["setup_finished"] is False
     post(client, "/setup/finish")
@@ -293,7 +299,7 @@ def test_setup_finish_is_remembered(client, env):
 def test_update_install_ignores_whatever_the_client_sends(client, env, monkeypatch):
     from wisp.serve.features.settings import updates
 
-    asked, ran = [], []
+    asked = []
     release = {"tag_name": "windows-v0.2.0", "prerelease": True, "draft": False, "assets": [
         {"name": "Wisp-Setup.exe", "browser_download_url": f"https://github.com/{updates.REPOSITORY}/releases/download/windows-v0.2.0/Wisp-Setup.exe"}]}
 
@@ -303,11 +309,10 @@ def test_update_install_ignores_whatever_the_client_sends(client, env, monkeypat
 
     monkeypatch.setattr(updates, "fetch", fetch)
     monkeypatch.setattr(updates, "fetch_page", lambda url: (fetch(url), ""))
-    monkeypatch.setattr(updates, "start_installer", ran.append)
     monkeypatch.setattr(updates, "reveal_folder", lambda path: None)
     answer = post(client, "/updates/install", url="https://evil.example/a.exe", asset="calc.exe", sha256="0" * 64).json()
     assert answer["ok"] and answer["run"] is False
-    assert not any("evil" in url for url in asked) and ran == []
+    assert not any("evil" in url for url in asked) and "sha256" not in answer
 
 
 def test_update_check_route(client, env, monkeypatch):

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::image::Image;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 pub const TRAY_ID: &str = "wisp-tray";
@@ -100,7 +100,17 @@ pub fn set_recording(app: AppHandle, state: State<'_, RecordingState>, active: b
     if state.active.swap(active, Ordering::SeqCst) == active {
         return Ok(());
     }
-    apply(&app, active)
+    let done = apply(&app, active);
+    // The separate pill (window mode) shows while recording; the page asks for the dot.
+    let _ = app.emit("shell://recording", active);
+    crate::pillwindow::sync(&app);
+    done
+}
+
+/// Whether a meeting is recording now, for a page that opens after it started (the separate pill).
+#[tauri::command]
+pub fn recording_active(state: State<'_, RecordingState>) -> bool {
+    state.is_active()
 }
 
 #[cfg(test)]

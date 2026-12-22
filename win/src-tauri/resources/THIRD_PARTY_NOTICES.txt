@@ -1,0 +1,6 @@
+Wisp for Windows: third-party notices
+
+Wisp is free software under the GNU General Public License v3.0 (see LICENSE in the project repository).
+It ships with the components below, each under its own license.
+
+- uv (https://github.com/astral-sh/uv) by Astral, embedded in the app to install the Python runtime: dual-licensed under MIT or Apache-2.0.

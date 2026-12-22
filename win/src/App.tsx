@@ -10,6 +10,7 @@ import { noticeFor, type Notice, type NoticeTarget, type Tone } from "./notices"
 import { AWAITING_APPROVAL, FAILED_TEXT, TRANSIENT_MS, bandText, resultText, toolStep } from "./pillText";
 import { PillSurface } from "./PillSurface";
 import { PanelShell } from "./shell/PanelShell";
+import { RuntimeSetup } from "./shell/RuntimeSetup";
 import { SELECTED_KEY } from "./shell/useSelectedFeature";
 import { flushForQuit } from "./shell/quitFlush";
 import { initialMode, listenShell, openTarget, quit, readSidecar, retrySidecar, setMode, toggleFullscreen, type ShellMode, type SidecarState } from "./shell/bridge";
@@ -271,6 +272,24 @@ export function App({ deps }: { deps?: ChatDeps }) {
     };
   }, [show]);
 
+  // First run, like the Mac's setup window at launch: until setup is finished the app opens Ajustes by itself, once per launch.
+  const askedSetup = useRef(false);
+  useEffect(() => {
+    if (!booted || !settings.loaded || settings.setupFinished || askedSetup.current) return;
+    askedSetup.current = true;
+    goTo("settings");
+    if (modeRef.current === "pill") show("panel", false);
+  }, [booted, settings.loaded, settings.setupFinished, goTo, show]);
+
+  // The very first start on this PC prepares the runtime (minutes, needs internet): the setup screen opens by itself to show it.
+  const askedRuntime = useRef(false);
+  const preparingFresh = sidecar.status !== "ready" && sidecar.fresh === true;
+  useEffect(() => {
+    if (!booted || !preparingFresh || askedRuntime.current) return;
+    askedRuntime.current = true;
+    if (modeRef.current === "pill") show("panel", false);
+  }, [booted, preparingFresh, show]);
+
   useMeetingWatch({ info, fetchImpl, post });
   useNoticeSources({ info, fetchImpl, post });
   const following = useCallback(() => sessionRef.current?.state.following ?? null, []);
@@ -304,6 +323,9 @@ export function App({ deps }: { deps?: ChatDeps }) {
 
   if (sidecar.status !== "ready" || !info) {
     const failed = sidecar.status === "failed";
+    const waiting = sidecar.status === "ready" ? ({ status: "preparing" } as const) : sidecar;
+    // Opened (first run, the tray, the shortcut): the setup screen with the progress, the cause of a failure and Tentar de novo.
+    if (mode !== "pill") return <RuntimeSetup state={waiting} onRetry={() => void retrySidecar()} />;
     return (
       <Pill
         label={failed ? `${sidecar.message} · Tentar de novo` : "Preparando o Wisp…"}
@@ -313,6 +335,7 @@ export function App({ deps }: { deps?: ChatDeps }) {
         onDragStart={clearTimers}
         onClick={() => {
           if (failed) void retrySidecar();
+          else show("panel", false);
         }}
       />
     );

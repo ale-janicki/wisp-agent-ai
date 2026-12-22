@@ -1,13 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /** "pill" is the resting strip; "active" widens it to show a line of text; "notice" drops a notice card under it. */
 export type ShellMode = "pill" | "active" | "notice" | "panel" | "window";
 
 export type SidecarState =
-  | { status: "preparing" }
+  /** `step` is what is being done now; `fresh` is true while the runtime is installed for the first time on this PC. */
+  | { status: "preparing"; step?: string | null; fresh?: boolean }
   | { status: "ready"; port: number; token: string }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string; fresh?: boolean };
 
 export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -33,9 +35,33 @@ export async function toggleFullscreen(): Promise<void> {
   if (inTauri()) await invoke("toggle_fullscreen");
 }
 
+/** True in the separate pill window (the regular window is open and minimized, or a meeting records): that page draws only the pill. */
+export const isPillWindow = (): boolean => inTauri() && getCurrentWindow().label === "pill";
+
+/** A click on the separate pill: the regular window comes back from the taskbar and takes the keyboard. */
+export async function focusWindow(): Promise<void> {
+  if (inTauri()) await invoke("focus_window");
+}
+
+/** Whether a meeting is being recorded, as the app (Rust) knows it. */
+export async function recordingActive(): Promise<boolean> {
+  return inTauri() ? invoke<boolean>("recording_active") : false;
+}
+
+/** Follows the recording on and off. */
+export function listenRecording(onChange: (active: boolean) => void): Promise<() => void> {
+  return listen<boolean>("shell://recording", (e) => onChange(e.payload));
+}
+
 /** The failed pill's "Tentar de novo": the app prepares and starts its server again. */
 export async function retrySidecar(): Promise<boolean> {
   return inTauri() ? invoke<boolean>("retry_sidecar") : false;
+}
+
+/** Installs the update the server verified, named by its opaque id (the app reads the file and digest from the server record), and starts the app again; the app exits, so this only returns on a failure. */
+export async function applyUpdate(updateId: string): Promise<void> {
+  if (!inTauri()) throw new Error("A atualização no app só funciona no Wisp instalado.");
+  await invoke("apply_update", { updateId });
 }
 
 export async function quit(): Promise<void> {
@@ -45,6 +71,13 @@ export async function quit(): Promise<void> {
 /** Opens a web link in the default browser, or a local file with its default app (programs are only revealed). */
 export async function openTarget(target: string): Promise<void> {
   if (inTauri()) await invoke("open_target", { target });
+}
+
+/** Opens the third-party notices (licence texts) that ship inside the installer; false outside the app, where there is no installer. */
+export async function openNotices(): Promise<boolean> {
+  if (!inTauri()) return false;
+  await invoke("open_notices");
+  return true;
 }
 
 /** Shows a local file selected in Explorer. */

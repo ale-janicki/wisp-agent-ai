@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { appVersion } from "../../appVersion";
 import { Button, Detail, Divider, Group, InlineError, Row, ToggleRow } from "./ui";
+import { applyUpdate, openNotices } from "../../shell/bridge";
 import { useFeatureApi } from "../../shell/context";
+import { flushForQuit } from "../../shell/quitFlush";
 import { useAction, useSettingsApi } from "./hooks";
 import type { SettingsState, UpdateInfo } from "./types";
 
@@ -54,13 +56,31 @@ export function AboutPane({ state }: { state: SettingsState }) {
   }, []);
 
   const install = async () => {
-    const saved = await action.run("install", () => api.post<{ ok: boolean; run?: boolean; error?: string }>("/updates/install"), "Não consegui baixar a atualização.");
+    const saved = await action.run(
+      "install",
+      () => api.post<{ ok: boolean; run?: boolean; update_id?: string; error?: string }>("/updates/install"),
+      "Não consegui baixar a atualização.",
+    );
     if (!saved) return;
-    if (!saved.ok) action.fail("install", saved.error ?? "Não consegui baixar a atualização.");
-    else if (saved.run) setMessage("O instalador abriu. Feche o Wisp e siga os passos dele para atualizar.");
-    else setMessage("Baixei o instalador, mas esta versão não publicou o código de verificação (sha256), então não abri. A pasta abriu para você decidir.");
+    if (!saved.ok) return action.fail("install", saved.error ?? "Não consegui baixar a atualização.");
+    if (!saved.run) return setMessage("Baixei o instalador, mas esta versão não publicou o código de verificação (sha256), então não abri. A pasta abriu para você decidir.");
+    if (!saved.update_id) return action.fail("install", "Não consegui instalar a atualização.");
+    // Like Sparkle: the app finishes what it was writing, quits, installs silently and opens again by itself.
+    setMessage("Instalando a atualização… o Wisp fecha e abre de novo sozinho.");
+    await flushForQuit();
+    try {
+      await applyUpdate(saved.update_id);
+    } catch (error) {
+      setMessage(null);
+      action.fail("install", typeof error === "string" ? error : "Não consegui instalar a atualização.");
+    }
   };
   const open = (url: string) => void api.post("/open", { url }).catch(() => {});
+  // The licence texts ship inside the installer; the README section is only the fallback where there is no installer.
+  const showNotices = () =>
+    void openNotices()
+      .then((opened) => opened || open(`${REPO_URL}/blob/main/README.md#third-party-software`))
+      .catch(() => open(`${REPO_URL}/blob/main/README.md#third-party-software`));
 
   return (
     <>
@@ -89,7 +109,7 @@ export function AboutPane({ state }: { state: SettingsState }) {
             setAuto(on);
           }}
         />
-        <Detail text="No Windows as atualizações são as versões de teste (windows-v…) do GitHub; o Wisp só baixa e abre o instalador." />
+        <Detail text="No Windows as atualizações são as versões de teste (windows-v…) do GitHub; o Wisp baixa, confere o código de verificação e instala sozinho, reiniciando em seguida." />
       </Group>
       <Group title="Wisp">
         <Row title="Código" detail="github.com/ale-janicki/wisp-agent-ai">
@@ -106,8 +126,8 @@ export function AboutPane({ state }: { state: SettingsState }) {
             <Divider />
           </>
         )}
-        <Row title="Avisos de terceiros" detail="Os componentes de terceiros e as licenças deles estão listados no README do projeto.">
-          <Button onClick={() => open(`${REPO_URL}/blob/main/README.md#third-party-software`)}>Abrir avisos</Button>
+        <Row title="Avisos de terceiros" detail="Os componentes de terceiros que vêm dentro do Wisp e as licenças deles.">
+          <Button onClick={showNotices}>Abrir avisos</Button>
         </Row>
       </Group>
     </>

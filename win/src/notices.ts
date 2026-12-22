@@ -2,7 +2,8 @@ import type { ServerEvent } from "./api/types";
 import type { NoticeKey } from "./features/settings/types";
 
 export type NoticeKind = Exclude<NoticeKey, "doNotDisturb">;
-export type NoticeSettings = Record<NoticeKey, boolean>;
+/** The kind switches and Não perturbe; `systemToasts` is the Mac's "Também como notificação" (on unless turned off). */
+export type NoticeSettings = Record<NoticeKey, boolean> & { systemToasts?: boolean };
 export type Tone = "normal" | "warning" | "alert";
 
 /** What a notice opens when it is clicked (the Mac's NoticeTarget). */

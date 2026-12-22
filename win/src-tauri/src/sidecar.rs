@@ -19,9 +19,16 @@ const READY_TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Clone, Serialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
 pub enum SidecarState {
-    Preparing,
+    /// `step` names what is being done (the Mac's "Preparando o Wisp… <label>"); `fresh` is true while the runtime is still being installed for the first time.
+    Preparing { step: Option<String>, fresh: bool },
     Ready { port: u16, token: String },
-    Failed { message: String },
+    Failed { message: String, fresh: bool },
+}
+
+impl SidecarState {
+    fn preparing(fresh: bool) -> Self {
+        Self::Preparing { step: None, fresh }
+    }
 }
 
 pub struct SidecarHost {
@@ -31,13 +38,13 @@ pub struct SidecarHost {
 
 impl Default for SidecarHost {
     fn default() -> Self {
-        Self { state: Mutex::new(SidecarState::Preparing), child: Mutex::new(None) }
+        Self { state: Mutex::new(SidecarState::preparing(false)), child: Mutex::new(None) }
     }
 }
 
 impl SidecarHost {
     pub fn state(&self) -> SidecarState {
-        self.state.lock().map(|s| s.clone()).unwrap_or(SidecarState::Preparing)
+        self.state.lock().map(|s| s.clone()).unwrap_or(SidecarState::preparing(false))
     }
 
     pub fn kill(&self) {
@@ -53,7 +60,7 @@ impl SidecarHost {
     fn claim_retry(&self) -> bool {
         let Ok(mut state) = self.state.lock() else { return false };
         if matches!(*state, SidecarState::Failed { .. }) {
-            *state = SidecarState::Preparing;
+            *state = SidecarState::preparing(false);
             true
         } else {
             false
@@ -71,7 +78,9 @@ impl SidecarHost {
 pub fn start(app: AppHandle, log: Arc<Logger>) {
     thread::spawn(move || {
         let host = app.state::<SidecarHost>();
-        match bootstrap(&app, &log) {
+        let fresh = runtime_fresh(&app);
+        host.publish(&app, SidecarState::preparing(fresh));
+        match bootstrap(&app, &log, fresh) {
             Ok((port, token)) => {
                 log.line(&format!("sidecar ready on 127.0.0.1:{port}"));
                 host.publish(&app, SidecarState::Ready { port, token });
@@ -79,7 +88,7 @@ pub fn start(app: AppHandle, log: Arc<Logger>) {
             }
             Err(message) => {
                 log.line(&format!("sidecar failed: {message}"));
-                host.publish(&app, SidecarState::Failed { message });
+                host.publish(&app, SidecarState::Failed { message, fresh });
             }
         }
     });
@@ -99,20 +108,31 @@ fn watch(app: &AppHandle, log: &Logger) {
         };
         if let Some(status) = exited {
             log.line(&format!("sidecar exited: {status}"));
-            host.publish(app, SidecarState::Failed { message: "O Wisp parou de responder".into() });
+            host.publish(app, SidecarState::Failed { message: "O Wisp parou de responder".into(), fresh: false });
             return;
         }
     }
 }
 
-fn bootstrap(app: &AppHandle, log: &Arc<Logger>) -> Result<(u16, String), String> {
+/// The installed server: the runtime has never been prepared on this machine while it is missing.
+fn serve_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let root = app.path().local_data_dir().map_err(|e| e.to_string())?.join("wisp");
+    Ok(root.join("runtime").join("venv").join("Scripts").join("wisp-serve.exe"))
+}
+
+fn runtime_fresh(app: &AppHandle) -> bool {
+    serve_path(app).map(|serve| !serve.exists()).unwrap_or(false)
+}
+
+fn bootstrap(app: &AppHandle, log: &Arc<Logger>, fresh: bool) -> Result<(u16, String), String> {
     let resources = resource_dir(app)?;
     let root = app.path().local_data_dir().map_err(|e| e.to_string())?.join("wisp");
     let runtime = root.join("runtime");
     let venv = runtime.join("venv");
     let python = runtime.join("python");
     let stamp = runtime.join("uv.lock.sha256");
-    let serve = venv.join("Scripts").join("wisp-serve.exe");
+    let serve = serve_path(app)?;
+    let host = app.state::<SidecarHost>();
 
     let lock = fs::read(resources.join("uv.lock")).map_err(|e| format!("uv.lock ausente: {e}"))?;
     let hash = format!("{:x}", Sha256::digest(&lock));
@@ -120,10 +140,12 @@ fn bootstrap(app: &AppHandle, log: &Arc<Logger>) -> Result<(u16, String), String
 
     if !serve.exists() || stamped != hash {
         log.line("preparing runtime (uv sync)");
+        host.publish(app, SidecarState::Preparing { step: Some("instalando o Python e as dependências".into()), fresh });
         fs::create_dir_all(&runtime).map_err(|e| e.to_string())?;
         sync(&resources, &venv, &python, log)?;
         fs::write(&stamp, &hash).map_err(|e| e.to_string())?;
     }
+    host.publish(app, SidecarState::Preparing { step: Some("iniciando o servidor".into()), fresh });
     spawn(app, &serve, log)
 }
 
@@ -172,7 +194,7 @@ pub fn retry(app: &AppHandle, log: Arc<Logger>) -> bool {
         return false;
     }
     host.kill();
-    let _ = app.emit("sidecar://state", SidecarState::Preparing);
+    host.publish(app, SidecarState::preparing(runtime_fresh(app)));
     start(app.clone(), log);
     true
 }
@@ -208,16 +230,16 @@ mod tests {
         assert!(!host.claim_retry(), "Preparing is not retried");
         *host.state.lock().unwrap() = SidecarState::Ready { port: 1, token: "t".into() };
         assert!(!host.claim_retry(), "Ready is not retried");
-        *host.state.lock().unwrap() = SidecarState::Failed { message: "x".into() };
+        *host.state.lock().unwrap() = SidecarState::Failed { message: "x".into(), fresh: false };
         assert!(host.claim_retry());
-        assert!(matches!(host.state(), SidecarState::Preparing));
+        assert!(matches!(host.state(), SidecarState::Preparing { .. }));
         assert!(!host.claim_retry(), "the second invoke finds Preparing");
     }
 
     #[test]
     fn many_simultaneous_retries_start_exactly_one_bootstrap() {
         let host = Arc::new(SidecarHost::default());
-        *host.state.lock().unwrap() = SidecarState::Failed { message: "x".into() };
+        *host.state.lock().unwrap() = SidecarState::Failed { message: "x".into(), fresh: false };
         let winners: usize = (0..16)
             .map(|_| {
                 let host = Arc::clone(&host);
@@ -228,6 +250,14 @@ mod tests {
             .map(|t| usize::from(t.join().unwrap()))
             .sum();
         assert_eq!(winners, 1);
+    }
+
+    #[test]
+    fn the_page_gets_the_step_and_whether_this_is_the_first_preparation() {
+        let working = SidecarState::Preparing { step: Some("iniciando o servidor".into()), fresh: true };
+        assert_eq!(serde_json::to_value(&working).unwrap(), serde_json::json!({"status": "preparing", "step": "iniciando o servidor", "fresh": true}));
+        let failed = SidecarState::Failed { message: "Sem internet — conecte e tente de novo".into(), fresh: true };
+        assert_eq!(serde_json::to_value(&failed).unwrap(), serde_json::json!({"status": "failed", "message": "Sem internet — conecte e tente de novo", "fresh": true}));
     }
 
     #[test]
@@ -294,7 +324,7 @@ fn random_token() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn resource_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn resource_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = match std::env::var_os("WISP_RESOURCE_DIR") {
         Some(dir) => PathBuf::from(dir),
         None => app.path().resource_dir().map_err(|e| e.to_string())?,

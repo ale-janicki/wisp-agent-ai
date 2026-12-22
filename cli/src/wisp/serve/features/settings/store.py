@@ -15,7 +15,7 @@ MODE_CHOICE = {"default": "default", "manual": "default", "auto": "auto", "bypas
 MAX_PINS = 200
 MAX_PIN_LENGTH = 200
 NOTICE_KINDS = ("reply", "telegram", "reminder", "update", "approval", "meeting", "invite")
-NOTICE_DEFAULTS = {**dict.fromkeys(NOTICE_KINDS, True), "doNotDisturb": False}
+NOTICE_DEFAULTS = {**dict.fromkeys(NOTICE_KINDS, True), "doNotDisturb": False, "systemToasts": True}
 
 
 def config() -> WispConfig:

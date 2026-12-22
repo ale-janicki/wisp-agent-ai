@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 import { useShell } from "../../shell/context";
-import { GearIcon } from "../../shell/icons";
+import { GearIcon, SpinnerIcon } from "../../shell/icons";
+import { SECTION_KEY } from "../settings/SettingsTab";
 import { Composer } from "./Composer";
 import { ConversationList } from "./ConversationList";
 import { EnginePicker } from "./EnginePicker";
-import { Onboarding } from "./Onboarding";
+import { Onboarding, PendingSetupNote } from "./Onboarding";
 import { PermissionCard } from "./PermissionCard";
 import { Transcript } from "./Transcript";
 import { UsageIndicator } from "./UsageIndicator";
@@ -38,8 +39,16 @@ export function ConversaTab() {
     if (!enginesKnown) void refreshEngines();
   }, [enginesKnown, refreshEngines]);
 
-  if (blocked) {
-    return <Onboarding readiness={blocked} onSettings={() => navigate("settings")} onRecheck={() => void session.recheck()} />;
+  // Like the Mac's "Abrir Ajustes > Modelo": Ajustes opens on the Modelo section, not on the one last seen.
+  const openModelSettings = () => {
+    try {
+      localStorage.setItem(SECTION_KEY, "model");
+    } catch {}
+    navigate("settings");
+  };
+  // A chat with history stays readable when the engine cannot run: the band under it says why. An empty one gets the full screen.
+  if (blocked && chat.messages.length === 0) {
+    return <Onboarding readiness={blocked} onSettings={openModelSettings} onRecheck={() => void session.recheck()} />;
   }
 
   return (
@@ -87,6 +96,10 @@ export function ConversaTab() {
                 <button type="button" className={styles.action} onClick={() => void session.returnToDesktop(current.id)}>
                   Voltar ao PC
                 </button>
+              ) : session.sharingId === current.id ? (
+                <span className={styles.sharing} role="img" title="Compartilhando no Telegram…" aria-label="Compartilhando no Telegram…">
+                  <SpinnerIcon size={14} />
+                </span>
               ) : (
                 <>
                   <button type="button" className={styles.action} disabled={!canShare} onClick={() => void session.shareToTelegram(current.id)}>
@@ -135,7 +148,9 @@ export function ConversaTab() {
             />
           </div>
         )}
-        {chat.closed && chat.currentId ? (
+        {blocked ? (
+          <PendingSetupNote readiness={blocked} onSettings={openModelSettings} onRecheck={() => void session.recheck()} />
+        ) : chat.closed && chat.currentId ? (
           <div className={styles.closedBar}>
             <span>Conversa encerrada — só leitura</span>
             <button type="button" onClick={() => void session.reopen(chat.currentId!)}>

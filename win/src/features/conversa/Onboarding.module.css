@@ -43,3 +43,31 @@
   border: 1px solid var(--stroke);
   background: var(--surface-hi);
 }
+.note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  margin: 0 var(--space-l) var(--space-l);
+  padding: var(--space-s);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.noteText {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  user-select: text;
+}
+.noteButton {
+  flex: none;
+  height: 26px;
+  padding: 0 var(--space-m);
+  border: 1px solid var(--stroke);
+  border-radius: 13px;
+  background: var(--surface-hi);
+  color: var(--text-primary);
+  font-size: 11px;
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shell-initial-mode"
+description = "Enables the shell_initial_mode command without any pre-configured scope."
+commands.allow = ["shell_initial_mode"]
+
+[[permission]]
+identifier = "deny-shell-initial-mode"
+description = "Denies the shell_initial_mode command without any pre-configured scope."
+commands.deny = ["shell_initial_mode"]

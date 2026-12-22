@@ -9,7 +9,6 @@ const limitText = (minutes: number) => (minutes % 60 === 0 ? `${minutes / 60} h`
 export function SettingsPanel({ m, onBack }: { m: Meetings; onBack: () => void }) {
   const { settings, models } = m;
   const [url, setUrl] = useState("");
-  const [secret, setSecret] = useState<string | null>(null);
   if (!settings) return <div className={styles.empty}>Carregando…</div>;
   const v = settings.values;
   const hook = settings.webhook;
@@ -116,9 +115,7 @@ export function SettingsPanel({ m, onBack }: { m: Meetings; onBack: () => void }
         </label>
         {hook.signs && hook.secret_set && (
           <div className={styles.actions}>
-            <button type="button" className={styles.link} onClick={async () => setSecret(await m.revealSecret())}>
-              Mostrar a chave
-            </button>
+            {/* Like the Mac's "Copiar segredo": the key goes to the clipboard and never onto the screen. */}
             <button
               type="button"
               className={styles.link}
@@ -129,7 +126,6 @@ export function SettingsPanel({ m, onBack }: { m: Meetings; onBack: () => void }
             >
               Copiar a chave
             </button>
-            {secret && <code className={styles.mono}>{secret}</code>}
           </div>
         )}
       </section>

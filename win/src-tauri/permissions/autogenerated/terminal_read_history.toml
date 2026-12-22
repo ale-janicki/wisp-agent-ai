@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-terminal-read-history"
+description = "Enables the terminal_read_history command without any pre-configured scope."
+commands.allow = ["terminal_read_history"]
+
+[[permission]]
+identifier = "deny-terminal-read-history"
+description = "Denies the terminal_read_history command without any pre-configured scope."
+commands.deny = ["terminal_read_history"]

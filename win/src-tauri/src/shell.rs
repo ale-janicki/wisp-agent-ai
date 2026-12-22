@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalSize, Manager, Monitor, PhysicalPosition, PhysicalSize};
 
-const PILL: (f64, f64) = (200.0, 32.0);
+pub const PILL: (f64, f64) = (200.0, 32.0);
 /// The pill widened to show a line of text, and with a notice card (76 high) 6 under it: the Mac's active strip and notice frame.
 const ACTIVE: (f64, f64) = (420.0, 32.0);
 const NOTICE: (f64, f64) = (420.0, 114.0);
@@ -418,6 +418,7 @@ pub fn apply(app: &AppHandle, mode: &str, focus: bool) -> Result<(), String> {
         update_window(app, |saved| saved.open = true);
         focus::forget();
         set_current(mode);
+        crate::pillwindow::sync(app);
         return Ok(());
     }
     let (width, height) = logical_size(mode).ok_or_else(|| format!("modo desconhecido: {mode}"))?;
@@ -464,7 +465,24 @@ pub fn apply(app: &AppHandle, mode: &str, focus: bool) -> Result<(), String> {
         window.set_focus().map_err(|e| e.to_string())?;
     }
     set_current(mode);
+    crate::pillwindow::sync(app);
     Ok(())
+}
+
+/// True while the app is the regular window (not the pill or the panel).
+pub fn in_window_mode() -> bool {
+    CURRENT_MODE.lock().map(|m| *m == "window").unwrap_or(false)
+}
+
+/// Where the resting pill goes on screen, in physical pixels: x, y, width, height. The separate pill (window open and minimized, or recording) sits there.
+pub fn pill_frame(app: &AppHandle) -> Result<(i32, i32, u32, u32), String> {
+    let monitors = app.available_monitors().map_err(|e| e.to_string())?;
+    let (monitor, fraction) = pill_monitor(app, &monitors)?;
+    let scale = monitor.scale_factor();
+    let w = (PILL.0 * scale).round() as i32;
+    let h = (PILL.1 * scale).round() as i32;
+    let x = x_from_fraction(fraction, w, monitor.position().x, monitor.size().width as i32);
+    Ok((x, top_y(&monitor), w as u32, h as u32))
 }
 
 fn set_current(mode: &str) {
