@@ -14,13 +14,20 @@ const ctrlShift = { ctrlKey: true, shiftKey: true };
 const ctrlAltShift = { ctrlKey: true, altKey: true, shiftKey: true };
 
 describe("shortcutFor (Command on the Mac becomes Ctrl, or Ctrl+Shift where plain Ctrl is a line-editing key)", () => {
-  it("Ctrl+T opens and Ctrl+F searches, and a full-screen program keeps both", () => {
+  it("Ctrl+T opens a tab even in a full-screen program, Ctrl+F searches until a full-screen program takes it", () => {
     expect(shortcutFor(key("t", { ctrlKey: true }))).toEqual({ type: "newTab" });
     expect(shortcutFor(key("f", { ctrlKey: true }))).toEqual({ type: "find" });
     const full = { fullScreen: true };
-    expect(shortcutFor(key("t", { ctrlKey: true }), full)).toBeNull();
+    // A new tab is the app's even from a running command or a program's screen, as on the Mac.
+    expect(shortcutFor(key("t", { ctrlKey: true }), full)).toEqual({ type: "newTab" });
     expect(shortcutFor(key("f", { ctrlKey: true }), full)).toBeNull();
     expect(shortcutFor(key("F", ctrlShift), full)).toEqual({ type: "find" });
+  });
+
+  it("a program that owns the screen (vim, tmux, less) keeps Ctrl+T, and Ctrl+Alt+T still opens a tab", () => {
+    const program = { fullScreen: true, grid: true, programScreen: true };
+    expect(shortcutFor(key("t", { ctrlKey: true }), program)).toBeNull();
+    expect(shortcutFor(key("t", { ctrlKey: true, altKey: true }), program)).toEqual({ type: "newTab" });
   });
 
   it("Ctrl+W is not the app's: it deletes a word; closing is Ctrl+Shift+W, even in a full-screen program", () => {
@@ -45,7 +52,7 @@ describe("shortcutFor (Command on the Mac becomes Ctrl, or Ctrl+Shift where plai
 
   it("a full-screen program gets plain Ctrl keys, while the Shift forms and Ctrl+digits still work", () => {
     const full = { fullScreen: true };
-    for (const k of ["t", "w", "f", "ArrowUp", "ArrowDown"]) expect(shortcutFor(key(k, { ctrlKey: true }), full)).toBeNull();
+    for (const k of ["w", "f", "ArrowUp", "ArrowDown"]) expect(shortcutFor(key(k, { ctrlKey: true }), full)).toBeNull();
     expect(shortcutFor(key("2", { ctrlKey: true }), full)).toEqual({ type: "selectTab", index: 1 });
   });
 

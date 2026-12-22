@@ -483,3 +483,46 @@ describe("TerminalSession (history size)", () => {
     expect(await withEngine(false)).toEqual([PLAIN_SCROLLBACK]);
   });
 });
+
+describe("TerminalSession (following the folder without shell marks)", () => {
+  const plain = async (integrated: boolean) => {
+    let report: ((text: string) => void) | null = null;
+    const backend = new ScriptedBackend();
+    const session = new TerminalSession({
+      shell: "cmd", directory: "C:\\work", home: "C:\\Users\\dev", backend, history: new CommandHistory(),
+      integrationEnabled: () => integrated,
+      createEngine: (size) => ({ ...engine({ cols: size.cols, rows: 8 }), onDirectoryReport: (listener: (text: string) => void) => void (report = listener) }),
+    });
+    const seen: string[] = [];
+    session.onDirectory = (path) => void seen.push(path);
+    session.start({ cols: 40, rows: 8 });
+    await new Promise((r) => setTimeout(r, 0));
+    return { backend, session, seen, report: (text: string) => report!(text) };
+  };
+
+  it("the host's reading of the shell's folder moves the folder and the tab's name when integration is off", async () => {
+    const { backend, session, seen } = await plain(false);
+    expect(session.name).toBe("work");
+    backend.emit({ event: "directory", path: "C:\\work\\api" });
+    await session.whenIdle();
+    expect(session.directory).toBe("C:\\work\\api");
+    expect(session.name).toBe("api");
+    expect(seen).toEqual(["C:\\work\\api"]);
+  });
+
+  it("an OSC 7 or OSC 9;9 report from the shell does the same", async () => {
+    const { session, report } = await plain(false);
+    report("file:///C:/work/web");
+    expect(session.directory).toBe("C:\\work\\web");
+    report("C:\\Users\\dev");
+    expect(session.name).toBe("~");
+  });
+
+  it("with the marks on, the marks decide and the host's reading is ignored", async () => {
+    const { backend, session, report } = await plain(true);
+    backend.emit({ event: "directory", path: "C:\\elsewhere" });
+    await session.whenIdle();
+    report("C:\\elsewhere");
+    expect(session.directory).toBe("C:\\work");
+  });
+});

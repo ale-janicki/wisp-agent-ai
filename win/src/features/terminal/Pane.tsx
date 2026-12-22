@@ -39,6 +39,7 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [focusKey, setFocusKey] = useState(0);
+  const [paneHeight, setPaneHeight] = useState(0);
   const [gridResult, setGridResult] = useState({ index: -1, count: 0 });
   const engine = session.engine;
   const grid = session.mode.kind === "grid";
@@ -61,7 +62,11 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
         if (size) session.resize(size);
       });
     };
-    const observer = new ResizeObserver(fit);
+    const observer = new ResizeObserver((entries) => {
+      const height = entries[entries.length - 1]?.contentRect.height;
+      if (height) setPaneHeight(Math.round(height));
+      fit();
+    });
     observer.observe(element);
     fit();
     return () => {
@@ -226,6 +231,7 @@ export function Pane({ store, session, focused, split, findOpen, onCloseFind, on
               onCompletionLoad={store.onCompletionLoad}
               focusKey={focusKey}
               active={focused}
+              paneHeight={paneHeight}
             />
           </footer>
         </div>

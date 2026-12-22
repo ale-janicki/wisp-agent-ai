@@ -28,7 +28,20 @@ export function directoryFromReport(report: string | null | undefined): string |
   return null;
 }
 
-const SEPARATOR = /[\\/]/;
+/** A UNC (`\\host\share`) or device (`\\?\`, `\\.\`) path: looking at it reaches a host or device the text named. */
+export const isNetworkPath = (path: string): boolean => /^[\\/]{2}/.test(path);
+
+/**
+ * The folder a report that came from program output (OSC 7, OSC 9;9, the host's reading) names, only when it is local.
+ * A UNC or device path is refused: the folder is later listed and spawned in, which would send the user's credentials
+ * to whatever host the output named.
+ */
+export function localDirectoryFromReport(report: string | null | undefined): string | null {
+  const path = directoryFromReport(report);
+  return path && !isNetworkPath(path) ? path : null;
+}
+
+const SEPARATOR =/[\\/]/;
 const sameFolder = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 export function abbreviateDirectory(path: string, home: string | null | undefined): string {

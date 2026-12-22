@@ -29,6 +29,109 @@ const MAX_LISTED: usize = 5_000;
 pub enum PtyEvent {
     Output { text: String },
     Exit { code: Option<u32> },
+    /// The folder the shell process is in now, read from outside, so a shell with no marks is followed too.
+    Directory { path: String },
+}
+
+/// How often the shell process's folder is read.
+const CWD_POLL: Duration = Duration::from_millis(500);
+
+/// The folder as the shell would print it: no trailing separator, except on a drive root (`C:\`).
+fn normalize_cwd(raw: &str) -> String {
+    let trimmed = raw.trim_end_matches(['\\', '/']);
+    if trimmed.len() == 2 && trimmed.ends_with(':') {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// The current folder of a process, read from its own PEB (`RTL_USER_PROCESS_PARAMETERS.CurrentDirectory`).
+/// cmd and Git Bash keep it up to date; PowerShell does not move it with Set-Location, so for it the marks (or an OSC 9;9 in
+/// its prompt) are the way. None when the process is gone, not readable, or not the same bitness as the app.
+#[cfg(all(windows, target_pointer_width = "64"))]
+fn process_cwd(pid: u32) -> Option<String> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Threading::OpenProcess;
+
+    const PROCESS_VM_READ: u32 = 0x0010;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    /// Offsets in a 64-bit PEB and RTL_USER_PROCESS_PARAMETERS.
+    const PEB_PROCESS_PARAMETERS: usize = 0x20;
+    const PARAMS_CURRENT_DIRECTORY: usize = 0x38;
+    const MAX_PATH_BYTES: usize = 32_767 * 2;
+
+    #[repr(C)]
+    struct ProcessBasicInformation {
+        exit_status: i32,
+        peb: *mut c_void,
+        affinity_mask: usize,
+        base_priority: i32,
+        process_id: usize,
+        parent_process_id: usize,
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(process: HANDLE, class: u32, info: *mut c_void, length: u32, returned: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ReadProcessMemory(process: HANDLE, base: *const c_void, buffer: *mut c_void, size: usize, read: *mut usize) -> i32;
+        fn IsWow64Process2(process: HANDLE, process_machine: *mut u16, native_machine: *mut u16) -> i32;
+    }
+
+    unsafe fn read<T: Copy>(process: HANDLE, address: usize) -> Option<T> {
+        let mut value = std::mem::MaybeUninit::<T>::uninit();
+        let mut got = 0usize;
+        let ok = ReadProcessMemory(process, address as *const c_void, value.as_mut_ptr() as *mut c_void, std::mem::size_of::<T>(), &mut got);
+        (ok != 0 && got == std::mem::size_of::<T>()).then(|| value.assume_init())
+    }
+
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let found = (|| {
+            // A 32-bit child (WOW64) has another PEB layout: not read. A process machine of 0 (UNKNOWN) means it is not WOW64.
+            let (mut machine, mut native) = (0u16, 0u16);
+            if IsWow64Process2(process, &mut machine, &mut native) == 0 || machine != 0 {
+                return None;
+            }
+            let mut info: ProcessBasicInformation = std::mem::zeroed();
+            let status = NtQueryInformationProcess(
+                process,
+                0,
+                &mut info as *mut ProcessBasicInformation as *mut c_void,
+                std::mem::size_of::<ProcessBasicInformation>() as u32,
+                std::ptr::null_mut(),
+            );
+            if status != 0 || info.peb.is_null() {
+                return None;
+            }
+            let params: usize = read(process, info.peb as usize + PEB_PROCESS_PARAMETERS)?;
+            // A UNICODE_STRING: length and capacity in bytes (u16 each), then the pointer at +8.
+            let length: u16 = read(process, params + PARAMS_CURRENT_DIRECTORY)?;
+            let buffer: usize = read(process, params + PARAMS_CURRENT_DIRECTORY + 8)?;
+            let bytes = length as usize;
+            if bytes == 0 || bytes % 2 != 0 || bytes > MAX_PATH_BYTES || buffer == 0 {
+                return None;
+            }
+            let mut units = vec![0u16; bytes / 2];
+            let mut got = 0usize;
+            let ok = ReadProcessMemory(process, buffer as *const c_void, units.as_mut_ptr() as *mut c_void, bytes, &mut got);
+            (ok != 0 && got == bytes).then(|| String::from_utf16_lossy(&units))
+        })();
+        CloseHandle(process);
+        found.map(|raw| normalize_cwd(&raw))
+    }
+}
+
+#[cfg(not(all(windows, target_pointer_width = "64")))]
+fn process_cwd(_pid: u32) -> Option<String> {
+    None
 }
 
 struct PtySession {
@@ -405,6 +508,50 @@ fn decode_chunk(pending: &mut Vec<u8>) -> String {
     out
 }
 
+/// The Windows user locale name (`pt-BR`), or None where it cannot be read.
+#[cfg(windows)]
+fn ui_locale() -> Option<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultLocaleName(name: *mut u16, length: i32) -> i32;
+    }
+    let mut buffer = [0u16; 85];
+    let written = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    (written > 1).then(|| String::from_utf16_lossy(&buffer[..written as usize - 1]))
+}
+
+#[cfg(not(windows))]
+fn ui_locale() -> Option<String> {
+    None
+}
+
+/// `pt-BR` as `pt_BR.UTF-8`; a locale that is not language-REGION (`en`, `` or `sr-Latn-RS`) takes the Mac's default.
+fn lang_from_locale(locale: Option<&str>) -> String {
+    const DEFAULT: &str = "en_US.UTF-8";
+    let Some(locale) = locale else { return DEFAULT.to_string() };
+    let mut parts = locale.split(['-', '_']);
+    let (Some(language), Some(region), None) = (parts.next(), parts.next(), parts.next()) else { return DEFAULT.to_string() };
+    let valid = language.len() >= 2 && language.chars().all(|c| c.is_ascii_lowercase()) && region.len() == 2 && region.chars().all(|c| c.is_ascii_uppercase());
+    if valid {
+        format!("{language}_{region}.UTF-8")
+    } else {
+        DEFAULT.to_string()
+    }
+}
+
+/// A UNC (`\\host\share`) or device (`\\?\`, `\\.\`) path, which reaches the network or a device as soon as it is looked at.
+fn is_network_path(path: &str) -> bool {
+    // Win32 treats any two leading separators, mixed or not (`\\`, `//`, `\/`, `/\`), as UNC or device paths.
+    let mut chars = path.chars();
+    matches!((chars.next(), chars.next()), (Some('\\' | '/'), Some('\\' | '/')))
+}
+
+/// The folder a shell starts in: the one asked for when it is a local folder that exists, else home (when that is local too).
+fn spawn_cwd(cwd: Option<&str>, home: &str) -> Option<String> {
+    let usable = |dir: &str| !is_network_path(dir) && Path::new(dir).is_dir();
+    cwd.filter(|dir| usable(dir)).or(Some(home).filter(|dir| usable(dir))).map(str::to_string)
+}
+
 /// The process to start for a shell: its program, arguments, environment and folder.
 fn build_command(shell: &str, cwd: Option<&str>, nonce: Option<&str>, integration: Option<&str>) -> Result<CommandBuilder, String> {
     let (_, exe, _) = PROGRAMS.iter().find(|(name, _, _)| *name == shell).ok_or_else(|| format!("shell desconhecido: {shell}"))?;
@@ -422,7 +569,12 @@ fn build_command(shell: &str, cwd: Option<&str>, nonce: Option<&str>, integratio
     }
     command.env("TERM", "xterm-256color");
     command.env("TERM_PROGRAM", "Wisp");
+    command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
     command.env("COLORTERM", "truecolor");
+    // As on the Mac, a LANG the user already has is kept; otherwise it comes from the system's language.
+    if std::env::var_os("LANG").map_or(true, |lang| lang.is_empty()) {
+        command.env("LANG", lang_from_locale(ui_locale().as_deref()));
+    }
     if let Some(nonce) = nonce {
         command.env("WISP_MARK_NONCE", nonce);
     }
@@ -464,7 +616,8 @@ fn build_command(shell: &str, cwd: Option<&str>, nonce: Option<&str>, integratio
         }
         _ => {}
     }
-    if let Some(dir) = cwd.filter(|dir| Path::new(dir).is_dir()) {
+    // Never a network or device path: looking at one reaches out to a host a program named.
+    if let Some(dir) = spawn_cwd(cwd, &terminal_home()) {
         command.cwd(dir);
     }
     Ok(command)
@@ -493,6 +646,7 @@ pub fn terminal_spawn(
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let killer = child.clone_killer();
+    let pid = child.process_id();
     #[cfg(windows)]
     let job = Job::holding(child.as_raw_handle());
     #[cfg(not(windows))]
@@ -518,6 +672,30 @@ pub fn terminal_spawn(
         drop(take_serial(&sessions, &waiting_id, serial));
         let _ = done_tx.send(code);
     });
+    if let Some(pid) = pid {
+        // The shell's folder, read from outside while the session lives: the first reading is the baseline, a change is reported.
+        let sessions = Arc::clone(&host.sessions);
+        let events = on_event.clone();
+        let watched = id.clone();
+        thread::spawn(move || {
+            let mut last = process_cwd(pid);
+            loop {
+                thread::sleep(CWD_POLL);
+                let alive = sessions.lock().map(|map| map.get(&watched).is_some_and(|s| s.serial == serial)).unwrap_or(false);
+                if !alive {
+                    return;
+                }
+                if let Some(path) = process_cwd(pid) {
+                    if last.as_deref() != Some(path.as_str()) {
+                        last = Some(path.clone());
+                        if events.send(PtyEvent::Directory { path }).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+    }
     let sessions = Arc::clone(&host.sessions);
     thread::spawn(move || {
         let mut pending: Vec<u8> = Vec::new();
@@ -583,6 +761,9 @@ pub struct DirEntryInfo {
 
 #[tauri::command(async)]
 pub fn terminal_list_dir(path: String) -> Vec<DirEntryInfo> {
+    if is_network_path(&path) {
+        return Vec::new();
+    }
     let Ok(entries) = fs::read_dir(&path) else { return Vec::new() };
     entries
         .flatten()
@@ -668,7 +849,7 @@ fn run_git(directory: &str, args: &[&str]) -> Option<String> {
 
 #[tauri::command(async)]
 pub fn terminal_git_status(directory: String) -> Option<GitRaw> {
-    if !Path::new(&directory).is_dir() {
+    if is_network_path(&directory) || !Path::new(&directory).is_dir() {
         return None;
     }
     let porcelain = run_git(&directory, &["status", "--porcelain=v2", "--branch"])?;
@@ -1015,5 +1196,67 @@ mod tests {
         assert!(is_withheld("CLAUDE_CODE_ENTRYPOINT"));
         assert!(!is_withheld("PATH"));
         assert!(!is_withheld("USERPROFILE"));
+    }
+
+    #[test]
+    fn lang_comes_from_the_language_and_region_of_the_system() {
+        assert_eq!(lang_from_locale(Some("pt-BR")), "pt_BR.UTF-8");
+        assert_eq!(lang_from_locale(Some("en-US")), "en_US.UTF-8");
+        assert_eq!(lang_from_locale(Some("de_DE")), "de_DE.UTF-8");
+        assert_eq!(lang_from_locale(Some("en")), "en_US.UTF-8");
+        assert_eq!(lang_from_locale(Some("sr-Latn-RS")), "en_US.UTF-8");
+        assert_eq!(lang_from_locale(Some("")), "en_US.UTF-8");
+        assert_eq!(lang_from_locale(None), "en_US.UTF-8");
+    }
+
+    #[test]
+    fn a_network_or_device_path_is_never_a_spawn_folder() {
+        for bad in ["\\\\evil\\share", "//evil/share", "\\/evil/share", "/\\evil\\share", "\\\\?\\C:\\", "\\\\.\\pipe\\x"] {
+            assert!(is_network_path(bad), "{bad}");
+        }
+        assert!(!is_network_path("C:\\work"));
+        let local = std::env::temp_dir().to_string_lossy().into_owned();
+        assert_eq!(spawn_cwd(Some("\\\\evil\\share"), &local).as_deref(), Some(local.as_str()));
+        assert_eq!(spawn_cwd(Some(&local), "\\\\evil\\share").as_deref(), Some(local.as_str()));
+        assert_eq!(spawn_cwd(Some("\\\\evil\\share"), "\\\\also\\bad"), None);
+        assert_eq!(spawn_cwd(None, &local).as_deref(), Some(local.as_str()));
+        assert!(terminal_list_dir("\\\\evil\\share".to_string()).is_empty());
+        assert!(terminal_git_status("\\\\evil\\share".to_string()).is_none());
+    }
+
+    #[test]
+    fn a_folder_loses_its_trailing_separator_but_a_drive_root_keeps_it() {
+        assert_eq!(normalize_cwd("C:\\Users\\dev\\"), "C:\\Users\\dev");
+        assert_eq!(normalize_cwd("C:\\Users\\dev"), "C:\\Users\\dev");
+        assert_eq!(normalize_cwd("C:\\"), "C:\\");
+        assert_eq!(normalize_cwd("D:"), "D:\\");
+    }
+
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn a_32_bit_process_is_not_read() {
+        let wow = Path::new("C:\\Windows\\SysWOW64\\cmd.exe");
+        if !wow.is_file() {
+            return;
+        }
+        let mut child = Command::new(wow).args(["/c", "ping", "-n", "20", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+        let read = process_cwd(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(read, None);
+    }
+
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn the_folder_of_a_running_process_is_read_from_outside() {
+        let dir = std::env::temp_dir().join(format!("wisp-cwd-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut child = Command::new("cmd").args(["/c", "ping", "-n", "20", "127.0.0.1"]).current_dir(&dir).stdout(Stdio::null()).spawn().unwrap();
+        let read = process_cwd(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_dir_all(&dir);
+        let expected = normalize_cwd(dir.to_str().unwrap());
+        assert!(read.as_deref().is_some_and(|path| path.eq_ignore_ascii_case(&expected)), "read {read:?}, expected {expected}");
     }
 }

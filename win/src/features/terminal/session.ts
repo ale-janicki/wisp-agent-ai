@@ -1,7 +1,7 @@
 import type { TerminalBackend, PtyEvent } from "./backend";
 import { BlockTracker, clearsScreen, decideRerun, IDLE, inputBytes, pasteBytes, REFUSAL_EMPTY, sanitize, type Activity, type RerunDecision } from "./blocks";
 import { captureLines, type BufferLike } from "./capture";
-import { directoryFromReport, folderName, windowsPathFromMsys } from "./directory";
+import { folderName, localDirectoryFromReport, windowsPathFromMsys } from "./directory";
 import type { CommandHistory } from "./history";
 import { RESET_GRID, ShellStream, type ShellEvent } from "./marks";
 import { DEFAULT_ALLOWLIST, decidePaneMode, type PaneMode } from "./paneMode";
@@ -32,6 +32,8 @@ export type Engine = {
   setScrollback?(rows: number): void;
   /** The shell's folder, which a relative path in the output is resolved against when it is clicked. */
   setDirectory?(path: string): void;
+  /** The shell told the terminal its folder by itself (OSC 7, OSC 9;9), with no shell integration. */
+  onDirectoryReport?(listener: (report: string) => void): void;
   find?: {
     next(query: string): boolean;
     previous(query: string): boolean;
@@ -141,6 +143,15 @@ export class TerminalSession {
     this.now = options.now ?? Date.now;
     this.engine = options.createEngine(this.size);
     this.engine.setDirectory?.(this.directory);
+    this.watchEngine();
+  }
+
+  /** A shell with no integration still tells where it is by itself (OSC 7, OSC 9;9); with the marks on, the marks are the truth. */
+  private watchEngine(): void {
+    const engine = this.engine;
+    engine.onDirectoryReport?.((report) => {
+      if (this.engine === engine && !this.isIntegrated) this.setDirectoryFromReport(report);
+    });
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -182,6 +193,7 @@ export class TerminalSession {
     this.engine.dispose();
     this.engine = this.opts.createEngine(this.size);
     this.engine.setDirectory?.(this.directory);
+    this.watchEngine();
     this.blocks.replace([]);
     this.selectedBlockId = null;
     this.picked.clear();
@@ -301,7 +313,16 @@ export class TerminalSession {
   private receive(event: PtyEvent): void {
     const mine = this.generation;
     this.chain = this.chain
-      .then(() => (event.event === "output" ? this.process(event.text) : (this.ended(event.code), true)))
+      .then(() => {
+        if (event.event === "output") return this.process(event.text);
+        if (event.event === "directory") {
+          // The host read the shell process's folder: it is the way to follow it with no marks (the marks win when they are on).
+          if (!this.isIntegrated) this.setDirectoryFromReport(event.path);
+          return false;
+        }
+        this.ended(event.code);
+        return true;
+      })
       .catch((error: unknown) => {
         console.warn("terminal: output failed", error);
         return false;
@@ -654,7 +675,7 @@ export class TerminalSession {
   }
 
   setDirectoryFromReport(report: string): void {
-    const path = directoryFromReport(report);
+    const path = localDirectoryFromReport(report);
     if (path && path !== this.directory) {
       this.directory = path;
       this.engine.setDirectory?.(path);

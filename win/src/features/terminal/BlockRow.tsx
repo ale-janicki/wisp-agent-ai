@@ -111,7 +111,7 @@ export const BlockRow = memo(function BlockRow({ block, selected, live, actions,
       }}>
       {block.prompt.length > 0 && (
         // The prompt the shell drew before the command, dimmed above it as on the Mac.
-        <div data-prompt style={{ opacity: 0.75, margin: "0 0 2px 22px", fontFamily: "var(--font-mono)", fontSize: 11, lineHeight: 1.4, userSelect: "text" }}>
+        <div data-prompt style={{ opacity: 0.75, margin: "0 0 2px", fontFamily: "var(--font-mono)", fontSize: 11, lineHeight: 1.4, userSelect: "text" }}>
           {block.prompt.map((line, i) => (
             <div key={i} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", minHeight: "1.4em" }}>
               {line.runs.length === 0 ? line.text : line.runs.map((run, r) => (
@@ -122,11 +122,12 @@ export const BlockRow = memo(function BlockRow({ block, selected, live, actions,
         </div>
       )}
       <header className={styles.blockHead}>
-        <span className={`${styles.glyph} ${g.className}`} title={g.label} aria-label={g.label}>
-          {g.icon}
-        </span>
         <code className={styles.command}>{command ? markedCommand(command, marks?.command ?? []) : "(sem comando)"}</code>
         {cap && <span className={styles.caption}>{cap}</span>}
+        {/* The status sits at the right of the command, after the time it took (the Mac's row). */}
+        <span className={`${styles.glyph} ${g.className}`} title={g.label} aria-label={g.label} data-glyph>
+          {g.icon}
+        </span>
         <button type="button" className={styles.menuButton} aria-label="Ações do bloco" aria-expanded={menu} onClick={() => {
           setAt(null);
           setMenu((v) => !v);

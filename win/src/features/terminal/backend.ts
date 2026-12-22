@@ -1,7 +1,8 @@
 import type { DirEntry } from "./completion";
 import type { ShellId } from "./shellIntegration";
 
-export type PtyEvent = { event: "output"; text: string } | { event: "exit"; code: number | null };
+/** `directory`: the shell process's own current folder, read from outside by the host (it needs no mark from the shell). */
+export type PtyEvent = { event: "output"; text: string } | { event: "exit"; code: number | null } | { event: "directory"; path: string };
 
 export type SpawnRequest = {
   id: string;

@@ -283,14 +283,17 @@ describe("TerminalView", () => {
     return { user, input: screen.getByLabelText("Linha de comando") };
   }
 
-  it("while a command runs Ctrl+W and Ctrl+T go to the program, but Ctrl+Alt+T still opens a tab", async () => {
+  it("while a command runs Ctrl+W goes to the program, but Ctrl+T opens a tab (as on the Mac) and so does Ctrl+Alt+T", async () => {
     const { backend, store } = setup();
     const { user } = await runAsk(backend, store);
-    await user.keyboard("{Control>}w{/Control}{Control>}t{/Control}");
-    expect(backend.writes.join("")).toBe("\x17\x14");
+    await user.keyboard("{Control>}w{/Control}");
+    expect(backend.writes.join("")).toBe("\x17");
     expect(store.workspace.layout.tabs).toHaveLength(1);
-    await user.keyboard("{Control>}{Alt>}t{/Alt}{/Control}");
+    await user.keyboard("{Control>}t{/Control}");
+    expect(backend.writes.join("")).toBe("\x17");
     expect(store.workspace.layout.tabs).toHaveLength(2);
+    await user.keyboard("{Control>}{Alt>}t{/Alt}{/Control}");
+    expect(store.workspace.layout.tabs).toHaveLength(3);
   });
 
   it("the tab shortcuts work with nothing focused in the terminal, but not while another field is being typed in", async () => {

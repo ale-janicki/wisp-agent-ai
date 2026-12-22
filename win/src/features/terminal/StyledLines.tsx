@@ -1,17 +1,17 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Mark } from "./blockSearch";
-import { paletteColor, TERMINAL_BACKGROUND, TERMINAL_FOREGROUND } from "./palette";
+import { CSS_BACKGROUND, CSS_FOREGROUND, paletteColor } from "./palette";
 import type { CellStyle, StyledLine, TermColor } from "./styled";
 import styles from "./StyledLines.module.css";
 
 const resolve = (color: TermColor, fallback: string): string => (color === null ? fallback : typeof color === "number" ? paletteColor(color) : color);
 
 export function cssFor(style: CellStyle): CSSProperties {
-  let fg = resolve(style.fg, TERMINAL_FOREGROUND);
-  let bg = style.bg === null ? undefined : resolve(style.bg, TERMINAL_BACKGROUND);
+  let fg = resolve(style.fg, CSS_FOREGROUND);
+  let bg = style.bg === null ? undefined : resolve(style.bg, CSS_BACKGROUND);
   if (style.inverse) {
     const swapped = fg;
-    fg = bg ?? TERMINAL_BACKGROUND;
+    fg = bg ?? CSS_BACKGROUND;
     bg = swapped;
   }
   const css: CSSProperties = {};

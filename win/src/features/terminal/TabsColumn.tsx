@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { ChevronRightIcon, CheckIcon, CloseIcon, MenuIcon, PlusIcon, SpinnerIcon } from "../../shell/icons";
+import { CheckIcon, CloseIcon, MenuIcon, PlusIcon, SpinnerIcon, TerminalIcon } from "../../shell/icons";
 import { abbreviateDirectory } from "./directory";
 import { matchesQuery, tabTitle, type Tab } from "./layout";
 import { useWorkspace } from "./hooks";
@@ -7,12 +7,23 @@ import type { TerminalSession } from "./session";
 import type { TerminalStore } from "./store";
 import styles from "./TabsColumn.module.css";
 
-const GLYPH: Record<string, { icon: ReactNode; className: string; label: string }> = {
-  idle: { icon: <ChevronRightIcon size={13} />, className: styles.idle!, label: "Parado" },
-  running: { icon: <SpinnerIcon size={13} />, className: styles.running!, label: "Em execução" },
-  succeeded: { icon: <CheckIcon size={13} />, className: styles.ok!, label: "Terminou" },
-  failed: { icon: <CloseIcon size={13} />, className: styles.fail!, label: "Falhou" },
+// The tab's icon is the terminal, with a small badge for what its command is doing (none while idle), as on the Mac.
+const BADGE: Record<string, { icon: ReactNode; className: string; label: string } | undefined> = {
+  idle: undefined,
+  running: { icon: <SpinnerIcon size={9} />, className: styles.running!, label: "Em execução" },
+  succeeded: { icon: <CheckIcon size={9} />, className: styles.ok!, label: "Terminou" },
+  failed: { icon: <CloseIcon size={9} />, className: styles.fail!, label: "Falhou" },
 };
+
+function TabIcon({ state }: { state: string }) {
+  const badge = BADGE[state];
+  return (
+    <span className={styles.tabIcon} data-state={state} title={badge?.label ?? "Parado"} aria-label={badge?.label ?? "Parado"}>
+      <TerminalIcon size={15} />
+      {badge && <span className={`${styles.badge} ${badge.className}`}>{badge.icon}</span>}
+    </span>
+  );
+}
 
 function shortcut(index: number, count: number): string | null {
   if (index < 8) return `Ctrl+${index + 1}`;
@@ -77,6 +88,24 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
     setWidth(next);
     saveWidth(next);
   };
+  // What the rows show (state badge, title, folder) changes in the sessions, not in the workspace: redraw when any of it does.
+  const [, redraw] = useState(0);
+  const shown = useRef("");
+  const ids = workspace.sessions.map((s) => s.id).join(",");
+  useEffect(() => {
+    const signature = () => workspace.sessions.map((s) => `${s.activity.state}|${s.activity.command}|${s.name}|${s.directory}`).join("\n");
+    shown.current = signature();
+    const offs = workspace.sessions.map((s) =>
+      s.subscribe(() => {
+        const now = signature();
+        if (now === shown.current) return;
+        shown.current = now;
+        redraw((n) => n + 1);
+      }),
+    );
+    return () => offs.forEach((off) => off());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace, ids]);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; title: string } | null>(null);
@@ -110,6 +139,9 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
   };
 
   if (collapsed) {
+    // The folded column keeps the selected tab's name, as the Mac's toolbar does.
+    const selectedTab = tabs.find((t) => t.id === workspace.layout.selectedTabId);
+    const selectedTitle = selectedTab ? info(selectedTab).title : "";
     return (
       <nav className={`${styles.column} ${styles.collapsed}`} aria-label="Abas do terminal">
         <button type="button" className={styles.iconButton} onClick={onToggle} title="Mostrar abas (Ctrl+Shift+B)" aria-label="Mostrar abas">
@@ -118,11 +150,16 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
         <button type="button" className={styles.iconButton} onClick={() => workspace.openSession()} title="Nova aba (Ctrl+T)" aria-label="Nova aba">
           <PlusIcon size={14} />
         </button>
+        {selectedTitle && (
+          <span className={styles.collapsedTitle} data-testid="selected-tab-title" title={selectedTitle}>
+            {selectedTitle}
+          </span>
+        )}
       </nav>
     );
   }
 
-  const rows = tabs.map((tab, index) => ({ tab, index, ...info(tab) })).filter((r) => matchesQuery(query, [r.title, r.folder]));
+  const rows = tabs.map((tab, index) => ({ tab, index, ...info(tab) })).filter((r) => matchesQuery(query, [r.title, r.folder, r.directory]));
   // Dragging reorders the whole list, so it only makes sense while no search is hiding tabs.
   const reorderable = query.trim() === "" && renaming === null;
   const endDrag = () => {
@@ -170,7 +207,6 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
       <div className={styles.rows}>
         {rows.map(({ tab, index, title, folder, state, directory }) => {
           const selected = workspace.layout.selectedTabId === tab.id;
-          const g = GLYPH[state] ?? GLYPH.idle!;
           const key = shortcut(index, tabs.length);
           return (
             <div
@@ -202,7 +238,7 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
             >
               {renaming === tab.id ? (
                 <div className={styles.rowMain}>
-                  <span className={`${styles.glyph} ${g.className}`}>{g.icon}</span>
+                  <TabIcon state={state} />
                   <input
                     className={styles.rename}
                     value={draft}
@@ -225,9 +261,7 @@ export function TabsColumn({ store, collapsed, onToggle, onShellChange }: Props)
                   onClick={() => workspace.selectTab(tab.id)}
                   onDoubleClick={() => startRenaming(tab, title)}
                 >
-                  <span className={`${styles.glyph} ${g.className}`} title={g.label} aria-label={g.label}>
-                    {g.icon}
-                  </span>
+                  <TabIcon state={state} />
                   <span className={styles.text}>
                     <span className={styles.title}>{title}</span>
                     <span className={styles.folder}>{folder}</span>
