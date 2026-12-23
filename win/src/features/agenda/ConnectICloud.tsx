@@ -42,8 +42,11 @@ export function ConnectICloud({ status, reload }: { status: Status; reload: () =
 
   return (
     <div className={styles.connect}>
-      <h3 className={styles.connectTitle}>Conecte sua conta do iCloud</h3>
-      <p className={styles.caption}>
+      <div className={styles.connectHead}>
+        <h3 className={styles.connectTitle}>Conecte sua conta do iCloud</h3>
+        <p className={styles.connectSub}>Seus eventos do Calendário do iCloud.</p>
+      </div>
+      <p className={styles.connectSub}>
         Use uma senha de app, não a senha do Apple ID.{" "}
         <button type="button" className={styles.linkButton} onClick={() => openExternal(APPLE_ACCOUNT)}>
           Criar senha de app
@@ -56,11 +59,9 @@ export function ConnectICloud({ status, reload }: { status: Status; reload: () =
           {problem ?? icloud.error}
         </div>
       )}
-      <div>
-        <button type="button" className={`${styles.pill} ${styles.accent}`} disabled={busy || !appleId.trim() || !password.trim()} onClick={() => void submit()}>
-          {busy ? "Conectando…" : "Conectar iCloud"}
-        </button>
-      </div>
+      <button type="button" className={styles.primary} disabled={busy || !appleId.trim() || !password.trim()} onClick={() => void submit()}>
+        {busy ? "Conectando…" : "Conectar iCloud"}
+      </button>
     </div>
   );
 }

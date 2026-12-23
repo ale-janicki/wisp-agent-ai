@@ -433,31 +433,115 @@
   background: none;
   font-size: 11px;
 }
+.connectGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  align-items: start;
+  align-content: start;
+  gap: var(--space-m);
+  width: 100%;
+}
+/* The whole-tab version (no account yet): centred, padded and scrolling on its own; the side panel keeps the bare grid. */
+.connectPage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  gap: var(--space-l);
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--space-l);
+}
 .connect {
   display: flex;
   flex-direction: column;
   gap: var(--space-m);
-  max-width: 520px;
-  margin: auto;
+  min-width: 0;
   padding: var(--space-l);
   border-radius: var(--radius-card);
   background: var(--surface);
   border: 1px solid var(--stroke);
+  box-sizing: border-box;
+}
+.connectHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .connectTitle {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  line-height: 1.3;
+}
+.connectSub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.howTo {
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-nav);
+  background: var(--surface-hi);
+}
+.howTo > summary {
+  padding: var(--space-s) var(--space-m);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.howTo[open] > summary {
+  border-bottom: 1px solid var(--stroke);
 }
 .steps {
   margin: 0;
-  padding-left: var(--space-xl);
+  padding: var(--space-m) var(--space-m) var(--space-m) calc(var(--space-m) + var(--space-xl));
   display: flex;
   flex-direction: column;
-  gap: var(--space-s);
+  gap: var(--space-m);
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--text-secondary);
 }
+.steps li {
+  padding-left: var(--space-xs);
+}
+.steps li::marker {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.connect .field {
+  padding: var(--space-s) var(--space-m);
+}
+.stepAction {
+  display: block;
+  margin-top: var(--space-s);
+}
+.primary {
+  align-self: stretch;
+  height: var(--control);
+  padding: 0 var(--space-l);
+  border: 1px solid transparent;
+  border-radius: var(--radius-nav);
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+.primary:hover:not(:disabled) {
+  background: var(--accent-text);
+}
+.primary:focus-visible {
+  box-shadow: var(--focus-ring);
+  outline: none;
+}
+.primary:disabled {
+  background: var(--surface-hi);
+  border-color: var(--stroke);
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+}
 .credentials {
+  box-sizing: border-box;
   width: 100%;
   padding: var(--space-s) var(--space-m);
   border: 1px solid var(--stroke);
@@ -509,6 +593,7 @@
 .field {
   width: 100%;
   min-width: 0;
+  box-sizing: border-box;
   padding: 3px var(--space-s);
   border: 1px solid var(--stroke);
   border-radius: var(--radius-nav);

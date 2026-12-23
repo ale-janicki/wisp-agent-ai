@@ -39,27 +39,31 @@ export function ConnectMicrosoft({ status, reload }: { status: Status; reload: (
   if (!microsoft.has_client) {
     return (
       <div className={styles.connect}>
-        <h3 className={styles.connectTitle}>Conecte sua conta do Microsoft 365</h3>
-        <ol className={styles.steps}>
-          <li>
-            No Microsoft Entra, registre um aplicativo para contas pessoais e de trabalho, com o redirecionamento http://localhost (aplicativo móvel e desktop).{" "}
-            <button type="button" className={styles.pill} onClick={() => openExternal(PORTAL)}>
-              Abrir Microsoft Entra
-            </button>
-          </li>
-          <li>Cole aqui o ID do aplicativo (cliente) e salve; ele fica protegido para a sua conta do Windows.</li>
-        </ol>
+        <div className={styles.connectHead}>
+          <h3 className={styles.connectTitle}>Conecte sua conta do Microsoft 365</h3>
+          <p className={styles.connectSub}>Seus eventos do Outlook e do Microsoft 365.</p>
+        </div>
+        <details className={styles.howTo}>
+          <summary>Como configurar</summary>
+          <ol className={styles.steps}>
+            <li>
+              No Microsoft Entra, registre um aplicativo para contas pessoais e de trabalho, com o redirecionamento http://localhost (aplicativo móvel e desktop).
+              <button type="button" className={`${styles.pill} ${styles.stepAction}`} onClick={() => openExternal(PORTAL)}>
+                Abrir Microsoft Entra
+              </button>
+            </li>
+            <li>Cole aqui o ID do aplicativo (cliente) e salve; ele fica protegido para a sua conta do Windows.</li>
+          </ol>
+        </details>
         <input className={styles.field} aria-label="ID do aplicativo do Azure" placeholder="00000000-0000-0000-0000-000000000000" value={text} onChange={(e) => setText(e.target.value)} />
         {problem && (
           <div className={styles.error} role="alert">
             {problem}
           </div>
         )}
-        <div>
-          <button type="button" className={`${styles.pill} ${styles.accent}`} disabled={!text.trim()} onClick={() => void save()}>
-            Salvar ID
-          </button>
-        </div>
+        <button type="button" className={styles.primary} disabled={!text.trim()} onClick={() => void save()}>
+          Salvar ID
+        </button>
       </div>
     );
   }

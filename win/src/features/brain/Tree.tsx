@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon, DrawingIcon, FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, MoreIcon, NoteIcon, PlusIcon, SidebarIcon, StarFilledIcon } from "../../shell/icons";
+import { ChevronDownIcon, ChevronRightIcon, DrawingIcon, FileIcon, FolderIcon, FolderOpenIcon, ImageIcon, MoreIcon, NoteIcon, PlusIcon, StarFilledIcon } from "../../shell/icons";
 import { displayName, kindOf, parentOf, treeRows } from "./treeRows";
 import type { TreeEntry } from "./types";
 import styles from "./Tree.module.css";
@@ -26,13 +26,12 @@ type Props = {
   currentFolder?: string;
   bookmarks: string[];
   onToggle: (folder: string) => void;
-  onCollapseAll: () => void;
   onOpen: (path: string, newTab: boolean) => void;
   onAction: (action: TreeAction) => void;
   onMove: (from: string, to: string) => void;
 };
 
-export function Tree({ entries, expanded, active, currentFolder = "", bookmarks, onToggle, onCollapseAll, onOpen, onAction, onMove }: Props) {
+export function Tree({ entries, expanded, active, currentFolder = "", bookmarks, onToggle, onOpen, onAction, onMove }: Props) {
   const rows = useMemo(() => treeRows(entries, expanded), [entries, expanded]);
   const [menu, setMenu] = useState<{ path: string; isFolder: boolean; x: number; y: number; header?: boolean } | null>(null);
   const [overRoot, setOverRoot] = useState(false);
@@ -64,9 +63,6 @@ export function Tree({ entries, expanded, active, currentFolder = "", bookmarks,
             }}
           >
             <MoreIcon size={14} />
-          </button>
-          <button type="button" title="Recolher tudo" aria-label="Recolher tudo" onClick={onCollapseAll}>
-            <SidebarIcon size={14} />
           </button>
         </span>
       </div>
