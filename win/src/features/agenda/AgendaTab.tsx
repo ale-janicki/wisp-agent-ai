@@ -111,7 +111,7 @@ export function AgendaTab({ now = () => new Date() }: { now?: () => Date } = {})
   if (!connected) {
     return (
       <div className={styles.tab}>
-        <ConnectAccounts status={status} reload={loadStatus} />
+        <ConnectAccounts status={status} reload={loadStatus} page />
       </div>
     );
   }

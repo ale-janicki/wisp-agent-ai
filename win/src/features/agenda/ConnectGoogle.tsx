@@ -39,18 +39,24 @@ export function ConnectGoogle({ status, reload }: { status: Status; reload: () =
   if (!google.has_client) {
     return (
       <div className={styles.connect}>
-        <h3 className={styles.connectTitle}>Conecte sua conta do Google</h3>
-        <ol className={styles.steps}>
-          <li>
-            No Google Cloud Console, crie um projeto e ative a Google Calendar API.{" "}
-            <button type="button" className={styles.pill} onClick={() => openExternal(CONSOLE)}>
-              Abrir Google Cloud
-            </button>
-          </li>
-          <li>Em Tela de consentimento OAuth, escolha Externo e adicione o seu e-mail como usuário de teste.</li>
-          <li>Crie um cliente OAuth do tipo App para computador e baixe o credentials.json.</li>
-          <li>Cole o conteúdo do arquivo aqui e salve; ele fica protegido para a sua conta do Windows.</li>
-        </ol>
+        <div className={styles.connectHead}>
+          <h3 className={styles.connectTitle}>Conecte sua conta do Google</h3>
+          <p className={styles.connectSub}>Seus eventos e convites do Google Agenda.</p>
+        </div>
+        <details className={styles.howTo}>
+          <summary>Como configurar</summary>
+          <ol className={styles.steps}>
+            <li>
+              No Google Cloud Console, crie um projeto e ative a Google Calendar API.
+              <button type="button" className={`${styles.pill} ${styles.stepAction}`} onClick={() => openExternal(CONSOLE)}>
+                Abrir Google Cloud
+              </button>
+            </li>
+            <li>Em Tela de consentimento OAuth, escolha Externo e adicione o seu e-mail como usuário de teste.</li>
+            <li>Crie um cliente OAuth do tipo App para computador e baixe o credentials.json.</li>
+            <li>Cole o conteúdo do arquivo aqui e salve; ele fica protegido para a sua conta do Windows.</li>
+          </ol>
+        </details>
         <textarea
           className={styles.credentials}
           aria-label="Conteúdo do credentials.json"
@@ -64,11 +70,9 @@ export function ConnectGoogle({ status, reload }: { status: Status; reload: () =
             {problem}
           </div>
         )}
-        <div>
-          <button type="button" className={`${styles.pill} ${styles.accent}`} disabled={!text.trim()} onClick={() => void save()}>
-            Salvar credenciais
-          </button>
-        </div>
+        <button type="button" className={styles.primary} disabled={!text.trim()} onClick={() => void save()}>
+          Salvar credenciais
+        </button>
       </div>
     );
   }

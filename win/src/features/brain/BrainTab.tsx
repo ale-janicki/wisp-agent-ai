@@ -595,7 +595,6 @@ export function BrainTab() {
                 return next;
               })
             }
-            onCollapseAll={() => setExpanded(new Set())}
             onOpen={(path, newTab) => show(path, { newTab })}
             onAction={onAction}
             onMove={moveItem}
