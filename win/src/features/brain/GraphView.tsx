@@ -3,6 +3,7 @@ import { MinusIcon, PlusIcon } from "../../shell/icons";
 import { fold } from "./rank";
 import { CONTROL_RANGES, DEFAULT_CONTROLS, GRAPH_GHOST, graphColor, graphFolder, labelZoom, loadControls, loadLayout, nextGlide, saveControls, saveLayout, themeColor, withAlpha, type Controls } from "./graphLayout";
 import { FULL_RUN } from "./graphEngine";
+import { clampZoom, DRAG_THRESHOLD, floorRadius, HOVER_GROWTH, hitNode, MIN_SCREEN_RADIUS, nodeRadius, placeLabels, selectLabels, wheelFactor, zoomShown } from "./graphInteraction";
 import { startSimulation, type Simulation } from "./graphSim";
 import type { LNode } from "./layout";
 import type { GraphData } from "./types";
@@ -100,86 +101,198 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
     const restored = persist && known > 0 && known >= data.nodes.length * 0.9;
     if (restored && saved?.view) Object.assign(state, saved.view);
     nodes.current = data.nodes.map((n) => ({ id: n.id, x: seeds[n.id]?.x ?? 0, y: seeds[n.id]?.y ?? 0, vx: 0, vy: 0, degree: n.degree }));
+    const folded = data.nodes.map((n) => fold(n.title));
+    const colors = data.nodes.map((n) => (n.ghost ? GHOST_COLOR : graphColor(graphFolder(n.id))));
+    const byDegree = Array.from({ length: data.nodes.length }, (_, i) => i).sort((a, b) => data.nodes[b]!.degree - data.nodes[a]!.degree);
     let frame = 0;
     let glideFrame = 0;
+    let zoomFrame = 0;
+    let zoomGoal: { k: number; px: number; py: number; wx: number; wy: number } | null = null;
     let hover = -1;
     let ring = -1;
     let autoFit = !restored;
     let running = false;
+    let matchKey: string | null = null;
+    let matchSet = new Set<number>();
+    const matches = (needle: string) => {
+      if (matchKey !== needle) {
+        matchKey = needle;
+        matchSet = new Set<number>();
+        if (needle) folded.forEach((t, i) => t.includes(needle) && matchSet.add(i));
+      }
+      return matchSet;
+    };
 
     const fit = () => {
       const list = nodes.current;
-      if (list.length === 0) return;
+      if (list.length === 0 || !element.clientWidth || !element.clientHeight) return;
       const xs = list.map((n) => n.x);
       const ys = list.map((n) => n.y);
       const w = Math.max(...xs) - Math.min(...xs) || 1;
       const h = Math.max(...ys) - Math.min(...ys) || 1;
-      state.k = Math.min(element.clientWidth / (w + 80), element.clientHeight / (h + 80), 3);
+      state.k = clampZoom(Math.min(element.clientWidth / (w + 80), element.clientHeight / (h + 80), 3));
       state.x = element.clientWidth / 2 - ((Math.max(...xs) + Math.min(...xs)) / 2) * state.k;
       state.y = element.clientHeight / 2 - ((Math.max(...ys) + Math.min(...ys)) / 2) * state.k;
+      zoomGoal = null;
     };
 
     const draw = () => {
       const look = controlsRef.current;
       const ratio = window.devicePixelRatio || 1;
-      element.width = element.clientWidth * ratio;
-      element.height = element.clientHeight * ratio;
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      // Resizing reallocates the backing store: only when the size really changed.
+      if (element.width !== Math.round(width * ratio)) element.width = Math.round(width * ratio);
+      if (element.height !== Math.round(height * ratio)) element.height = Math.round(height * ratio);
+      const k = state.k;
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      ctx.clearRect(0, 0, element.clientWidth, element.clientHeight);
-      ctx.translate(state.x, state.y);
-      ctx.scale(state.k, state.k);
+      ctx.clearRect(0, 0, width, height);
+      ctx.setTransform(ratio * k, 0, 0, ratio * k, ratio * state.x, ratio * state.y);
       const accent = themeColor("--accent", "#A3D65C");
       const text = themeColor("--text-primary", "#F2F2F3");
       const dim = themeColor("--text-secondary", "#9A9BA1");
       const needle = fold(queryRef.current.trim());
-      const lit = (i: number) => !needle || fold(data.nodes[i]!.title).includes(needle);
+      const found = matches(needle);
+      const lit = (i: number) => !needle || found.has(i);
       const near = hover >= 0 ? neighbors.get(hover) : undefined;
       const involved = (i: number) => hover < 0 || i === hover || !!near?.has(i);
-      ctx.lineWidth = look.linkThickness / state.k;
+      const list = nodes.current;
+      const radiusOf = (i: number) => floorRadius(nodeRadius(list[i]!.degree, look.nodeSize), k);
+
+      ctx.lineWidth = look.linkThickness / k;
+      ctx.beginPath();
       for (const [a, b] of links) {
-        const p = nodes.current[a]!;
-        const q = nodes.current[b]!;
-        ctx.strokeStyle = hover >= 0 && (a === hover || b === hover) ? withAlpha(accent, 0.7) : hover >= 0 ? withAlpha(text, 0.05) : withAlpha(text, 0.12);
+        if (hover >= 0 && (a === hover || b === hover)) continue;
+        ctx.moveTo(list[a]!.x, list[a]!.y);
+        ctx.lineTo(list[b]!.x, list[b]!.y);
+      }
+      ctx.strokeStyle = withAlpha(text, hover >= 0 ? 0.05 : 0.12);
+      ctx.stroke();
+      if (hover >= 0) {
         ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(q.x, q.y);
+        for (const [a, b] of links) {
+          if (a !== hover && b !== hover) continue;
+          ctx.moveTo(list[a]!.x, list[a]!.y);
+          ctx.lineTo(list[b]!.x, list[b]!.y);
+        }
+        ctx.lineWidth = (1.5 * look.linkThickness) / k;
+        ctx.strokeStyle = withAlpha(accent, 0.7);
         ctx.stroke();
       }
-      nodes.current.forEach((n, i) => {
-        const ghost = data.nodes[i]!.ghost === true;
-        const radius = (2.5 + Math.sqrt(n.degree) * 1.2) * look.nodeSize * (i === hover ? 1.5 : 1);
-        ctx.globalAlpha = involved(i) ? 1 : 0.2;
+
+      // One path per (colour, dim/lit) bucket instead of one per node.
+      const buckets = new Map<string, { color: string; alpha: number; members: number[] }>();
+      const ghosts: [number[], number[]] = [[], []];
+      for (let i = 0; i < list.length; i++) {
+        if (i === hover) continue;
+        const alpha = involved(i) ? 1 : 0.2;
+        if (data.nodes[i]!.ghost) {
+          ghosts[alpha === 1 ? 0 : 1].push(i);
+          continue;
+        }
+        const color = lit(i) ? colors[i]! : withAlpha(dim, 0.35);
+        const key = `${color}|${alpha}`;
+        (buckets.get(key) ?? buckets.set(key, { color, alpha, members: [] }).get(key)!).members.push(i);
+      }
+      const circles = (members: number[], grow = 1) => {
         ctx.beginPath();
-        ctx.arc(n.x, n.y, radius, 0, Math.PI * 2);
-        if (ghost) {
-          ctx.setLineDash([2 / state.k, 2 / state.k]);
+        for (const i of members) {
+          const r = radiusOf(i) * grow;
+          ctx.moveTo(list[i]!.x + r, list[i]!.y);
+          ctx.arc(list[i]!.x, list[i]!.y, r, 0, Math.PI * 2);
+        }
+      };
+      for (const { color, alpha, members } of buckets.values()) {
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = color;
+        circles(members);
+        ctx.fill();
+      }
+      ctx.setLineDash([2 / k, 2 / k]);
+      ctx.strokeStyle = GHOST_COLOR;
+      ctx.lineWidth = 1 / k;
+      ghosts.forEach((members, bucket) => {
+        ctx.globalAlpha = bucket === 0 ? 1 : 0.2;
+        circles(members);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      if (hover >= 0) {
+        if (data.nodes[hover]!.ghost) {
+          ctx.setLineDash([2 / k, 2 / k]);
           ctx.strokeStyle = GHOST_COLOR;
-          ctx.lineWidth = 1 / state.k;
+          circles([hover], HOVER_GROWTH);
           ctx.stroke();
           ctx.setLineDash([]);
         } else {
-          ctx.fillStyle = lit(i) ? graphColor(graphFolder(n.id)) : withAlpha(dim, 0.35);
+          ctx.fillStyle = lit(hover) ? colors[hover]! : withAlpha(dim, 0.35);
+          circles([hover], HOVER_GROWTH);
           ctx.fill();
         }
-      });
-      ctx.globalAlpha = 1;
-      if (ring >= 0 && needle) {
-        const n = nodes.current[ring]!;
+      }
+      const ringed = hover >= 0 ? hover : needle ? ring : -1;
+      if (ringed >= 0) {
+        const n = list[ringed]!;
         ctx.strokeStyle = text;
-        ctx.lineWidth = 2 / state.k;
+        ctx.lineWidth = 1.5 / k;
         ctx.beginPath();
-        ctx.arc(n.x, n.y, (8 + Math.sqrt(n.degree) * 1.2) * look.nodeSize, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, radiusOf(ringed) * (ringed === hover ? HOVER_GROWTH : 1) + 3 / k, 0, Math.PI * 2);
         ctx.stroke();
       }
-      const labelled = new Set<number>(hover >= 0 ? [hover, ...(near ?? [])] : []);
-      if (state.k >= labelZoom(look.textFade)) nodes.current.forEach((_n, i) => i < 90 && labelled.add(i));
-      if (ring >= 0 && needle) labelled.add(ring);
-      ctx.font = `${12 / state.k}px sans-serif`;
-      for (const i of labelled) {
-        const n = nodes.current[i]!;
-        ctx.fillStyle = i === hover ? text : withAlpha(text, 0.7);
-        ctx.fillText(data.nodes[i]!.title, n.x + 6 / state.k, n.y - 6 / state.k);
+
+      // Labels live in screen space: constant size, centred under the node, skipped when they would overlap.
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.textBaseline = "top";
+      ctx.textAlign = "left";
+      const focus: ReadonlySet<number> = hover >= 0 ? new Set([hover, ...(near ?? [])]) : needle ? found : new Set<number>();
+      const picks = selectLabels({
+        hovered: hover,
+        best: needle ? ring : -1,
+        focus,
+        shown: zoomShown(k, labelZoom(look.textFade)),
+        order: byDegree,
+        screen: (i) => ({ x: list[i]!.x * k + state.x, y: list[i]!.y * k + state.y }),
+        width,
+        height,
+      });
+      const measured = picks.map((pick) => {
+        ctx.font = pick.primary ? "500 13px sans-serif" : "12px sans-serif";
+        const w = Math.min(220, ctx.measureText(data.nodes[pick.index]!.title).width);
+        const n = list[pick.index]!;
+        const r = Math.max(nodeRadius(n.degree, look.nodeSize) * k, MIN_SCREEN_RADIUS);
+        return { ...pick, box: { x: n.x * k + state.x - w / 2, y: n.y * k + state.y + r + 3, w, h: 15 } };
+      });
+      for (const label of placeLabels(measured).reverse()) {
+        const dimmed = hover >= 0 && !focus.has(label.index) ? 0.4 : 1;
+        if (label.primary) {
+          const b = label.box;
+          ctx.fillStyle = themeColor("--surface-hi", "#2A2B30");
+          ctx.globalAlpha = 0.92 * label.alpha;
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(b.x - 6, b.y - 1, b.w + 12, b.h + 2, (b.h + 2) / 2);
+          else ctx.rect(b.x - 6, b.y - 1, b.w + 12, b.h + 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = label.alpha * dimmed;
+        ctx.font = label.primary ? "500 13px sans-serif" : "12px sans-serif";
+        ctx.fillStyle = label.primary ? text : dim;
+        ctx.fillText(data.nodes[label.index]!.title, label.box.x, label.box.y, label.box.w);
       }
+      ctx.globalAlpha = 1;
+    };
+    /** One draw per animation frame, however many events asked for it. */
+    const requestDraw = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        draw();
+      });
+    };
+    const drawNow = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      draw();
     };
 
     const persistLayout = () => {
@@ -193,7 +306,7 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
         list[i]!.y = next.positions[2 * i + 1] ?? list[i]!.y;
       }
       if (autoFit) fit();
-      draw();
+      requestDraw();
       if (next.running !== running) {
         running = next.running;
         setSettling(running);
@@ -216,89 +329,149 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
       const needle = fold(queryRef.current.trim());
       ring = -1;
       if (needle) {
-        const titles = data.nodes.map((n) => fold(n.title));
-        ring = titles.findIndex((t) => t === needle);
-        if (ring < 0) ring = titles.findIndex((t) => t.startsWith(needle));
-        if (ring < 0) ring = titles.findIndex((t) => t.includes(needle));
+        ring = folded.findIndex((t) => t === needle);
+        if (ring < 0) ring = folded.findIndex((t) => t.startsWith(needle));
+        if (ring < 0) ring = folded.findIndex((t) => t.includes(needle));
       }
       if (ring >= 0) {
         const n = nodes.current[ring]!;
         state.x = element.clientWidth / 2 - n.x * state.k;
         state.y = element.clientHeight / 2 - n.y * state.k;
       }
-      draw();
+      requestDraw();
     };
 
-    const zoomBy = (factor: number, px = element.clientWidth / 2, py = element.clientHeight / 2) => {
-      state.x = px - (px - state.x) * factor;
-      state.y = py - (py - state.y) * factor;
-      state.k *= factor;
-      draw();
+    const stopZoom = () => {
+      cancelAnimationFrame(zoomFrame);
+      zoomFrame = 0;
+      zoomGoal = null;
+    };
+    const zoomStep = () => {
+      zoomFrame = 0;
+      const goal = zoomGoal;
+      if (!goal) return;
+      const gap = Math.log(goal.k / state.k);
+      state.k = Math.abs(gap) < 0.003 ? goal.k : state.k * Math.exp(gap * 0.3);
+      state.x = goal.px - goal.wx * state.k;
+      state.y = goal.py - goal.wy * state.k;
+      if (state.k === goal.k) zoomGoal = null;
+      else zoomFrame = requestAnimationFrame(zoomStep);
+      drawNow();
+    };
+    /** Eases toward the target keeping the world point under (px, py) still; repeated calls accumulate on the target. */
+    const zoomSmoothly = (factor: number, px = element.clientWidth / 2, py = element.clientHeight / 2) => {
+      autoFit = false;
+      const target = clampZoom((zoomGoal?.k ?? state.k) * factor);
+      zoomGoal = { k: target, px, py, wx: (px - state.x) / state.k, wy: (py - state.y) / state.k };
+      if (!zoomFrame) zoomFrame = requestAnimationFrame(zoomStep);
+    };
+    const zoomNow = (factor: number, px: number, py: number) => {
+      stopZoom();
+      autoFit = false;
+      const k = clampZoom(state.k * factor);
+      state.x = px - ((px - state.x) / state.k) * k;
+      state.y = py - ((py - state.y) / state.k) * k;
+      state.k = k;
+      requestDraw();
     };
     handlers.current = {
-      zoom: (factor) => zoomBy(factor),
+      zoom: (factor) => zoomSmoothly(factor),
       fit: () => {
+        stopZoom();
         fit();
-        draw();
+        requestDraw();
       },
       focus,
-      redraw: draw,
+      redraw: requestDraw,
       animate: () => {
         autoFit = true;
         sim.current?.send({ type: "scatter" });
       },
     };
 
-    const at = (event: MouseEvent) => {
+    const local = (event: MouseEvent) => {
       const box = element.getBoundingClientRect();
-      const x = (event.clientX - box.left - state.x) / state.k;
-      const y = (event.clientY - box.top - state.y) / state.k;
-      let best = -1;
-      let bestD = (10 / state.k) ** 2;
-      nodes.current.forEach((n, i) => {
-        const d = (n.x - x) ** 2 + (n.y - y) ** 2;
-        if (d < bestD) [best, bestD] = [i, d];
-      });
-      return best;
+      return { x: event.clientX - box.left, y: event.clientY - box.top };
+    };
+    const at = (event: MouseEvent) => {
+      const p = local(event);
+      return hitNode(nodes.current, (i) => nodeRadius(nodes.current[i]!.degree, controlsRef.current.nodeSize), state, p.x, p.y);
     };
     const stopGlide = () => {
       cancelAnimationFrame(glideFrame);
       glideFrame = 0;
     };
-    let drag: { x: number; y: number; moved: boolean; node: number; at: number; vx: number; vy: number } | null = null;
-    const down = (e: MouseEvent) => {
-      stopGlide();
-      drag = { x: e.clientX, y: e.clientY, moved: false, node: at(e), at: performance.now(), vx: 0, vy: 0 };
+    const cursor = (value: string) => {
+      if (element.style.cursor !== value) element.style.cursor = value;
     };
-    const move = (e: MouseEvent) => {
-      if (drag) {
-        const dx = e.clientX - drag.x;
-        const dy = e.clientY - drag.y;
-        const now = performance.now();
-        if (drag.node >= 0 && (drag.moved || Math.hypot(dx, dy) > 3)) {
-          const n = nodes.current[drag.node]!;
-          n.x += dx / state.k;
-          n.y += dy / state.k;
-          sim.current?.send({ type: "pin", index: drag.node, x: n.x, y: n.y });
-        } else if (drag.node < 0) {
-          state.x += dx;
-          state.y += dy;
-          const frames = Math.max(1, (now - drag.at) / 16.7);
-          // Blended speed of the last moves, in pixels per frame: what the pan keeps gliding with after the release.
-          drag.vx = drag.vx * 0.65 + (dx / frames) * 0.35;
-          drag.vy = drag.vy * 0.65 + (dy / frames) * 0.35;
-        }
-        if (Math.hypot(dx, dy) > 0) drag = { ...drag, x: e.clientX, y: e.clientY, at: now, moved: drag.moved || Math.hypot(dx, dy) > 3 };
+    type Drag = { x: number; y: number; lastX: number; lastY: number; moved: boolean; node: number; at: number; vx: number; vy: number; grabX: number; grabY: number };
+    let drag: Drag | null = null;
+    const setHover = (next: number) => {
+      if (next === hover) return;
+      hover = next;
+      requestDraw();
+    };
+    const down = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      stopGlide();
+      stopZoom();
+      const p = local(e);
+      drag = { x: p.x, y: p.y, lastX: p.x, lastY: p.y, moved: false, node: at(e), at: performance.now(), vx: 0, vy: 0, grabX: 0, grabY: 0 };
+    };
+    const hoverMove = (e: MouseEvent) => {
+      if (drag) return;
+      setHover(at(e));
+      cursor(hover >= 0 ? "pointer" : "default");
+    };
+    const dragMove = (e: MouseEvent) => {
+      if (!drag) return;
+      const p = local(e);
+      if (!drag.moved) {
+        if (Math.hypot(p.x - drag.x, p.y - drag.y) < DRAG_THRESHOLD) return;
+        drag.moved = true;
         autoFit = false;
+        if (drag.node >= 0) {
+          const n = nodes.current[drag.node]!;
+          drag.grabX = n.x - (drag.x - state.x) / state.k;
+          drag.grabY = n.y - (drag.y - state.y) / state.k;
+          setHover(drag.node);
+        } else setHover(-1);
+        cursor("grabbing");
       }
-      hover = at(e);
-      draw();
+      const now = performance.now();
+      if (drag.node >= 0) {
+        const n = nodes.current[drag.node]!;
+        n.x = (p.x - state.x) / state.k + drag.grabX;
+        n.y = (p.y - state.y) / state.k + drag.grabY;
+        sim.current?.send({ type: "pin", index: drag.node, x: n.x, y: n.y });
+      } else {
+        const dx = p.x - drag.lastX;
+        const dy = p.y - drag.lastY;
+        state.x += dx;
+        state.y += dy;
+        const frames = Math.max(1, (now - drag.at) / 16.7);
+        // Blended speed of the last moves, in pixels per frame: what the pan keeps gliding with after the release.
+        drag.vx = drag.vx * 0.65 + (dx / frames) * 0.35;
+        drag.vy = drag.vy * 0.65 + (dy / frames) * 0.35;
+      }
+      drag.lastX = p.x;
+      drag.lastY = p.y;
+      drag.at = now;
+      requestDraw();
+    };
+    const leave = () => {
+      if (drag) return;
+      setHover(-1);
+      cursor("default");
     };
     const up = (e: MouseEvent) => {
       const current = drag;
       drag = null;
       if (!current) return;
-      const clicked = !current.moved ? at(e) : -1;
+      // A click opens the node it was pressed on, and only if the release is still over that node.
+      const clicked = !current.moved && current.node >= 0 && at(e) === current.node ? current.node : -1;
+      setHover(at(e));
+      cursor(hover >= 0 ? "pointer" : "default");
       if (clicked >= 0) {
         const node = data.nodes[clicked]!;
         if (node.ghost) openGhost.current?.(node.title);
@@ -313,7 +486,7 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
           if (!velocity) return;
           state.x += velocity.x;
           state.y += velocity.y;
-          draw();
+          drawNow();
           glideFrame = requestAnimationFrame(glide);
         };
         glideFrame = requestAnimationFrame(glide);
@@ -322,22 +495,31 @@ export function GraphView({ data, query, onOpen, onGhost, ghosts, onGhosts, loca
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       stopGlide();
-      autoFit = false;
-      const box = element.getBoundingClientRect();
-      zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - box.left, e.clientY - box.top);
+      const p = local(e);
+      const factor = wheelFactor(e);
+      if (e.ctrlKey) zoomNow(factor, p.x, p.y);
+      else zoomSmoothly(factor, p.x, p.y);
     };
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(requestDraw);
+    resize?.observe(element);
     element.addEventListener("mousedown", down);
-    element.addEventListener("mousemove", move);
+    element.addEventListener("mousemove", hoverMove);
+    element.addEventListener("mouseleave", leave);
+    window.addEventListener("mousemove", dragMove);
     window.addEventListener("mouseup", up);
     element.addEventListener("wheel", wheel, { passive: false });
     return () => {
       cancelAnimationFrame(frame);
       stopGlide();
+      stopZoom();
       persistLayout();
       sim.current?.stop();
       sim.current = null;
+      resize?.disconnect();
       element.removeEventListener("mousedown", down);
-      element.removeEventListener("mousemove", move);
+      element.removeEventListener("mousemove", hoverMove);
+      element.removeEventListener("mouseleave", leave);
+      window.removeEventListener("mousemove", dragMove);
       window.removeEventListener("mouseup", up);
       element.removeEventListener("wheel", wheel);
     };
